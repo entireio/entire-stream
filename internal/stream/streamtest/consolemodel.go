@@ -20,8 +20,11 @@ import (
 
 // Model is an httptest model of entire-api for the console: the live
 // session ingest (as Ingest), the console's host routes (Appendix A of
-// entire-api's console trail A plan) and the live-session list's console
-// marker, behind bearer tokens, on a clock the test moves.
+// entire-api's console trail A plan), web control (Appendix B1 of its B1
+// plan: the page's writes and the host's long-poll of them,
+// consolemodel_commands.go) and the live-session list's console marker,
+// behind bearer tokens, on a clock the test moves (the long-poll alone
+// waits in real time).
 // testdata/console_wire's flows, copied from entire-api, are replayed
 // against it (consolemodel_test.go), so it answers as the server does.
 type Model struct {
@@ -34,11 +37,19 @@ type Model struct {
 	// NoConsole makes it a server from before the console: the host routes
 	// are 404 without a code.
 	noConsole bool
-	// elsewhere is how many host calls to come answer as a cell that
-	// doesn't hold the repo (negative: all of them).
+	// elsewhere is how many host POSTs to come answer as a cell that
+	// doesn't hold the repo (negative: every host call, the poll too).
 	elsewhere int
 	calls     []ModelCall
 	limits    ModelLimits
+	// url and ownerToken are the model's own, for Page.
+	url, ownerToken string
+	// noCommands makes it a console server from before web control: the
+	// long-poll and the page's routes are 404 without a code.
+	noCommands bool
+	// elsewhereCommands is how many polls to come answer as a cell that
+	// doesn't hold the repo.
+	elsewhereCommands int
 }
 
 // ModelLimits are entire-api's console caps per session (A.11); a test
@@ -54,7 +65,7 @@ var DefaultModelLimits = ModelLimits{PendingPermissions: 256, ControlEvents: 50_
 
 // ModelCall is a host route call the model answered.
 type ModelCall struct {
-	Route  string // register, heartbeat, state, events, permissions
+	Route  string // register, heartbeat, state, events, permissions, commands (the poll)
 	Token  string
 	Status int
 	Body   json.RawMessage
@@ -79,6 +90,11 @@ type modelSession struct {
 	turnEnds  map[string]int64 // turn id → its (first) turn.end's id
 	perms     map[string]*modelPerm
 	state     json.RawMessage // the last host/state body
+	commands  []*modelCommand // the page's, seq = index+1
+	cursor    int64           // commands_cursor
+	sent      int64           // commands_sent: the highest seq answered to the current host
+	wake      chan struct{}   // closed and replaced on every page write and host change
+	parked    int             // polls parked now
 }
 
 type modelHost struct {
@@ -112,13 +128,17 @@ func NewModel(t *testing.T, ownerToken string) (*Model, string) {
 	t.Helper()
 	m := &Model{Ingest: &Ingest{kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}},
 		now: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), tokens: map[string]string{ownerToken: Owner}, sessions: map[string]*modelSession{},
-		limits: DefaultModelLimits}
+		limits: DefaultModelLimits, ownerToken: ownerToken}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", m.ingest)
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/host/{route}", m.host)
+	mux.HandleFunc("GET /api/v0/repos/{repo}/stream/sessions/{session}/host/commands", m.poll)
+	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/console/{route}", m.page)
+	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/console/permissions/{request}", m.page)
 	mux.HandleFunc("GET /api/v0/repos/{repo}/stream/sessions", m.list)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	m.url = srv.URL
 	return m, srv.URL
 }
 
@@ -147,9 +167,10 @@ func (m *Model) NoConsole() {
 	m.noConsole = true
 }
 
-// Elsewhere makes the next n host calls (n < 0: all) answer as an
-// entire-api cell that doesn't hold the repo: 404 with entire-api's
-// "repo not in this region" error and no code.
+// Elsewhere makes the next n host POSTs (n < 0: every host call, the poll
+// too) answer as an entire-api cell that doesn't hold the repo: 404 with
+// entire-api's "repo not in this region" error and no code. A poll never
+// takes a counted answer (ElsewhereCommands counts the polls').
 func (m *Model) Elsewhere(n int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -177,6 +198,7 @@ func (m *Model) Hold(id, hostID, machine string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.session(id, Owner)
+	m.newHost(s) // a new host id, as register's
 	s.announced[hostID] = true
 	s.current = &modelHost{id: hostID, machine: machine, seen: m.now, phase: "idle"}
 	m.append(s, "host.online", map[string]string{"host_id": hostID, "machine": machine})
@@ -225,7 +247,7 @@ func (m *Model) session(id, owner string) *modelSession {
 	s := m.sessions[id]
 	if s == nil {
 		s = &modelSession{owner: owner, announced: map[string]bool{}, keys: map[string]int64{}, turnEnds: map[string]int64{},
-			perms: map[string]*modelPerm{}}
+			perms: map[string]*modelPerm{}, wake: make(chan struct{})}
 		m.sessions[id] = s
 	}
 	return s
@@ -347,7 +369,7 @@ type fieldRule struct {
 var hostKinds = map[string][]fieldRule{
 	"turn.start": {{name: "turn_id", required: true, turnID: true}, {name: "permission_mode", maxBytes: 64}},
 	"turn.end": {{name: "turn_id", required: true, turnID: true},
-		{name: "reason", required: true, allowed: []string{"completed", "interrupted", "failed"}}, {name: "by", allowed: []string{"terminal"}}},
+		{name: "reason", required: true, allowed: []string{"completed", "interrupted", "failed"}}, {name: "by", allowed: []string{"terminal", "web"}}},
 	"terminal.attached": {},
 	"terminal.detached": {},
 	"failure":           nil,
@@ -478,17 +500,7 @@ func (m *Model) host(w http.ResponseWriter, r *http.Request) {
 	route := r.PathValue("route")
 	status, answer := m.answer(r, route, data)
 	m.calls = append(m.calls, ModelCall{Route: route, Token: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), Status: status, Body: data})
-	switch {
-	case status == http.StatusNoContent:
-		w.WriteHeader(status)
-	case answer == nil:
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, "404 page not found\n") //nolint:errcheck // a test model
-	default:
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(answer) //nolint:errcheck,errchkjson // as above
-	}
+	writeAnswer(w, status, answer)
 }
 
 func refusal(code string) map[string]any {
@@ -497,6 +509,12 @@ func refusal(code string) map[string]any {
 		e["code"] = code
 	}
 	return e
+}
+
+// notInRegion is entire-api's answer from a cell that doesn't hold the
+// repo: a 404 without a code.
+func notInRegion() map[string]any {
+	return map[string]any{"error": "repo not in this region (locate it via /me's jurisdiction)"}
 }
 
 func invalidEvent(i int) map[string]any {
@@ -517,21 +535,11 @@ func (m *Model) answer(r *http.Request, route string, data []byte) (int, any) {
 	}
 	if m.elsewhere != 0 {
 		m.elsewhere = max(m.elsewhere-1, -1)
-		return http.StatusNotFound, map[string]any{"error": "repo not in this region (locate it via /me's jurisdiction)"}
+		return http.StatusNotFound, notInRegion()
 	}
-	p, ok := m.principal(r)
-	switch {
-	case !ok:
-		return http.StatusUnauthorized, refusal("")
-	case p == NoPush:
-		return http.StatusForbidden, refusal("")
-	}
-	s := m.sessions[r.PathValue("session")]
-	switch {
-	case s == nil:
-		return http.StatusNotFound, refusal("no_live_session")
-	case s.owner != p:
-		return http.StatusForbidden, refusal("not_owner")
+	s, status, refused := m.caller(r)
+	if refused != nil {
+		return status, refused
 	}
 	var b hostBody
 	if json.Unmarshal(data, &b) != nil || !ulidPattern.MatchString(b.HostID) {
@@ -545,11 +553,8 @@ func (m *Model) answer(r *http.Request, route string, data []byte) (int, any) {
 	if route == "register" {
 		return m.register(s, b)
 	}
-	switch {
-	case s.announced[b.HostID] && (s.current == nil || s.current.id != b.HostID):
-		return http.StatusConflict, refusal("host_superseded")
-	case s.current == nil || s.current.id != b.HostID:
-		return http.StatusBadRequest, refusal("host_not_registered")
+	if status, refused := m.isCurrent(s, b.HostID); refused != nil {
+		return status, refused
 	}
 	h := s.current
 	m.alive(s, h) // host.online precedes the post's own entries
@@ -606,7 +611,7 @@ func checkBody(route string, b *hostBody) ([]json.RawMessage, int, any) {
 	case "permissions":
 		o, res := b.Open, b.Resolve
 		if b.RequestID == "" || len(b.RequestID) > 256 || (res != nil && (!slices.Contains([]string{"", "allow", "deny"}, res.Decision) ||
-			!slices.Contains([]string{"", "terminal"}, res.Via) || !slices.Contains([]string{"", "turn_end", "session_end"}, res.Expired))) {
+			!slices.Contains([]string{"", "terminal", "web"}, res.Via) || !slices.Contains([]string{"", "turn_end", "session_end"}, res.Expired))) {
 			return nil, http.StatusUnprocessableEntity, refusal("")
 		}
 		switch {
@@ -647,6 +652,8 @@ func (m *Model) settle(s *modelSession) {
 		h.phase = "idle"
 	}
 	m.append(s, "host.offline", map[string]string{"host_id": h.id, "machine": h.machine})
+	m.expireCommands(s)
+	m.wakePolls(s) // a console change: a parked poll's next pass admits its host
 }
 
 // alive is an accepted post of the current host: a sign of life.
@@ -714,6 +721,7 @@ func (m *Model) register(s *modelSession, b hostBody) (int, any) {
 				}
 			}
 		}
+		m.newHost(s)
 		s.announced[b.HostID] = true
 		s.current = &modelHost{id: b.HostID, machine: b.Machine, seen: m.now, phase: "idle"}
 		m.append(s, "host.online", body)
@@ -752,6 +760,9 @@ func (m *Model) state(s *modelSession, h *modelHost, b hostBody, data []byte) (i
 		h.turn = *b.TurnID
 	}
 	m.control(h, b)
+	if h.ended {
+		m.expireCommands(s)
+	}
 	s.state = data
 	return http.StatusNoContent, nil
 }
@@ -833,4 +844,71 @@ func (m *Model) permission(s *modelSession, b hostBody) (int, any) {
 			"decision": res.Decision, "via": res.Via, "reason": res.Reason})
 	}
 	return http.StatusOK, map[string]any{"$schema": "https://model/schemas/LiveHostPermissionOutputBody.json", "request_id": b.RequestID, "state": p.state}
+}
+
+// caller is the request's principal and session, as every console route
+// checks them: 401, 403 (no push), 404 no_live_session, 403 not_owner (a
+// session without a recorded owner is nobody's).
+func (m *Model) caller(r *http.Request) (*modelSession, int, any) {
+	p, status, refused := m.pusher(r)
+	if refused != nil {
+		return nil, status, refused
+	}
+	return m.owned(r, p)
+}
+
+// pusher is the request's principal: 401, 403 without push.
+func (m *Model) pusher(r *http.Request) (string, int, any) {
+	p, ok := m.principal(r)
+	switch {
+	case !ok:
+		return "", http.StatusUnauthorized, refusal("")
+	case p == NoPush:
+		return "", http.StatusForbidden, refusal("")
+	}
+	return p, 0, nil
+}
+
+// owned is the request's session, owned by p: 404 no_live_session, 403
+// not_owner.
+func (m *Model) owned(r *http.Request, p string) (*modelSession, int, any) {
+	s := m.sessions[r.PathValue("session")]
+	switch {
+	case s == nil:
+		return nil, http.StatusNotFound, refusal("no_live_session")
+	case !consoleOwns(s.owner, p):
+		return nil, http.StatusForbidden, refusal("not_owner")
+	}
+	return s, 0, nil
+}
+
+// consoleOwns is entire-api's owner check, fail closed: a session without
+// a recorded owner is nobody's.
+func consoleOwns(owner, caller string) bool { return owner != "" && owner == caller }
+
+// isCurrent refuses a host that isn't the session's current one.
+func (m *Model) isCurrent(s *modelSession, hostID string) (int, any) {
+	switch {
+	case s.announced[hostID] && (s.current == nil || s.current.id != hostID):
+		return http.StatusConflict, refusal("host_superseded")
+	case s.current == nil || s.current.id != hostID:
+		return http.StatusBadRequest, refusal("host_not_registered")
+	}
+	return 0, nil
+}
+
+// writeAnswer writes a route's answer (nil: a plain 404, as a missing
+// route).
+func writeAnswer(w http.ResponseWriter, status int, answer any) {
+	switch {
+	case status == http.StatusNoContent:
+		w.WriteHeader(status)
+	case answer == nil:
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, "404 page not found\n") //nolint:errcheck // a test model
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(answer) //nolint:errcheck,errchkjson // as above
+	}
 }

@@ -39,3 +39,24 @@ Trail A (`entire stream claude --console`, the page read-only):
 - [ ] Proxy/LB idle timeouts on the API path (heartbeat every 15 s).
 - [ ] Windows: no console window opens for the host, Claude, `entire` or
       `git` while a console session runs.
+
+Trail B1 (control from the page; with entire.io's B1 page):
+
+- [ ] Default mode: the page shows control once the first turn reported
+      its mode; Stop on the page stops the running turn, the terminal
+      shows the page stopped it and `(interrupted)`.
+- [ ] A permission request: Allow on the page answers it (the terminal
+      shows it answered on the page); y in the terminal first, then Allow
+      on the page: the terminal's answer stands.
+- [ ] Auto and acceptEdits: the page acts and says the mode next to its
+      controls; plan too.
+- [ ] Bypass at launch (`--dangerously-skip-permissions`), from settings,
+      and switched mid-session: the page goes watch-only at the turn that
+      reports it; End still works.
+- [ ] End on the page ends the session as `/exit` does; Claude exits.
+- [ ] `/exit` while the page is open: the host exits at once (no 20 s
+      wait for the poll).
+- [ ] A trail-A entire-api (no `host/commands`): the page watches only
+      (End refused too), the terminal says nothing about it and never says
+      the page can control the session.
+- [ ] Laptop sleep and wake: the page's controls come back with the host.

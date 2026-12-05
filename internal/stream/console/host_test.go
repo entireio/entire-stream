@@ -114,6 +114,11 @@ func (a *fakeAPI) ResolvePermission(_ context.Context, _, _, id string, r livest
 	return "", a.record("resolve", fmt.Sprintf("resolve %s %s%s %s", id, r.Decision, r.Expired, r.Via))
 }
 
+func (a *fakeAPI) PollCommands(ctx context.Context, _, _ string, _ int64, _ bool, _ time.Duration) (livestream.HostCommands, error) {
+	<-ctx.Done() // the rig never registers through evRegistered: no poller runs against this
+	return livestream.HostCommands{}, ctx.Err()
+}
+
 // keep records v's JSON, whole, for tests of what leaves the machine.
 func (a *fakeAPI) keep(v any) {
 	data, _ := json.Marshal(v) //nolint:errcheck,errchkjson // the host's own types
@@ -298,9 +303,9 @@ func TestHostRefusedForGood(t *testing.T) {
 		{"someone else's session", &livestream.HostError{StatusCode: 403, Code: livestream.CodeNotOwner, Message: "not yours"},
 			"failure: Signed in to Entire as a different account: run `entire login` as yourself."},
 		{"no push access", &livestream.HostError{StatusCode: 403, Message: "forbidden"},
-			"notice: Entire refused this session's host: your account can't push to this repo; ask its owner for push access. Claude keeps running here, but Entire no longer shows it"},
+			"notice: Entire refused this session's host: your account can't push to this repo; ask its owner for push access. Claude keeps running here, but Entire no longer shows it."},
 		{"the session is gone", &livestream.HostError{StatusCode: 404, Code: livestream.CodeNoLiveSession, Message: "no such session"},
-			"notice: Entire no longer has this session: Claude keeps running here, but Entire no longer shows it. For a session Entire shows, /exit and start a new one with `entire stream claude --console`"},
+			"notice: Entire no longer has this session: Claude keeps running here, but Entire no longer shows it. For a session Entire shows, /exit and start a new one with `entire stream claude --console`."},
 	} {
 		r := newHostRig(t, true)
 		r.do(evRefused{"state", tc.err})
@@ -320,7 +325,7 @@ func TestHostTellsNoLoginFromExpired(t *testing.T) {
 	r := newHostRig(t, true)
 	r.do(evLogin{expired: true}, evLogin{expired: false}, evLogin{expired: true, noLogin: true})
 	got := r.shown()
-	for _, want := range []string{"failure: login expired: run `entire login`", "notice: Entire login works again",
+	for _, want := range []string{"failure: login expired: run `entire login`", "notice: Entire login works again.",
 		"failure: not logged in to Entire: run `entire login`"} {
 		if !contains(got, want) {
 			t.Fatalf("shown %q, want %q", got, want)
@@ -440,6 +445,18 @@ func TestHostQuietStartsNoHeartbeat(t *testing.T) {
 	if r.h.stopBeat != nil {
 		t.Fatal("a heartbeat started after the host went quiet")
 	}
+}
+
+// A registration accepted after the session began to end starts neither
+// the heartbeat nor the poller.
+func TestHostEndingStartsNoHeartbeat(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evInput{wireMsg{Type: msgPrompt, Text: testExit}}, evRegistered{})
+	if r.h.stopBeat != nil || r.h.stopPoll != nil {
+		t.Fatal("a heartbeat or poller started while the session ends")
+	}
+	<-r.drv.Done()
 }
 
 // A terminal's ended input ends the session once it is idle: after the
@@ -607,7 +624,7 @@ func TestHostTellsTheEventsDroppedInAnOutage(t *testing.T) {
 	if len(sent) != maxQueuedEvents+2 || sent[0] != "open r1 "+testTool+` "ls" redacted=false` || sent[1] != "terminal.attached {}" {
 		t.Fatalf("sent %d calls, starting %q", len(sent), sent[:3])
 	}
-	check(t, "shown", r.shown(), "notice: Entire couldn't take this session's activity for a long while: 1 of its oldest events (turns, terminals, failures) were dropped; its page misses them")
+	check(t, "shown", r.shown(), "notice: Entire couldn't take this session's activity for a long while: 1 of its oldest events (turns, terminals, failures) were dropped; its page misses them.")
 	if !contains(r.log, "console: 1 control events dropped while entire-api didn't take them") {
 		t.Fatalf("log %q", r.log)
 	}
@@ -658,31 +675,70 @@ func (a *fakeAPI) lastControl(t *testing.T) string {
 	return ""
 }
 
-// The host registers waiting for a mode; each turn's mode sets the
-// control it reports: not_supported for a mode that asks while no poll has
-// worked, on once one has, bypass and unknown modes watch-only, mid-session
-// too.
+// The host registers as not_supported (no poll has worked yet) and stays
+// so whatever the mode, bypass included (the page's End would reach
+// nothing), until a poll has a 200; then each turn's mode sets the control
+// it reports (a mode that asks on, bypass watch-only), mid-session too.
+// Once polling stops working (an older replica answering without
+// host/commands) control is not_supported again, and on at the next 200.
+// The terminals hear that the page can control the session once, at the
+// first 200.
 func TestHostReportsWebControl(t *testing.T) {
 	t.Parallel()
 	r := newHostRig(t, false)
-	r.send(t)
-	if got := r.api.lastControl(t); got != `{"on":false,"reason":"waiting_for_mode"}` {
-		t.Fatalf("registration %s", got)
-	}
-	turn := func(mode, want string) {
+	want := func(what, ctl string) {
 		t.Helper()
-		r.do(evReport{Report{Kind: ReportTurnStart, PermissionMode: mode}})
 		r.send(t)
-		if got := r.api.lastControl(t); got != want {
-			t.Fatalf("after a %s turn: %s, want %s", mode, got, want)
+		if got := r.api.lastControl(t); got != ctl {
+			t.Fatalf("%s: %s, want %s", what, got, ctl)
 		}
-		r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}})
 	}
-	turn(testMode, `{"on":false,"reason":"not_supported"}`)
-	r.h.polled = true // Chunk 2's first successful poll sets it
-	turn(testMode, `{"on":true}`)
-	turn(modeBypass, `{"on":false,"reason":"bypass"}`)
-	turn("dontAsk", `{"on":false,"reason":"unknown_mode"}`)
-	turn("auto", `{"on":true}`)
-	turn("", `{"on":false,"reason":"unknown_mode"}`) // a turn that reported no mode: not "waiting" again
+	notSupported := `{"on":false,"reason":"not_supported"}`
+	want("registration", notSupported)
+	r.do(evReport{Report{Kind: ReportTurnStart, PermissionMode: modeBypass}})
+	want("bypass before a poll worked", notSupported)
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}}, evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}})
+	want("default before a poll worked", notSupported)
+	if shown := r.shown(); slices.Contains(shown, "notice: "+noticeWebControl) {
+		t.Fatalf("control said before a poll worked: %q", shown)
+	}
+	r.do(evPolling{true})
+	want("the first 200", `{"on":true}`)
+	r.do(evPolling{false})
+	want("polling stopped working", notSupported)
+	r.do(evPolling{true})
+	want("a 200 again", `{"on":true}`)
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}}, evReport{Report{Kind: ReportTurnStart, PermissionMode: modeBypass}})
+	want("bypass mid-session", `{"on":false,"reason":"bypass"}`)
+	n := 0
+	for _, l := range r.shown() {
+		if l == "notice: "+noticeWebControl {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the page's control said %d times, want once", n)
+	}
+}
+
+// Ending the session stops the poller at once: nothing the page sends is
+// taken while the agent ends.
+func TestHostEndStopsThePoller(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	stopped := false
+	r.h.stopPoll = func() { stopped = true }
+	r.do(evPolling{working: true}, evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}})
+	r.send(t)
+	r.do(evInput{wireMsg{Type: msgPrompt, Text: testExit}})
+	if !stopped {
+		t.Fatal("the poller still runs while the session ends")
+	}
+	// The page can't act once the poller stopped: nothing it sends now
+	// would be taken.
+	r.send(t)
+	if got, want := r.api.lastControl(t), `{"on":false,"reason":"not_supported"}`; got != want {
+		t.Fatalf("control while ending: %s, want %s", got, want)
+	}
+	<-r.drv.Done()
 }

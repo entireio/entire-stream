@@ -45,7 +45,10 @@ prompts and slash commands and answer its permission requests with y/n
 turn. /detach, or Ctrl-D on an empty line, detaches: the session keeps
 running, and entire stream claude:<session-id> --console reattaches
 (without --console, claude:<session-id> is the plain stream). /exit ends
-the session. The session's page on entire.com shows it live.
+the session. The session's page on entire.com shows it live and, while
+Claude runs in a mode that asks, can stop a turn, answer a permission
+request or end the session; in bypass it watches only, but can still end
+the session.
 
 Examples:
   entire stream claude
@@ -74,7 +77,7 @@ type claudeOptions struct {
 func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream claude", claudeUsage, claudeAbout, errout)
 	o.Define(flags) // agentrun.Options'
-	flags.BoolVar(&o.console, "console", false, "Run Claude headless under a session host: prompts, y/n permissions, Ctrl-C (interrupt) and /detach or Ctrl-D (detach; the session keeps running, and claude:<session-id> --console reattaches) in this terminal; the session's page on entire.com shows it live")
+	flags.BoolVar(&o.console, "console", false, "Run Claude headless under a session host: prompts, y/n permissions, Ctrl-C (interrupt) and /detach or Ctrl-D (detach; the session keeps running, and claude:<session-id> --console reattaches) in this terminal; the session's page on entire.com shows it live, can end it, and, while Claude asks for permissions, can stop a turn or answer a request")
 	return flags
 }
 

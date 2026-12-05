@@ -70,6 +70,12 @@ const redactionNotApplied = "secrets redacted (built-in rules; the repo's redact
 func StartConsoleStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command, redaction string,
 	wrap func(livestream.Credentials) livestream.Credentials,
 ) (*Streaming, error) {
+	// The host's run starts its part of the session's log here, not when
+	// the transcript's stream first starts (link): a host whose stream
+	// never started (it ended first, or its transcript never came) would
+	// otherwise write neither its start nor its end there, and its
+	// terminal would print an earlier run's last line as its summary.
+	_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // best effort: the lines stay kept, and link tries again
 	creds := newCredentials(o, project.Repo)
 	return startStreaming(ctx, project, id, status, command, redaction, creds, wrap(creds))
 }

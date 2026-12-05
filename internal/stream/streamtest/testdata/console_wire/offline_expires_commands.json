@@ -1,0 +1,21 @@
+{
+  "name": "offline_expires_commands",
+  "doc": "Nothing queues while the host is away: once it is silent 45 s a Stop is refused (409 host_offline) and what waited for it expires, so the poll that brings it back lists nothing; a command after that is listed as usual.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": true}}},
+    {"request": {"method": "POST", "path": "host/state", "body": {"host_id": "{{host_a}}", "phase": "active", "turn_id": "t1"}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "console/stop", "body": {"turn_id": "t1"}},
+     "response": {"status": 200, "body": {"seq": 1}}},
+    {"advance_s": 46},
+    {"request": {"method": "POST", "path": "console/stop", "body": {"turn_id": "t1"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "host_offline", "machine": "mbp"}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 0, "commands": []}}},
+    {"request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 200, "body": {"seq": 2}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&after=0&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 2, "commands": [{"seq": 2, "kind": "end", "body": {}, "created_at": "{{timestamp}}"}]}}}
+  ]
+}

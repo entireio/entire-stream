@@ -21,6 +21,7 @@ type hostAPI interface {
 	PostHostEvents(ctx context.Context, sessionID, hostID string, evs []livestream.HostEvent) ([]int64, error)
 	OpenPermission(ctx context.Context, sessionID, hostID, requestID string, o livestream.PermissionOpen) (string, error)
 	ResolvePermission(ctx context.Context, sessionID, hostID, requestID string, r livestream.PermissionResolve) (string, error)
+	PollCommands(ctx context.Context, sessionID, hostID string, after int64, hasAfter bool, wait time.Duration) (livestream.HostCommands, error)
 }
 
 // hostConfig is one console session's host.
@@ -72,24 +73,29 @@ const (
 // Where an answer came from, and a decision.
 const (
 	viaTerminal   = "terminal"
+	viaWeb        = "web"
 	decisionAllow = "allow"
 	decisionDeny  = "deny"
 )
 
 // What the host says on the terminals.
 const (
-	noticeNothingToStop = "Nothing to stop; /exit ends the session"
-	noticeAnswered      = "That request was already answered"
+	noticeNothingToStop = "Nothing to stop; /exit ends the session."
+	noticeAnswered      = "That request was already answered."
+	noticeWebControl    = "This session can also be controlled from its page on entire.com."
+	noticeWebAnswered   = "Answered on the session's page."
+	noticeWebStop       = "The session's page stopped the turn."
+	noticeWebEnd        = "Ended from the session's page."
 	noticeInterrupted   = "(interrupted)"
-	noticeLoginBack     = "Entire login works again"
-	noticeOnline        = "Back online with Entire"
-	noticeNoSession     = "The session hasn't reached Entire yet; still trying (the session keeps running here)"
-	noticeQuietEnd      = "%s started no turn for the last prompts and was quiet for %s: ending the session"
-	noticeTooManyAsks   = "Entire already holds too many permission requests waiting for this session: answer %s here; the session's page won't show it"
-	noticeLogFull       = "This session's activity on Entire is full: its page no longer shows turns, terminals or permission requests (it still shows the session online, and %s keeps running here)"
-	noticeNoPush        = "Entire refused this session's host: your account can't push to this repo; ask its owner for push access. %s keeps running here, but Entire no longer shows it"
-	noticeDropped       = "Entire couldn't take this session's activity for a long while: %d of its oldest events (turns, terminals, failures) were dropped; its page misses them"
-	noticeSessionGone   = "Entire no longer has this session: %s keeps running here, but Entire no longer shows it. For a session Entire shows, /exit and start a new one with `entire stream %s --console`"
+	noticeLoginBack     = "Entire login works again."
+	noticeOnline        = "Back online with Entire."
+	noticeNoSession     = "The session hasn't reached Entire yet; still trying (the session keeps running here)."
+	noticeQuietEnd      = "%s started no turn for the last prompts and was quiet for %s: ending the session."
+	noticeTooManyAsks   = "Entire already holds too many permission requests waiting for this session: answer %s here; the session's page won't show it."
+	noticeLogFull       = "This session's activity on Entire is full: its page no longer shows turns, terminals or permission requests (it still shows the session online, and %s keeps running here)."
+	noticeNoPush        = "Entire refused this session's host: your account can't push to this repo; ask its owner for push access. %s keeps running here, but Entire no longer shows it."
+	noticeDropped       = "Entire couldn't take this session's activity for a long while: %d of its oldest events (turns, terminals, failures) were dropped; its page misses them."
+	noticeSessionGone   = "Entire no longer has this session: %s keeps running here, but Entire no longer shows it. For a session Entire shows, /exit and start a new one with `entire stream %s --console`."
 	modeBypass          = "bypassPermissions"
 )
 
@@ -114,6 +120,15 @@ type (
 		op  agentOp
 		err error
 	}
+	// evCommands is an answer of host/commands with its poll's after.
+	evCommands struct {
+		after    int64
+		hasAfter bool
+		c        livestream.HostCommands
+	}
+	// evPolling is a change of whether the poll of the page's commands
+	// works (commandPoller.working).
+	evPolling struct{ working bool }
 )
 
 // openPermission is a permission request waiting for its answer.
@@ -140,23 +155,27 @@ type host struct {
 	// a 404 no_live_session then means the session is gone.
 	registered  atomic.Bool
 	stopBeat    context.CancelFunc
+	stopPoll    context.CancelFunc
+	page        pageCommands // the page's commands handled
 	phase       string
 	turnID      string
 	interruptBy string
 	mode        string
 	version     string
 	model       string
-	// turned: a turn has reported (its mode, or none); polled: the host's
-	// poll of the page's commands has had a 200 (the page may act only
-	// then). Both feed webControl.
-	turned, polled bool
-	perms          map[string]*openPermission
-	permOrder      []string
-	tasks          []livestream.HostTask
-	subagents      []livestream.HostSubagent
-	terminals      int
-	lastErr        *livestream.HostFailure
-	quiet          bool // stopped reporting: another host, or a refusal for good
+	// turned: a turn has reported (its mode, or none); polling: the host's
+	// poll of the page's commands works now (its last poll had a 200: the
+	// page may act only then); controlSaid: the terminals were told the
+	// page can control the session (once, at the first 200). turned and
+	// polling feed webControl.
+	turned, polling, controlSaid bool
+	perms                        map[string]*openPermission
+	permOrder                    []string
+	tasks                        []livestream.HostTask
+	subagents                    []livestream.HostSubagent
+	terminals                    int
+	lastErr                      *livestream.HostFailure
+	quiet                        bool // stopped reporting: another host, or a refusal for good
 	// logFull: entire-api's control log of the session is full (413
 	// control_log_full): no more control events or permission requests,
 	// set on the queue's goroutine; logFullSaid: the terminals were told.
@@ -253,6 +272,7 @@ func (h *host) start(queueCtx context.Context) {
 	}()
 	if h.registered.Load() {
 		h.startHeartbeat()
+		h.startPoller()
 	} else {
 		h.queueRegister()
 	}
@@ -284,7 +304,7 @@ func (h *host) registration() livestream.HostRegister {
 
 // control is whether the page may control the session now (webControl).
 func (h *host) control() *livestream.HostControl {
-	c := webControl(h.mode, h.turned, h.polled)
+	c := webControl(h.polling, h.mode, h.turned)
 	return &c
 }
 
@@ -302,6 +322,24 @@ func (h *host) startHeartbeat() {
 		refused: func(err error) { h.post(evRefused{"heartbeat", err}) },
 	}
 	go b.run(ctx)
+}
+
+// startPoller starts the command poller (web control): once registered,
+// beside the heartbeat; it stops with the host's reporting and when the
+// session ends.
+func (h *host) startPoller() {
+	ctx, stop := context.WithCancel(h.ctx)
+	h.stopPoll = stop
+	p := &commandPoller{clock: h.cfg.Clock, delay: h.cfg.Delay,
+		poll: func(ctx context.Context, after int64, hasAfter bool, wait time.Duration) (livestream.HostCommands, error) {
+			return h.cfg.API.PollCommands(ctx, h.cfg.SessionID, h.cfg.HostID, after, hasAfter, wait)
+		},
+		got:     func(after int64, hasAfter bool, c livestream.HostCommands) { h.post(evCommands{after, hasAfter, c}) },
+		working: func(up bool) { h.post(evPolling{up}) },
+		refused: func(err error) { h.post(evRefused{"commands", err}) },
+		log:     h.cfg.Log,
+	}
+	go p.run(ctx)
 }
 
 // run is the loop: it returns the agent's exit status once the session
@@ -334,8 +372,9 @@ func (h *host) handle(m any) {
 		h.cfg.Log("console: " + m.why + ": ending the session")
 		h.end()
 	case evRegistered:
-		if !h.quiet && h.stopBeat == nil {
+		if !h.quiet && !h.ending && h.stopBeat == nil {
 			h.startHeartbeat()
+			h.startPoller()
 		}
 	case evRefused:
 		h.refused(m.what, m.err)
@@ -361,6 +400,14 @@ func (h *host) handle(m any) {
 		h.quietPassed = h.quietPassed || (m.at == h.reports && m.at > h.reportsAtPrompt)
 	case evWriteFailed:
 		h.writeFailed(m.op, m.err)
+	case evPolling:
+		h.polling, h.dirty = m.working, true // the page may act only while it works (webControl)
+		if m.working && !h.controlSaid {
+			h.controlSaid = true
+			h.notice(noticeWebControl)
+		}
+	case evCommands:
+		h.commands(m.after, m.hasAfter, m.c)
 	}
 }
 
@@ -437,19 +484,28 @@ func (h *host) interrupt() {
 	}
 }
 
-// answer resolves an open request: the first answer wins.
+// answer resolves an open request from a terminal: the first answer wins.
 func (h *host) answer(id string, allow bool) {
+	if !h.answerVia(id, allow, viaTerminal) {
+		h.notice(noticeAnswered)
+	}
+}
+
+// answerVia resolves open request id (via: terminal, web) and reports
+// whether it was still open. The driver's Answer allows this once: nothing
+// the page sends adds a rule.
+func (h *host) answerVia(id string, allow bool, via string) bool {
 	p, ok := h.perms[id]
 	if !ok {
-		h.notice(noticeAnswered)
-		return
+		return false
 	}
 	decision, outcome := decisionDeny, "denied"
 	if allow {
 		decision, outcome = decisionAllow, "allowed"
 	}
 	h.toAgent.push(agentOp{kind: opAnswer, answer: Answer{RequestID: id, Allow: allow}})
-	h.closePermission(id, p, outcome, livestream.PermissionResolve{Decision: decision, Via: viaTerminal})
+	h.closePermission(id, p, outcome, livestream.PermissionResolve{Decision: decision, Via: via})
+	return true
 }
 
 // closePermission removes an open request, shows its outcome and resolves
@@ -536,6 +592,9 @@ func (h *host) goQuiet(err error) {
 	if h.stopBeat != nil {
 		h.stopBeat()
 	}
+	if h.stopPoll != nil {
+		h.stopPoll()
+	}
 	h.cfg.Log(fmt.Sprintf("console: stopped reporting to Entire: %v", err))
 }
 
@@ -546,6 +605,10 @@ func (h *host) end() {
 		return
 	}
 	h.ending = true
+	if h.stopPoll != nil {
+		h.stopPoll()
+	}
+	h.polling, h.dirty = false, true // nothing the page sends now is taken (webControl)
 	select {
 	case <-h.cfg.Driver.Done():
 		h.exited() // it already ended: keep its status, a crash included
@@ -556,7 +619,7 @@ func (h *host) end() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), endBound)
 		defer cancel()
 		if err := h.cfg.Driver.End(ctx); err != nil {
-			h.post(evNotice{fmt.Sprintf("Ending %s: %v", h.cfg.Agent, err)})
+			h.post(evNotice{fmt.Sprintf("Ending %s: %v.", h.cfg.Agent, err)})
 		}
 	}()
 }
@@ -640,7 +703,7 @@ func (h *host) writeFailed(op agentOp, err error) {
 		h.msgs.add(wireMsg{Type: msgLine, Line: &Line{Kind: lineFailure, Text: "Not sent to " + h.cfg.Agent + ": " + op.text}})
 	case opInterrupt:
 		h.interruptBy = "" // so the next Ctrl-C tries again
-		h.notice("Couldn't stop " + h.cfg.Agent + ": " + err.Error())
+		h.notice("Couldn't stop " + h.cfg.Agent + ": " + err.Error() + ".")
 	default:
 		h.cfg.Log(fmt.Sprintf("console: %s to %s: %v", op.kind, h.cfg.Program, err))
 	}

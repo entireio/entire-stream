@@ -1,0 +1,31 @@
+{
+  "name": "web_control_refusals",
+  "doc": "Page writes need a host online with web control on (End: online only). No host: 409 host_offline without machine; a host that never reports control: 409 web_off reason not_supported (End too while not_supported); control off: web_off with the host's reason; End still queues in watch-only; a silent host: 409 host_offline with its machine.",
+  "steps": [
+    {"request": {"method": "POST", "path": "console/stop", "body": {"turn_id": "t1"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "host_offline"}}},
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"request": {"method": "POST", "path": "console/stop", "body": {"turn_id": "t1"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "web_off", "reason": "not_supported"}}},
+    {"request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "web_off", "reason": "not_supported"}}},
+    {"request": {"method": "POST", "path": "host/state", "body": {"host_id": "{{host_a}}", "phase": "idle", "control": {"on": false, "reason": "bypass"}}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "console/stop", "body": {"turn_id": "t1"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "web_off", "reason": "bypass"}}},
+    {"request": {"method": "POST", "path": "console/permissions/r1", "body": {"decision": "allow"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "web_off", "reason": "bypass"}}},
+    {"request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 200, "body": {"seq": 1}}},
+    {"request": {"method": "POST", "path": "host/state", "body": {"host_id": "{{host_a}}", "phase": "idle", "control": {"on": false, "reason": "unknown_mode"}}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "console/stop", "body": {"turn_id": "t1"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "web_off", "reason": "unknown_mode"}}},
+    {"request": {"method": "POST", "path": "host/state", "body": {"host_id": "{{host_a}}", "phase": "idle", "control": {"on": true, "reason": "bypass"}}},
+     "response": {"status": 400, "body": {"error": "{{string}}", "code": "invalid_body"}}},
+    {"advance_s": 46},
+    {"request": {"method": "POST", "path": "console/stop", "body": {"turn_id": "t1"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "host_offline", "machine": "mbp"}}}
+  ]
+}

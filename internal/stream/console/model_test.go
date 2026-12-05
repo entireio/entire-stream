@@ -21,6 +21,15 @@ func (c modelCreds) Target(context.Context) (string, string, error) {
 func (modelCreds) RefreshToken(context.Context) error  { return nil }
 func (modelCreds) RefreshTarget(context.Context) error { return nil }
 
+// noPoll is the livestream client without the long-poll: the rig drives
+// the host by hand.
+type noPoll struct{ *livestream.Client }
+
+func (noPoll) PollCommands(ctx context.Context, _, _ string, _ int64, _ bool, _ time.Duration) (livestream.HostCommands, error) {
+	<-ctx.Done()
+	return livestream.HostCommands{}, ctx.Err()
+}
+
 // modelHost is a host whose loop the test drives by hand, reporting
 // through the livestream client to streamtest's model of entire-api.
 type modelHost struct {
@@ -35,7 +44,7 @@ func newModelHost(t *testing.T) *modelHost {
 	client := livestream.NewClient(livestream.Config{Credentials: modelCreds{url}})
 	t.Cleanup(client.Close)
 	h := newHost(t.Context(), hostConfig{Names: claudeNames, AgentName: testAgentName, SessionID: testSession,
-		HostID: testHostID, Machine: testMachine, Driver: newFakeDriver(), API: client, Clock: newFakeClock(),
+		HostID: testHostID, Machine: testMachine, Driver: newFakeDriver(), API: noPoll{client}, Clock: newFakeClock(),
 		Delay: func(int, time.Duration) time.Duration { return time.Second }})
 	h.queueRegister()
 	x := &modelHost{h: h, m: m}

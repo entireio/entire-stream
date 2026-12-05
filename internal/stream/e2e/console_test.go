@@ -156,6 +156,41 @@ func TestConsoleExitRunsNoQueuedPrompt(t *testing.T) {
 	}
 }
 
+// A host whose transcript stream never started (Claude wrote nothing: the
+// session ends before its first prompt) still starts and ends its own
+// part of the session's log, and the terminal's end summary is that
+// part's: a line an earlier run left at the log's end is never printed as
+// this run's.
+func TestConsoleEndSummaryIsItsOwnRuns(t *testing.T) {
+	r := newRig(t, streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{"*": {{Text: "ok"}}}})
+	x := r.start("claude", "--console")
+	x.see(startNotice)
+	id := r.sessionID()
+	log := filepath.Join(r.repo, ".entire", "tmp", "logs", "claude-"+id+".log")
+	streamtest.WaitFor(t, "the host's run in the session's log", func() bool {
+		data, err := os.ReadFile(log)
+		return err == nil && strings.Contains(string(data), "): streaming started")
+	})
+	f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("Error: an earlier run's stale line\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.send("/exit")
+	if code := x.exit(); code != 0 {
+		t.Fatalf("exit %d; printed:\n%s", code, x.out)
+	}
+	if strings.Contains(x.out.String(), "stale line") {
+		t.Fatalf("the terminal printed another run's line as its summary:\n%s", x.out)
+	}
+}
+
 // The login expires mid-session: Claude keeps running, the terminal says
 // so; after `entire login` the host and the transcript stream resume by
 // themselves, the stream on the same stream with the same seqs.
@@ -206,7 +241,7 @@ func TestConsoleRefusedWhileRunningElsewhere(t *testing.T) {
 	if code := x.exit(); code != 1 {
 		t.Fatalf("exit %d; printed:\n%s", code, x.out)
 	}
-	if want := "running on other-machine: reattach there with `entire stream claude:" + id + " --console`"; !strings.Contains(x.out.String(), want) {
+	if want := "running on other-machine: reattach there with `entire stream claude:" + id + " --console`, or End it from the session's page"; !strings.Contains(x.out.String(), want) {
 		t.Fatalf("printed:\n%s\nwant %s", x.out, want)
 	}
 	if args := r.claude.Args(t); args != nil {
