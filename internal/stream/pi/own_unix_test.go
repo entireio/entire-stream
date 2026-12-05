@@ -159,3 +159,22 @@ func TestPiRunByPiInAnotherFolderIsRefused(t *testing.T) {
 		t.Fatalf("streamed %v", ids)
 	}
 }
+
+// The folder check holds for the session Pi names too: a pi working in
+// another folder than PI_SESSION_ID's session ran in is refused.
+func TestPiRunByPiNamingASessionOfAnotherFolderIsRefused(t *testing.T) {
+	repo, file, in := ownPiEnv(t)
+	streamtest.AppendTo(t, file, answeredCall+"\n")
+	t.Setenv(piSessionEnv, streamtest.FakePiID)
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, code := openPiWindowIn(t, sub).result(t)
+	if code != "1" || !strings.Contains(out, "but the pi this command runs under works in") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
