@@ -70,15 +70,23 @@ type Headless struct {
 	writing   chan struct{}
 	closed    chan struct{} // closed with the input
 	closeOnce sync.Once
-	stopped   atomic.Bool // Stop (or End's kill) was sent: an exit by signal is ours
-	done      chan struct{}
-	err       error
-	turnMu    sync.Mutex
-	running   bool          // a turn is open: init seen, result not yet
-	ended     chan struct{} // closed at the running turn's result
-	lastMu    sync.Mutex
-	last      string
-	nextID    atomic.Int64
+	// ending is closed as End begins: from then on only End's interrupt
+	// goes to Claude, and restarted is closed if a turn starts all the same.
+	ending      chan struct{}
+	endOnce     sync.Once
+	restarted   chan struct{}
+	restartOnce sync.Once
+	sent        atomic.Int64 // prompts written (or being written)
+	stopped     atomic.Bool  // Stop (or End's kill) was sent: an exit by signal is ours
+	done        chan struct{}
+	err         error
+	turnMu      sync.Mutex
+	running     bool          // a turn is open: init seen, result not yet
+	ended       chan struct{} // closed at the running turn's result
+	started     int64         // turns started (inits seen)
+	lastMu      sync.Mutex
+	last        string
+	nextID      atomic.Int64
 	// the drain after exit: read progress, readers in a callback, and the
 	// read ends to close when reading stalled
 	progress   atomic.Int64
@@ -120,7 +128,8 @@ func StartHeadless(cfg HeadlessConfig, on func(Output)) (*Headless, error) {
 		return nil, fmt.Errorf("claude's stderr: %w", err)
 	}
 	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
-	h := &Headless{outR: stdout, errR: stderr, cfg: cfg, cmd: cmd, stdin: stdin, writing: make(chan struct{}, 1), closed: make(chan struct{}), done: make(chan struct{})}
+	h := &Headless{outR: stdout, errR: stderr, cfg: cfg, cmd: cmd, stdin: stdin, writing: make(chan struct{}, 1), closed: make(chan struct{}),
+		ending: make(chan struct{}), restarted: make(chan struct{}), done: make(chan struct{})}
 	start := cfg.Start
 	if start == nil {
 		start = func(c *exec.Cmd) (<-chan error, error) {
@@ -259,12 +268,18 @@ func readLines(r io.Reader, limit int, line func(b []byte, cut bool)) {
 	}
 }
 
-// track keeps whether a turn is open, for End.
+// track keeps whether a turn is open and how many started, for End.
 func (h *Headless) track(o Output) {
 	h.turnMu.Lock()
 	defer h.turnMu.Unlock()
 	switch o.Kind {
 	case OutInit:
+		h.started++
+		select {
+		case <-h.ending: // a turn started once End began: End stops Claude
+			h.restartOnce.Do(func() { close(h.restarted) })
+		default:
+		}
 		if !h.running {
 			h.running, h.ended = true, make(chan struct{})
 		}
@@ -298,17 +313,26 @@ func cutText(s string, n int) string {
 	return s[:n]
 }
 
-// ErrInputClosed is a write after End closed Claude's input.
+// ErrInputClosed is a write after End began or closed Claude's input.
 var ErrInputClosed = errors.New("claude's input is closed")
 
-func (h *Headless) write(ctx context.Context, v any) error {
+// write writes v to Claude. Once End began only its interrupt (ending
+// true) is written: a prompt or an answer would let Claude start a turn or
+// run a tool after the user ended.
+func (h *Headless) write(ctx context.Context, v any, ending bool) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("encode for claude: %w", err)
 	}
+	refused := h.ending
+	if ending {
+		refused = nil // never ready
+	}
 	select {
 	case h.writing <- struct{}{}:
 	case <-h.closed:
+		return ErrInputClosed
+	case <-refused:
 		return ErrInputClosed
 	case <-ctx.Done():
 		return fmt.Errorf("write to claude: %w", ctx.Err())
@@ -316,6 +340,8 @@ func (h *Headless) write(ctx context.Context, v any) error {
 	defer func() { <-h.writing }()
 	select {
 	case <-h.closed: // closed while this write waited its turn
+		return ErrInputClosed
+	case <-refused: // End began meanwhile
 		return ErrInputClosed
 	default:
 	}
@@ -336,7 +362,12 @@ func (h *Headless) closeInput() {
 // Send writes a prompt as the user typed it (a slash command too: Claude
 // runs it, or says it isn't available headless).
 func (h *Headless) Send(text string) error {
-	return h.write(context.Background(), map[string]any{keyType: roleUser, "message": map[string]any{"role": roleUser, "content": text}})
+	h.sent.Add(1) // before the write: End, seeing it, counts it as waiting
+	err := h.write(context.Background(), map[string]any{keyType: roleUser, "message": map[string]any{"role": roleUser, "content": text}}, false)
+	if err != nil {
+		h.sent.Add(-1)
+	}
+	return err
 }
 
 // Interrupt asks Claude to stop the running turn.
@@ -344,7 +375,7 @@ func (h *Headless) Interrupt() error { return h.interrupt(context.Background()) 
 
 func (h *Headless) interrupt(ctx context.Context) error {
 	return h.write(ctx, map[string]any{keyType: "control_request", "request_id": fmt.Sprintf("int-%d", h.nextID.Add(1)),
-		"request": map[string]any{"subtype": "interrupt"}})
+		"request": map[string]any{"subtype": "interrupt"}}, true)
 }
 
 // Allow answers permission request id: run the tool with its input as
@@ -366,17 +397,23 @@ func (h *Headless) Deny(id, message string) error {
 
 func (h *Headless) answer(id string, response map[string]any) error {
 	return h.write(context.Background(), map[string]any{keyType: "control_response", "response": map[string]any{
-		"subtype": "success", "request_id": id, "response": response}})
+		"subtype": "success", "request_id": id, "response": response}}, false)
 }
 
-// End ends the session: an interrupt and its result if a turn runs, then
-// stdin closed, then Stop if Claude still runs after EndWait, then Kill
+// End ends the session, and Claude starts no turn from then on: no prompt
+// or answer is written any more; an interrupt and its result if a turn
+// runs; then, when Claude has a prompt it was sent but started no turn for
+// (typed mid-turn, Claude holds it and would run it next, even past the
+// end of its input), Stop at once; otherwise stdin closed, and Stop if
+// Claude still runs after EndWait or starts a turn all the same; then Kill
 // after EndWait more. Each step is bounded: a write that blocks (Claude
 // stopped reading) delays it by EndWait at most, and closing stdin fails
 // that write. ctx cuts the waits short (straight to Stop).
 func (h *Headless) End(ctx context.Context) error {
-	h.turnMu.Lock()
+	h.turnMu.Lock() // with track: a turn started from here on is a restart
+	h.endOnce.Do(func() { close(h.ending) })
 	running, ended := h.running, h.ended
+	waiting := h.sent.Load() > h.started // a prompt Claude holds: never let it run
 	h.turnMu.Unlock()
 	wait := h.cfg.EndWait
 	if running {
@@ -385,19 +422,23 @@ func (h *Headless) End(ctx context.Context) error {
 			select {
 			case <-ended:
 			case <-h.done:
+			case <-h.restarted:
 			case <-ictx.Done():
 			}
 		}
 		cancel()
 	}
-	h.closeInput()
 	t := time.NewTimer(wait)
 	defer t.Stop()
-	select {
-	case <-h.done:
-		return nil
-	case <-t.C:
-	case <-ctx.Done():
+	if !waiting {
+		h.closeInput()
+		select {
+		case <-h.done:
+			return nil
+		case <-h.restarted: // a turn started after all: stop it at once
+		case <-t.C:
+		case <-ctx.Done():
+		}
 	}
 	if err := h.Stop(); err != nil {
 		return err
@@ -424,8 +465,11 @@ func (h *Headless) Stop() error {
 	default:
 	}
 	h.stopped.Store(true)
+	// The signal before stdin's end: an end of input Claude saw first
+	// could start a turn for a prompt it holds.
+	err := h.kill(h.cfg.Stop)
 	h.closeInput()
-	return h.kill(h.cfg.Stop)
+	return err
 }
 
 // kill sends Claude stop (nil: Process.Kill); a Claude that exited

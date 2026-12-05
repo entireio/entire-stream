@@ -1324,7 +1324,18 @@ session host, and the terminal shows it.
    it; `/exit` (any case) ends Claude (an interrupt if a turn runs, stdin
    closed, then SIGTERM and SIGKILL to its process group, each step
    bounded), the transcript stream and the host together, and the command
-   exits with Claude's status once its host is gone. Ctrl-C stops the
+   exits with Claude's status once its host is gone. Once ending began
+   Claude starts no turn: no prompt or answer is written to it any more
+   (a prompt still queued says it was not sent), and when it holds a
+   prompt it started no turn for (one typed mid-turn goes to its stdin at
+   once, and Claude would run it after the interrupt, even past the end
+   of its input: in bypass, tools after the user ended), the end skips
+   closing stdin: SIGTERM to its group follows the interrupted turn's
+   result (or at once when no turn runs), before stdin closes. Every
+   prompt sent counts as held, less the turns started, so a Claude that
+   merged prompts into one turn is stopped rather than left to exit by
+   itself; a turn that starts anyway once ending began is stopped at its
+   start. The page's End is the same end. Ctrl-C stops the
    running turn only (once per turn), or says "Nothing to stop; /exit
    ends the session".
 5. Reported to entire-api (wire: Appendix A of entire-api's console plan):
@@ -2059,6 +2070,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Claude's command line is the driver's flags, the session, then the user's arguments; the options the driver owns are refused, in a cluster of short flags too; a `--resume` that is not a session id is refused as such | `claude.TestHeadlessArgs`, `stream/claude.TestConsoleArgs` |
 | Lines are bounded: Claude's stdout and stderr, a terminal's, the host's | `claude.TestReadLinesBounded`, `TestHeadlessOversizedLineIsDropped`, `console.TestReadLineIsBounded` |
 | Ending is bounded: interrupt, stdin closed, stop, kill | `claude.TestHeadlessEndInterruptsTheTurn`, `TestHeadlessEndStopsADeafClaude` |
+| Ending starts no turn: a prompt Claude holds (typed mid-turn, or sent and not yet started) never runs; Claude is stopped after the interrupt's result, stdin left open until then | `claude.TestHeadlessEndRunsNoQueuedPrompt`, `TestHeadlessEndRunsNoUnstartedPrompt`, `e2e.TestConsoleExitRunsNoQueuedPrompt` |
 | A slash command's reply is shown once: /compact's repeat of earlier replies (seen live: /model's) isn't shown again, in any order around its own reply (shown at once) and its boundary; the same reply outside a /compact turn, an automatic compaction's, a `<synthetic>` notice, and a held reply (before the next output, in order, or when the output ends) are shown; /compact with arguments or a leading slash counts | `claude.TestStreamReaderSaysLocalRepliesOnce`, `TestHeadlessSaysAHeldReplyAtTheEnd` |
 | Headless Claude: init and its mode, a permission round trip, an interrupt, the end (real Claude, nightly) | `claude.TestContractHeadless*` |
 | Host calls match the wire | `livestream.TestRegisterHost*`, `TestPostHostStateBody`, `TestPostHostEvents`, `TestPermissions`, `TestProbeToken`, `TestRetryable` |

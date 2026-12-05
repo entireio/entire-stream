@@ -40,6 +40,13 @@ const headlessChildPidEnv = "ENTIRE_STREAM_TEST_HEADLESS_CHILD_PID"
 //     headlessChildPidEnv) and exits 0.
 //   - "linger": the orphan's child: sleeps.
 //   - "flood": writes floodLines messages of about 400 bytes and exits at once.
+//   - "queue": the first prompt's turn waits for an interrupt (then
+//     aborted_tools); prompts read meanwhile queue, as Claude keeps a prompt
+//     typed mid-turn, and each runs a whole turn once nothing more is read
+//     (at stdin's end, where Claude drains its input): a queued prompt
+//     shows only if it was left to run.
+//   - "lazy": every prompt queues as in "queue": no turn starts before
+//     stdin's end.
 func TestHeadlessHelper(t *testing.T) {
 	mode, ok := os.LookupEnv(headlessHelperEnv)
 	if !ok {
@@ -89,6 +96,8 @@ func runHeadlessHelper(mode string) int {
 		fmt.Fprintln(os.Stderr, "Error: not logged in")
 		return 3
 	}
+	var queued []string // "queue" and "lazy": prompts not yet run
+	turns := 0
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
 		var m map[string]any
@@ -97,6 +106,12 @@ func runHeadlessHelper(mode string) int {
 		}
 		switch m["type"] {
 		case "user":
+			if mode == "lazy" || mode == "queue" && turns > 0 {
+				msg, _ := m["message"].(map[string]any) //nolint:errcheck // a test fake
+				queued = append(queued, fmt.Sprint(msg["content"]))
+				continue
+			}
+			turns++
 			emit(map[string]any{"type": "system", "subtype": "init", "claude_code_version": "2.1.3", "permissionMode": "default"})
 			switch mode {
 			case "deaf":
@@ -105,7 +120,7 @@ func runHeadlessHelper(mode string) int {
 				emit(map[string]any{"type": "control_request", "request_id": "r1", "request": map[string]any{
 					"subtype": "can_use_tool", "tool_name": "Bash", "input": map[string]any{"command": "ls"}}})
 				continue
-			case "hold":
+			case "hold", "queue":
 				continue // the turn runs until interrupted
 			}
 			msg, _ := m["message"].(map[string]any) //nolint:errcheck // a test fake
@@ -120,6 +135,12 @@ func runHeadlessHelper(mode string) int {
 				map[string]any{"type": "text", "text": string(data)}}}})
 			emit(map[string]any{"type": "result", "subtype": "success", "terminal_reason": "completed"})
 		}
+	}
+	for _, p := range queued { // stdin ended: the queued prompts run
+		emit(map[string]any{"type": "system", "subtype": "init", "claude_code_version": "2.1.3", "permissionMode": "default"})
+		emit(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{
+			map[string]any{"type": "text", "text": p}}}})
+		emit(map[string]any{"type": "result", "subtype": "success", "terminal_reason": "completed"})
 	}
 	return 0
 }
@@ -233,6 +254,70 @@ func TestHeadlessEndInterruptsTheTurn(t *testing.T) {
 	}
 	if err := h.Send("late"); !errors.Is(err, ErrInputClosed) {
 		t.Fatalf("Send after End = %v, want ErrInputClosed", err)
+	}
+}
+
+// A prompt typed mid-turn is already Claude's when End comes: End
+// interrupts the turn, then stops Claude at its result instead of closing
+// stdin, which would let Claude run the queued prompt as a turn of its own
+// (in bypass, tools after the user ended). Nothing goes to Claude meanwhile.
+func TestHeadlessEndRunsNoQueuedPrompt(t *testing.T) {
+	h, o := startHelper(t, "queue", HeadlessConfig{EndWait: 5 * time.Second})
+	if err := h.Send("work"); err != nil {
+		t.Fatal(err)
+	}
+	o.waitFor(t, OutInit)
+	if err := h.Send("queued"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := h.End(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	<-h.Done()
+	if took := time.Since(start); took >= 5*time.Second {
+		t.Fatalf("End took %v: it waited for Claude to exit by itself", took)
+	}
+	assertNoQueuedTurn(t, h, o, 1)
+}
+
+// A prompt sent but not yet started when End comes (no turn runs) is not
+// left to run either: Claude is stopped at once.
+func TestHeadlessEndRunsNoUnstartedPrompt(t *testing.T) {
+	h, o := startHelper(t, "lazy", HeadlessConfig{})
+	if err := h.Send("queued"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.End(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	<-h.Done()
+	assertNoQueuedTurn(t, h, o, 0)
+}
+
+// assertNoQueuedTurn checks that the prompt "queued" ran no turn (turns
+// started in all, before End), and that Claude was stopped, so its exit is
+// ours.
+func assertNoQueuedTurn(t *testing.T, h *Headless, o *outputs, turns int) {
+	t.Helper()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	inits := 0
+	for _, k := range o.seen {
+		if k == OutInit {
+			inits++
+		}
+	}
+	for _, x := range o.out { // what waitFor didn't take
+		if x.Kind == OutMessage && len(x.Message.Blocks) > 0 && x.Message.Blocks[0].Text == "queued" {
+			t.Fatalf("the queued prompt ran after End: %v", o.seen)
+		}
+	}
+	if inits != turns {
+		t.Fatalf("%d turns started, want %d: %v", inits, turns, o.seen)
+	}
+	if !h.Stopped() {
+		t.Fatal("Claude exited by itself: it was left to drain its input")
 	}
 }
 

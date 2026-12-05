@@ -125,6 +125,37 @@ func TestConsoleCtrlCStopsTheTurn(t *testing.T) {
 	}
 }
 
+// A prompt typed during a long tool turn is written to Claude at once, and
+// Claude holds it for its next turn; /exit then interrupts the turn and
+// ends Claude before it takes that prompt in: no turn, so no tool, runs
+// after the user ended (in bypass, tools would run unasked).
+func TestConsoleExitRunsNoQueuedPrompt(t *testing.T) {
+	r := newRig(t, streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{
+		"wait": {{Tool: "Bash", Input: "sleep 60", Block: true}},
+		"*":    {{Tool: "Bash", Input: "touch after-the-end"}, {Text: "ran after the end"}},
+	}})
+	x := r.start("claude", "--console")
+	x.see(startNotice)
+	x.send("wait")
+	x.see("* Bash sleep 60")
+	x.send("next")
+	streamtest.WaitFor(t, "the queued prompt to reach claude", func() bool { return slices.Contains(prompts(r), "next") })
+	x.send("/exit")
+	if code := x.exit(); code != 0 {
+		t.Fatalf("exit %d; printed:\n%s", code, x.out)
+	}
+	if turns := r.claude.Turns(t); !slices.Equal(turns, []string{"wait"}) {
+		t.Fatalf("claude ran turns %q after /exit; printed:\n%s", turns, x.out)
+	}
+	interrupted := false
+	for _, m := range r.claude.Stdin(t) {
+		interrupted = interrupted || m["type"] == "control_request"
+	}
+	if !interrupted || strings.Contains(x.out.String(), "ran after the end") {
+		t.Fatalf("interrupt sent %v; printed:\n%s", interrupted, x.out)
+	}
+}
+
 // The login expires mid-session: Claude keeps running, the terminal says
 // so; after `entire login` the host and the transcript stream resume by
 // themselves, the stream on the same stream with the same seqs.

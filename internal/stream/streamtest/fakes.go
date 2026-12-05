@@ -173,6 +173,16 @@ func (c ConsoleClaude) Stdin(t *testing.T) []map[string]any {
 	return out
 }
 
+// Turns returns the prompts the fake claude started a turn for, in order.
+func (c ConsoleClaude) Turns(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(c.Dir, "turns"))
+	if err != nil {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
 // PID returns the fake claude's process ID, 0 before it ran.
 func (c ConsoleClaude) PID() int {
 	data, err := os.ReadFile(filepath.Join(c.Dir, "pid"))
@@ -191,7 +201,15 @@ type fakeClaude struct {
 	in   chan map[string]any
 	n    int
 	held []map[string]any // prompts read during a step, taken in after it
+	// interrupted: the last turn ended by an interrupt; a held prompt then
+	// waits heldAfterInterrupt, as Claude winds the aborted turn down
+	interrupted bool
 }
+
+// heldAfterInterrupt is how long the fake takes before it takes in a prompt
+// held during a turn that was interrupted: real Claude needs a moment (and a
+// model's reply before any tool) before the next turn does anything.
+const heldAfterInterrupt = time.Second
 
 func runFakeClaude(args []string) int {
 	path := os.Getenv(FakeClaudeEnv)
@@ -244,6 +262,10 @@ func (f *fakeClaude) read() {
 }
 
 func (f *fakeClaude) next() (map[string]any, bool) {
+	if len(f.held) > 0 && f.interrupted {
+		time.Sleep(heldAfterInterrupt)
+	}
+	f.interrupted = false
 	if len(f.held) > 0 {
 		m := f.held[0]
 		f.held = f.held[1:]
@@ -270,6 +292,10 @@ func promptText(m map[string]any) string {
 func (f *fakeClaude) turn(prompt string) {
 	// Each transcript line is written before what the host prints: a test
 	// that ends on the print can't race the write (its folder's removal).
+	if log, err := os.OpenFile(filepath.Join(f.dir, "turns"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err == nil {
+		_, _ = log.WriteString(prompt + "\n") //nolint:errcheck // the test notices
+		_ = log.Close()
+	}
 	f.transcript("user", prompt)
 	f.emit(map[string]any{"type": "system", "subtype": "init", "claude_code_version": or(f.sc.Version, FakeClaudeVersion),
 		"permissionMode": or(f.sc.PermissionMode, "default"), "model": "claude-haiku"})
@@ -317,6 +343,7 @@ func (f *fakeClaude) tool(id string, s FakeStep) (interrupted bool) {
 		case "control_request":
 			f.emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": m["request_id"]}})
 			f.result("error_during_execution", "aborted_tools")
+			f.interrupted = true
 			return true
 		case "control_response":
 			resp, _ := m["response"].(map[string]any) //nolint:errcheck // a test fake
