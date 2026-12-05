@@ -366,10 +366,17 @@ func blocks(raw json.RawMessage) []Block {
 	return out
 }
 
-// permissionSummary is the one line a permission prompt shows: the
-// command, the file, the pattern or the URL, else the plan's first line
-// (ExitPlanMode's), else the description, else the input itself.
+// permissionSummary is what a permission prompt shows: the command, the
+// file, the pattern or the URL, else ExitPlanMode's plan, whole (the
+// approver reads it; the console bounds it), else the description, else
+// the input itself.
 func permissionSummary(description string, input json.RawMessage) string {
+	return summary(description, input, strings.TrimSpace)
+}
+
+// summary is permissionSummary with plan as what it says of a plan ("":
+// nothing, as for an empty one).
+func summary(description string, input json.RawMessage, plan func(string) string) string {
 	var in map[string]any
 	if json.Unmarshal(input, &in) != nil {
 		in = nil
@@ -379,8 +386,8 @@ func permissionSummary(description string, input json.RawMessage) string {
 			return s
 		}
 	}
-	if plan, ok := in["plan"].(string); ok {
-		if s := planSummary(plan); s != "" {
+	if p, ok := in["plan"].(string); ok {
+		if s := plan(p); s != "" {
 			return s
 		}
 	}
@@ -390,34 +397,33 @@ func permissionSummary(description string, input json.RawMessage) string {
 	return string(input)
 }
 
-// planSummary is a plan's first line that says something, without its
-// Markdown heading marks, and how many lines more there are ("": an empty
-// plan).
-func planSummary(plan string) string {
-	var lines []string
+// atxHeading is a Markdown ATX heading's marks: 1 to 6 #, then a space.
+var atxHeading = regexp.MustCompile(`^#{1,6}[ \t]+`)
+
+// planLine is a plan's first line that says something, without a Markdown
+// heading's marks, and how many lines more there are ("": an empty plan).
+func planLine(plan string) string {
+	first, more := "", 0
 	for l := range strings.Lines(plan) {
-		if l = strings.TrimSpace(l); l != "" {
-			lines = append(lines, l)
+		switch l = strings.TrimSpace(l); {
+		case l == "":
+		case first == "":
+			first = atxHeading.ReplaceAllString(l, "")
+		default:
+			more++
 		}
 	}
-	if len(lines) == 0 {
-		return ""
-	}
-	first := strings.TrimSpace(strings.TrimLeft(lines[0], "#"))
-	if first == "" {
-		first = lines[0]
-	}
-	switch more := len(lines) - 1; more {
-	case 0:
+	switch {
+	case first == "" || more == 0:
 		return first
-	case 1:
+	case more == 1:
 		return first + " (1 more line)"
-	default:
-		return first + " (" + strconv.Itoa(more) + " more lines)"
 	}
+	return first + " (" + strconv.Itoa(more) + " more lines)"
 }
 
-// ToolSummary is a tool call's one line, as permissionSummary.
+// ToolSummary is a tool call's one line, as permissionSummary but for a
+// plan: its first line (planLine).
 func ToolSummary(input json.RawMessage) string {
 	var in struct {
 		Description string `json:"description"`
@@ -425,7 +431,7 @@ func ToolSummary(input json.RawMessage) string {
 	if json.Unmarshal(input, &in) != nil {
 		in.Description = ""
 	}
-	return permissionSummary(in.Description, input)
+	return summary(in.Description, input, planLine)
 }
 
 // localTags are the wrappers Claude puts around a slash command's reply.

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -536,7 +537,33 @@ func (v *view) showPermission(p *PermissionView) {
 	if p.Subagent != "" {
 		who = " (" + printable(p.Subagent) + ")"
 	}
-	v.print("? #" + strconv.Itoa(n) + " Allow " + printable(p.Tool) + who + ": " + printable(p.Summary) + " [y/n]")
+	v.print("? #" + strconv.Itoa(n) + " Allow " + printable(p.Tool) + who + ": " + printable(v.summaryAbove(p.Summary)) + " [y/n]")
+}
+
+// maxSummaryLines bounds the lines of a summary a terminal prints above
+// its permission prompt (the summary itself is at most 16 KiB).
+const maxSummaryLines = 60
+
+// atxHeading is a Markdown ATX heading's marks: 1 to 6 #, then a space.
+var atxHeading = regexp.MustCompile(`^#{1,6}[ \t]+`)
+
+// summaryAbove prints a summary of several lines (ExitPlanMode's plan, a
+// command with a heredoc) above the prompt, indented, at most
+// maxSummaryLines of them, and returns the prompt's one line: its first
+// line, without a Markdown heading's marks. A one-line summary is the
+// prompt's line as it is.
+func (v *view) summaryAbove(summary string) string {
+	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(summary), "\r\n", "\n"), "\n")
+	if len(lines) < 2 {
+		return summary
+	}
+	for _, l := range lines[:min(len(lines), maxSummaryLines)] {
+		v.print("    " + printableText(l))
+	}
+	if more := len(lines) - maxSummaryLines; more > 0 {
+		v.print(fmt.Sprintf("    … (%d more lines)", more))
+	}
+	return atxHeading.ReplaceAllString(lines[0], "")
 }
 
 func (v *view) showStatus(s StatusView) {

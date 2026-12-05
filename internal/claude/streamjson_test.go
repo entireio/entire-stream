@@ -28,9 +28,9 @@ func TestStreamReaderParse(t *testing.T) {
 			`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git push"},"tool_use_id":"tu3"}}`,
 			[]Output{{Kind: OutPermission, Permission: Permission{RequestID: "r1", Tool: "Bash", Summary: "git push", ToolUseID: "tu3",
 				Input: json.RawMessage(`{"command":"git push"}`)}}}},
-		{"ExitPlanMode's request, summarized by its plan's first line, not its JSON",
+		{"ExitPlanMode's request, summarized by its whole plan, not its JSON",
 			`{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{"plan":"\n# Plan: add hello.txt\n\n1. Write it\n2. Check it\n","planFilePath":"/home/u/.claude/plans/p.md"},"tool_use_id":"tu4"}}`,
-			[]Output{{Kind: OutPermission, Permission: Permission{RequestID: "r2", Tool: "ExitPlanMode", Summary: "Plan: add hello.txt (2 more lines)", ToolUseID: "tu4",
+			[]Output{{Kind: OutPermission, Permission: Permission{RequestID: "r2", Tool: "ExitPlanMode", Summary: "# Plan: add hello.txt\n\n1. Write it\n2. Check it", ToolUseID: "tu4",
 				Input: json.RawMessage(`{"plan":"\n# Plan: add hello.txt\n\n1. Write it\n2. Check it\n","planFilePath":"/home/u/.claude/plans/p.md"}`)}}}},
 		{"a one-line plan",
 			`{"type":"control_request","request_id":"r3","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{"plan":"Just do it"},"tool_use_id":"tu5"}}`,
@@ -178,5 +178,25 @@ func TestStreamReaderSaysLocalRepliesOnce(t *testing.T) {
 				t.Fatalf("said %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A tool line is one line: a plan's first line, without a Markdown
+// heading's marks (only those: "#123" stays), and how many lines follow.
+func TestToolSummaryOfAPlan(t *testing.T) {
+	t.Parallel()
+	for plan, want := range map[string]string{
+		"\n## Plan: add hello.txt\n\n1. Write it\n2. Check it\n": "Plan: add hello.txt (2 more lines)",
+		"#123 is the issue\nfix it":                              "#123 is the issue (1 more line)",
+		"Just do it":                                             "Just do it",
+		"#\tTabbed heading":                                      "Tabbed heading",
+	} {
+		input, err := json.Marshal(map[string]string{"plan": plan, "planFilePath": "/p.md"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ToolSummary(input); got != want {
+			t.Errorf("ToolSummary(%q) = %q, want %q", plan, got, want)
+		}
 	}
 }

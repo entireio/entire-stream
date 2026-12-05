@@ -213,6 +213,23 @@ func TestViewFailureFixEndsTheSentence(t *testing.T) {
 	}
 }
 
+// A summary of several lines (ExitPlanMode's plan) is printed above its
+// prompt, indented, without its control characters and bounded; the
+// prompt is one line, the first without its heading's marks.
+func TestViewShowsAMultiLineSummaryAbovePrompt(t *testing.T) {
+	t.Parallel()
+	r := newViewRig(t)
+	plan := "# Plan: add hello.txt\n\n1. Write it\x1b[2K\n2. Check it"
+	r.say(wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "ExitPlanMode", Summary: plan}},
+		"    # Plan: add hello.txt\n    \n    1. Write it^[[2K\n    2. Check it\n? #1 Allow ExitPlanMode: Plan: add hello.txt [y/n]")
+	long := "#123 first" + strings.Repeat("\nmore", maxSummaryLines+4)
+	r.say(wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r2", Tool: "ExitPlanMode", Summary: long}},
+		"    more\n    … (5 more lines)\n? #2 Allow ExitPlanMode: #123 first [y/n]")
+	if n := strings.Count(r.out.String(), "    more\n"); n != maxSummaryLines-1 {
+		t.Fatalf("%d lines of the long plan shown, want %d", n, maxSummaryLines-1)
+	}
+}
+
 // typeOnly types line and waits until the view printed want after it; it
 // reads nothing the view sent: a stray send fails the next typeLine.
 func (r *viewRig) typeOnly(line, want string) {
