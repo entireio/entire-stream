@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_017Gp3dzz3hUDJKwnK3ZgSJa",
+  "agent_id": "ad7efad95a3970e2a",
+  "subagent_type": "general-purpose",
+  "task_description": "Trail A stream: round 2 fixes",
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 100849,
+    "cache_read_tokens": 1443043,
+    "output_tokens": 8328,
+    "api_call_count": 18
+  },
+  "started_at": "2026-12-04T16:45:27.977451-08:00",
+  "completed_at": "2026-12-04T16:47:06.456154-08:00"
+}
