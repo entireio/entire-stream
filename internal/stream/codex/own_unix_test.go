@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -151,4 +152,48 @@ func TestCodexRunForAnIDESessionIsRefused(t *testing.T) {
 	if ids := in.IDs(); len(ids) != 0 {
 		t.Fatalf("streamed %v", ids)
 	}
+}
+
+// The rest of a stream's life: asked twice it says so; a SIGTERM stops the
+// background run and leaves the stream open; asked again it resumes that
+// stream; quitting the window then closes it.
+func TestCodexRunByCodexTwiceSignalledAndResumed(t *testing.T) {
+	repo, in := ownCodexEnv(t)
+	window := runningCodex(t, codexLink(t), repo)
+	if out, err := runAsCodex(t, repo); err != nil || !strings.HasPrefix(out, "Streaming this Codex session") {
+		t.Fatalf("first: err = %v, printed %q", err, out)
+	}
+	streamtest.WaitFor(t, "the session so far", func() bool { return len(in.Events(ownCodexID)) >= 2 })
+	if out, err := runAsCodex(t, repo); err != nil || !strings.HasPrefix(out, "This Codex session ("+ownCodexID+") is already streaming") {
+		t.Fatalf("twice: err = %v, printed %q", err, out)
+	}
+	h, ok := agentrun.StreamedBy(repo, ownCodexID)
+	if !ok {
+		t.Fatal("no background run holds the session")
+	}
+	if err := syscall.Kill(h.PID, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "the background run to stop", func() bool {
+		_, streamed := agentrun.StreamedBy(repo, ownCodexID)
+		return !streamed
+	})
+	if got := in.Stored(ownCodexID); got[len(got)-1] == streamtest.KindClose {
+		t.Fatalf("the signal closed the stream: %v", got)
+	}
+	if out, err := runAsCodex(t, repo); err != nil || !strings.HasPrefix(out, "Streaming this Codex session") {
+		t.Fatalf("again: err = %v, printed %q", err, out)
+	}
+	_ = syscall.Kill(window, syscall.SIGKILL) //nolint:errcheck // it runs
+	streamtest.WaitFor(t, "the session's close", func() bool {
+		got := in.Stored(ownCodexID)
+		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
+	})
+	if ids := slices.Compact(in.StreamIDs(ownCodexID)); len(ids) != 1 {
+		t.Fatalf("streams %v, want the one resumed", ids)
+	}
+	streamtest.WaitFor(t, "the background run to end", func() bool {
+		_, streamed := agentrun.StreamedBy(repo, ownCodexID)
+		return !streamed
+	})
 }
