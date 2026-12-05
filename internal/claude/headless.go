@@ -171,6 +171,12 @@ func (h *Headless) readStdout(r io.Reader, on func(Output)) {
 			}
 		})
 	})
+	h.callback(func() { // replies held for a turn whose result never came
+		for _, o := range reader.flush() {
+			h.track(o)
+			on(o)
+		}
+	})
 }
 
 // drain waits for the readers to finish. Once DrainWait passes with no

@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"hash/fnv"
 	"regexp"
 	"slices"
 	"strings"
@@ -105,20 +106,24 @@ type streamReader struct {
 	subagents map[string]string // task_id → description
 	running   []Subagent        // the subagents running now, oldest first
 
-	// A compaction (/compact) may give earlier slash commands' replies
-	// again, which the terminal already showed (seen live: /model's after
-	// /model then /compact). Its compact_boundary line starts it: until the
-	// turn's result, a reply already said is held, and said only when it
-	// is the turn's last (/compact's own reply, said before). A uuid
-	// already given is a replay at any time.
-	localIDs   map[string]bool // the local replies' uuids
-	localTexts map[string]bool // the local replies' texts said
-	compacting bool
-	held       *Output
+	// A /compact may give earlier slash commands' replies again, which
+	// the terminal already showed (seen live: /model's, before
+	// "Compacted"). Only replies (lines with local_command_run) are
+	// deduplicated: a reply whose uuid was given is a replay at any time;
+	// one repeating a text said earlier is held until the turn shows what
+	// it is. In a /compact turn (its own reply's command is compact, or a
+	// manual compact_boundary) the held and later repeats of other commands
+	// are dropped and its own reply said at once; otherwise the held are
+	// said at the turn's result, or when the output ends (flush).
+	localIDs   map[string]bool // the replies' uuids
+	localTexts map[uint64]bool // the replies' texts said, as 64-bit hashes
+	compacting bool            // this turn is a /compact
+	held       []Output        // repeats held in this turn, oldest first
 }
 
-// maxRemembered bounds each of the local replies' sets: past it, a set
-// starts again (a replay then may show again).
+// maxRemembered bounds each of the replies' sets: at it, the set is
+// cleared and starts again (a replay of a reply from before may then show
+// again).
 const maxRemembered = 4096
 
 type line struct {
@@ -134,7 +139,10 @@ type line struct {
 	Parent         *string         `json:"parent_tool_use_id"`
 	UUID           string          `json:"uuid"`
 	LocalRun       json.RawMessage `json:"local_command_run"`
-	LocalOutcome   *struct {
+	Compact        *struct {
+		Trigger string `json:"trigger"`
+	} `json:"compact_metadata"`
+	LocalOutcome *struct {
 		Kind string `json:"kind"`
 	} `json:"local_command_outcome"`
 	TaskID      string `json:"task_id"`
@@ -190,14 +198,13 @@ func (r *streamReader) parse(data []byte) []Output {
 		}
 		return []Output{{Kind: OutTasks, Tasks: tasks}}
 	case l.Type == typeSystem && l.Subtype == "compact_boundary":
-		r.compacting = true
+		if l.Compact != nil && l.Compact.Trigger == "manual" {
+			r.compacting, r.held = true, nil
+		}
 		return nil
 	case l.Type == "result":
-		out := []Output{{Kind: OutResult, Result: result(l.Subtype, l.TerminalReason)}}
-		if r.held != nil {
-			out = append([]Output{*r.held}, out...)
-		}
-		r.compacting, r.held = false, nil
+		out := append(r.flush(), Output{Kind: OutResult, Result: result(l.Subtype, l.TerminalReason)})
+		r.compacting = false
 		return out
 	case l.Type == "control_request" && l.Request != nil && l.Request.Subtype == "can_use_tool":
 		q := l.Request
@@ -206,36 +213,65 @@ func (r *streamReader) parse(data []byte) []Output {
 			Subagent: r.subagents[q.AgentID], Input: q.Input}}}
 	case (l.Type == "assistant" || l.Type == roleUser) && l.Message != nil:
 		o := r.message(l)
-		if o.Kind == OutLocal {
-			return r.local(l.UUID, o)
+		if o.Kind == OutLocal && len(l.LocalRun) > 0 {
+			return r.reply(l.UUID, localCommand(l.LocalRun), o)
 		}
 		return []Output{o}
 	}
 	return nil
 }
 
-// local is a local reply as said: nothing for a replay (a uuid already
-// given, or in a compaction a text already said: held, see streamReader).
-func (r *streamReader) local(uuid string, o Output) []Output {
+// reply is a slash command's reply as said now (see streamReader).
+func (r *streamReader) reply(uuid, command string, o Output) []Output {
 	if uuid != "" {
 		if r.localIDs[uuid] {
 			return nil
 		}
 		r.localIDs = remember(r.localIDs, uuid)
 	}
-	if r.compacting && r.localTexts[o.Text] {
-		r.held = &o
+	key := textHash(o.Text)
+	switch {
+	case command == "compact":
+		r.compacting, r.held = true, nil
+	case !r.localTexts[key]:
+	case r.compacting:
+		return nil
+	default:
+		r.held = append(r.held, o)
 		return nil
 	}
-	r.held = nil
-	r.localTexts = remember(r.localTexts, o.Text)
+	r.localTexts = remember(r.localTexts, key)
 	return []Output{o}
 }
 
-// remember adds key to set, made or started again as needed.
-func remember(set map[string]bool, key string) map[string]bool {
+// flush is the replies held: at the turn's result, or when Claude's output
+// ends.
+func (r *streamReader) flush() []Output {
+	out := r.held
+	r.held = nil
+	return out
+}
+
+// localCommand is local_command_run's command, "" when it names none.
+func localCommand(raw json.RawMessage) string {
+	var v struct {
+		Command string `json:"command"`
+	}
+	_ = json.Unmarshal(raw, &v) //nolint:errcheck // an unreadable one names no command
+	return strings.TrimPrefix(v.Command, "/")
+}
+
+// textHash is a reply's text as remembered.
+func textHash(s string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s)) // a hash never fails
+	return h.Sum64()
+}
+
+// remember adds key to set, made, or cleared at maxRemembered, as needed.
+func remember[K comparable](set map[K]bool, key K) map[K]bool {
 	if set == nil || len(set) >= maxRemembered {
-		set = map[string]bool{}
+		set = map[K]bool{}
 	}
 	set[key] = true
 	return set

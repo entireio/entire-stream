@@ -1237,14 +1237,18 @@ Missing features, gaps for less common options, and robustness.
 - **149. Pin what /compact gives on stdout.** _(Console)_ What: extend
     `internal/claude/contract_headless_test.go` (nightly, real Claude) to
     run `/model`, then `/compact`, and record the stream-JSON lines the
-    compaction gives: whether `compact_boundary` comes before the earlier
-    replies it repeats, whether those keep their `uuid` or carry
-    `isReplay`; then narrow `streamReader.local` to that shape. Why: the
-    console's dedupe (`streamjson.go`) is built from the terminal seen live
-    (the replies printed again before "Compacted") and the SDK's
-    documented `compact_boundary` and `uuid`, not from a captured line; a
-    boundary sent after the replies would let them through. Where:
-    `internal/claude` (`streamjson.go`, the contract test).
+    compaction gives: whether the replies it repeats carry
+    `local_command_run` and which command, their `uuid` (kept or new),
+    `isReplay`, and where `compact_boundary` comes; then narrow
+    `streamReader.reply` to that shape. Why: the console's dedupe
+    (`streamjson.go`) is built from the terminal seen live (the replies
+    printed again before "Compacted") and the SDK's documented
+    `compact_boundary` (its `trigger`) and `uuid`, not from a captured
+    line. It doesn't depend on their order, but it assumes the repeats
+    carry `local_command_run` naming their own command (not `compact`);
+    and a repeated reply outside a /compact turn waits for the turn's
+    result. Where: `internal/claude` (`streamjson.go`, the contract
+    test).
 
 - **133. Two terminals starting the same session at once.** _(Console)_
     What: when a second `--console` of a session gets `already_running`
