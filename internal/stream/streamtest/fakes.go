@@ -117,6 +117,9 @@ type ClaudeScenario struct {
 	// Linger keeps the fake running once its stdin ended, as Claude
 	// finishing a tool would: only a signal ends it then.
 	Linger bool `json:"linger,omitempty"`
+	// SoreAfterInterrupt makes the fake exit 1 at its stdin's end once a
+	// turn was interrupted, as Claude 2.1.337 does.
+	SoreAfterInterrupt bool `json:"sore_after_interrupt,omitempty"`
 }
 
 // FakeStep is one step of a turn.
@@ -206,7 +209,8 @@ type fakeClaude struct {
 	held []map[string]any // prompts read during a step, taken in after it
 	// interrupted: the last turn ended by an interrupt; a held prompt then
 	// waits heldAfterInterrupt, as Claude winds the aborted turn down
-	interrupted bool
+	interrupted     bool
+	everInterrupted bool // a turn ended by an interrupt, ever
 }
 
 // heldAfterInterrupt is how long the fake takes before it takes in a prompt
@@ -238,6 +242,9 @@ func runFakeClaude(args []string) int {
 		m, ok := f.next()
 		if !ok && f.sc.Linger {
 			time.Sleep(time.Hour) // until a signal ends it
+		}
+		if !ok && f.sc.SoreAfterInterrupt && f.everInterrupted {
+			return 1
 		}
 		if !ok {
 			return 0
@@ -346,7 +353,7 @@ func (f *fakeClaude) tool(id string, s FakeStep) (interrupted bool) {
 		case "control_request":
 			f.emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": m["request_id"]}})
 			f.result("error_during_execution", "aborted_tools")
-			f.interrupted = true
+			f.interrupted, f.everInterrupted = true, true
 			return true
 		case "control_response":
 			resp, _ := m["response"].(map[string]any) //nolint:errcheck // a test fake

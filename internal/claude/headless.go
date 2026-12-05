@@ -78,6 +78,7 @@ type Headless struct {
 	restartOnce sync.Once
 	sent        atomic.Int64 // prompts written (or being written)
 	stopped     atomic.Bool  // Stop (or End's kill) was sent: an exit by signal is ours
+	endedFirst  atomic.Bool  // End began before Claude exited: its exit is End's doing
 	done        chan struct{}
 	err         error
 	turnMu      sync.Mutex
@@ -155,6 +156,11 @@ func StartHeadless(cfg HeadlessConfig, on func(Output)) (*Headless, error) {
 	}
 	go func() {
 		err := <-exited
+		select { // before the drain: an exit that came first stays Claude's own
+		case <-h.ending:
+			h.endedFirst.Store(true)
+		default:
+		}
 		// A child that inherited the pipes can hold them open after Claude
 		// exited: read them for DrainWait, then close the read ends.
 		drained := make(chan struct{})
@@ -491,6 +497,12 @@ func (h *Headless) Done() <-chan struct{} { return h.done }
 // Stopped is whether Claude was stopped (Stop, or End stopping it): its
 // exit then says nothing about Claude itself.
 func (h *Headless) Stopped() bool { return h.stopped.Load() }
+
+// Ended is whether Claude exited after End began: its exit is then End's
+// doing (the interrupt, the end of its input, a signal), whatever its
+// status. Claude 2.1.337 exits 1 at its input's end after an interrupted
+// turn: that is no crash.
+func (h *Headless) Ended() bool { return h.endedFirst.Load() }
 
 // Err is Wait's error once Done.
 func (h *Headless) Err() error { <-h.done; return h.err }

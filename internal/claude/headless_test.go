@@ -47,6 +47,8 @@ const headlessChildPidEnv = "ENTIRE_STREAM_TEST_HEADLESS_CHILD_PID"
 //     shows only if it was left to run.
 //   - "lazy": every prompt queues as in "queue": no turn starts before
 //     stdin's end.
+//   - "sore": as "hold", but exits 1 at stdin's end once a turn was
+//     interrupted, as Claude 2.1.337 does.
 func TestHeadlessHelper(t *testing.T) {
 	mode, ok := os.LookupEnv(headlessHelperEnv)
 	if !ok {
@@ -97,7 +99,7 @@ func runHeadlessHelper(mode string) int {
 		return 3
 	}
 	var queued []string // "queue" and "lazy": prompts not yet run
-	turns := 0
+	turns, interrupted := 0, false
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
 		var m map[string]any
@@ -120,7 +122,7 @@ func runHeadlessHelper(mode string) int {
 				emit(map[string]any{"type": "control_request", "request_id": "r1", "request": map[string]any{
 					"subtype": "can_use_tool", "tool_name": "Bash", "input": map[string]any{"command": "ls"}}})
 				continue
-			case "hold", "queue":
+			case "hold", "queue", "sore":
 				continue // the turn runs until interrupted
 			}
 			msg, _ := m["message"].(map[string]any) //nolint:errcheck // a test fake
@@ -128,6 +130,7 @@ func runHeadlessHelper(mode string) int {
 				map[string]any{"type": "text", "text": msg["content"]}}}})
 			emit(map[string]any{"type": "result", "subtype": "success", "terminal_reason": "completed"})
 		case "control_request": // the interrupt
+			interrupted = true
 			emit(map[string]any{"type": "result", "subtype": "error_during_execution", "terminal_reason": "aborted_tools"})
 		case "control_response":
 			data, _ := json.Marshal(m["response"]) //nolint:errcheck,errchkjson // a test fake
@@ -141,6 +144,9 @@ func runHeadlessHelper(mode string) int {
 		emit(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{
 			map[string]any{"type": "text", "text": p}}}})
 		emit(map[string]any{"type": "result", "subtype": "success", "terminal_reason": "completed"})
+	}
+	if mode == "sore" && interrupted {
+		return 1
 	}
 	return 0
 }
@@ -350,8 +356,35 @@ func TestHeadlessEndStopsADeafClaude(t *testing.T) {
 func TestHeadlessExitKeepsTheLastStderrLine(t *testing.T) {
 	h, _ := startHelper(t, "fail", HeadlessConfig{})
 	<-h.Done()
-	if h.ExitCode() != 3 || h.LastStderr() != "Error: not logged in" || h.Stopped() {
-		t.Fatalf("exit %d, last %q, stopped %v", h.ExitCode(), h.LastStderr(), h.Stopped())
+	if err := h.End(t.Context()); err != nil { // after the exit: it stays Claude's own
+		t.Fatal(err)
+	}
+	if h.ExitCode() != 3 || h.LastStderr() != "Error: not logged in" || h.Stopped() || h.Ended() {
+		t.Fatalf("exit %d, last %q, stopped %v, ended %v", h.ExitCode(), h.LastStderr(), h.Stopped(), h.Ended())
+	}
+}
+
+// A turn the user interrupted, then End: Claude exits by itself at its
+// input's end, but with status 1 (as Claude 2.1.337 does after an
+// interrupt). That exit is End's doing, never a crash: Ended says so.
+func TestHeadlessEndAfterAnInterruptIsOurs(t *testing.T) {
+	h, o := startHelper(t, "sore", HeadlessConfig{})
+	if err := h.Send("work"); err != nil {
+		t.Fatal(err)
+	}
+	o.waitFor(t, OutInit)
+	if err := h.Interrupt(); err != nil {
+		t.Fatal(err)
+	}
+	o.waitFor(t, OutResult)
+	if h.Ended() {
+		t.Fatal("Ended before End")
+	}
+	if err := h.End(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if h.ExitCode() != 1 || h.Stopped() || !h.Ended() {
+		t.Fatalf("exit %d, stopped %v, ended %v", h.ExitCode(), h.Stopped(), h.Ended())
 	}
 }
 
