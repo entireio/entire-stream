@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01RRNkjrHGXsfj6ZJ2mNMQQt",
+  "agent_id": "aa201ca68a17be1f4",
+  "task_description": "Quality review Chunk 1",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 92635,
+    "cache_read_tokens": 1400419,
+    "output_tokens": 9660,
+    "api_call_count": 15
+  },
+  "started_at": "2026-12-04T21:01:15.750728-08:00",
+  "completed_at": "2026-12-04T21:03:06.683436-08:00"
+}
