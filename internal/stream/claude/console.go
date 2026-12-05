@@ -17,6 +17,10 @@ import (
 )
 
 // consoleNames are Claude's names in what the console says.
+// consoleSupported is console.Supported; tests stand in for a system where
+// the console isn't.
+var consoleSupported = console.Supported
+
 var consoleNames = console.Names{Agent: "Claude", Product: "Claude Code", Program: claudeBinName}
 
 // agentName is Claude Code in host/state's agent.
@@ -142,8 +146,13 @@ func or(s, fallback string) string {
 // --resume names (claude:<id> --console): when that session's host runs on
 // this machine, this terminal reattaches to it, from any folder; else a new
 // host resumes it. In the session host this command starts, it is the host.
-// Only --console looks for a host: the plain stream never does.
+// Only --console looks for a host: the plain stream never does. Where the
+// console can't check who connects to its socket (consoleSupported), it is
+// refused before anything starts.
 func runConsole(ctx context.Context, o claudeOptions, raw []string, in io.Reader, out, errout io.Writer) error {
+	if err := consoleSupported(); err != nil {
+		return err
+	}
 	if id, resume, ok := console.IsHost(); ok {
 		return runHost(ctx, o, id, resume)
 	}

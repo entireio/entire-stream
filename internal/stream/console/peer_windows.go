@@ -14,6 +14,10 @@ import (
 // socket, as of its connect.
 const sioAFUnixGetPeerPID = 0x58000100
 
+// canCheckPeer: the host asks the socket who its peer is (its process's
+// user SID).
+const canCheckPeer = true
+
 // peerIsThisUser returns nil when the process at the other end of conn
 // runs as this user: its process ID (SIO_AF_UNIX_GETPEERPID), that
 // process's token's user SID against ours. Anything it can't learn

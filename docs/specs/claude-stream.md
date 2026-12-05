@@ -1099,7 +1099,13 @@ after `--`, `--permission-mode` and `--dangerously-skip-permissions`
 included: Claude's own permission mode decides what it asks) under a
 session host, and the terminal shows it.
 
-1. The command (`internal/stream/claude`, `runConsole`) refuses the
+1. The command (`internal/stream/claude`, `runConsole`) first refuses
+   `--console` on a system where the host can't ask who connects to its
+   socket (`console.Supported`): it runs on Linux (`SO_PEERCRED`), macOS
+   (`LOCAL_PEERCRED`) and Windows (the peer process's token), and
+   elsewhere (the other Unix systems, `peer_other.go`) it says
+   "--console isn't supported on <GOOS> yet: it can't check who connects
+   to its socket" before Claude, a host or a socket starts. It refuses the
    options the driver owns (`-p`, `--print`, `--input-format`,
    `--output-format`, `--permission-prompt-tool`, `--session-id`,
    `--continue`, `--fork-session`, `--replay-user-messages`, a `--resume`
@@ -1441,6 +1447,12 @@ session host, and the terminal shows it.
     a terminal's resizes (follow-up 137). The checks' decisions are pure
     functions (`access.go`) whose tests run on every platform; the Windows
     calls that feed them are thin.
+
+Who can reach a host: its socket's folder and the socket are this
+user's only, and a terminal is accepted only when its process runs as
+this user (the peer check above). Any process running as this user can
+connect, as it could run `claude` or read the transcript itself: same-user
+processes are the user, and that is accepted, not guarded against.
 
 The console adds two protocol timers: the heartbeat (`host/heartbeat`
 every 15 s; entire-api marks the host offline 45 s after its last post)
@@ -2084,6 +2096,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | `/detach` answered `detached`, the session goes on; Ctrl-D on an empty line detaches (after a Ctrl-C too); a held socket's probe | `console.TestDetach`, `TestViewCtrlDDetaches`, `TestAnswers` |
 | Keep-awake follows the turns, never blocking the loop; an inhibitor that exits is given up on | `console.TestKeepAwakeFollowsTheTurns`, `TestKeepAwakeGivesUpOnAnInhibitorThatExits` |
 | A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback`, `TestStartDetachedInAJobWithoutBreakaway` (Windows) |
+| `--console` is refused, naming the system, where the host can't check who connects to its socket: no claude, host or socket starts; on those systems the peer check refuses everyone | `claude.TestConsoleRefusedWithoutPeerCheck`, `console.TestSupportedOn`, `console.TestNoPeerCheckRefusesTheConsole` (built for the other Unix systems only; `GOOS=freebsd go vet ./...` compiles it) |
 | Windows' decisions, on every platform: the folder's and socket's owner-only DACL, a folder name per user, the peer's process and user | `console.TestOwnerOnlyACL`, `TestRunDirNamePerUser`, `TestPeerChecks` |
 | Windows' calls, on Windows CI: the folder is protected and owner-only (a plain folder, an Everyone entry, the Administrators group as owner (elevated only) and a junction are refused), one claim of a socket's lock, a peer of this user accepted, nobody listening, a process that ended, the job's kill-on-close | `console.TestRunDirIsOwnerOnly`, `TestExistingRunDirCreatesNothing`, `TestRunDirRefusesAnOpenFolder`, `TestRunDirRefusesAnAdministratorsFolder`, `TestRunDirRefusesAJunction`, `TestClaimSocketTwice`, `TestPeerIsThisUser`, `TestNobodyListens`, `TestProcessRunning`, `TestJobLimitsKillOnClose`; the e2e tests |
 | A reattached terminal's delivery summary; extra args refused | `e2e.TestConsoleDetachAndReattach`, `console.TestAwaitPID`, `TestPrintDelivery`, `claude.TestRefuseExtraArgs` |

@@ -8,6 +8,9 @@ import (
 	"os"
 )
 
+// canCheckPeer: the host asks the socket who its peer is (peerUID).
+const canCheckPeer = true
+
 // peerIsThisUser returns nil when the process at the other end of conn runs
 // as this user (peerUID).
 func peerIsThisUser(conn net.Conn) error {

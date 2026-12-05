@@ -2,8 +2,11 @@
 package claude
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -137,5 +140,37 @@ func TestPlainResumeCreatesNoConsoleFolder(t *testing.T) {
 	}
 	if made, err := filepath.Glob(filepath.Join(run, "entire-stream*")); err != nil || len(made) != 0 {
 		t.Fatalf("the plain resume made %q (%v)", made, err)
+	}
+}
+
+// Where the console can't check who connects to its socket, --console is
+// refused with the reason before anything starts: claude never runs and no
+// console folder (socket, host) appears.
+func TestConsoleRefusedWithoutPeerCheck(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	run := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR"} {
+		t.Setenv(name, run)
+	}
+	ran := filepath.Join(t.TempDir(), "claude-ran")
+	claudeEnv(t, dir, streamtest.Script(t, "claude", "touch '"+ran+"'\nexit 0\n"))
+	refusal := errors.New("--console isn't supported on plan9 yet: it can't check who connects to its socket")
+	old := consoleSupported
+	consoleSupported = func() error { return refusal }
+	t.Cleanup(func() { consoleSupported = old })
+
+	var out, errout bytes.Buffer
+	err := Run(t.Context(), []string{"--console"}, strings.NewReader(""), &out, &errout)
+	if !errors.Is(err, refusal) {
+		t.Fatalf("Run(--console) = %v, want %v", err, refusal)
+	}
+	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("claude ran (%v)", err)
+	}
+	if made, err := filepath.Glob(filepath.Join(run, "entire-stream*")); err != nil || len(made) != 0 {
+		t.Fatalf("the refused console made %q (%v)", made, err)
+	}
+	if out.Len() != 0 || errout.Len() != 0 {
+		t.Fatalf("the refused console printed %q / %q", out.String(), errout.String())
 	}
 }

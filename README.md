@@ -189,9 +189,13 @@ entire stream claude:<session-id> --console       # reattach, or resume it under
   subagents and background tasks. It only watches for now.
 - Unlike the other commands, it also applies your repository's redaction
   settings, and refuses to start when it can't.
-- Platforms: the host's socket is in a folder only you can open (on Linux
-  `$XDG_RUNTIME_DIR/entire-stream` when set, else `entire-stream-<uid>` in
-  the temp folder). While a turn runs it keeps the machine from idle-sleeping
+- Platforms: `--console` runs on macOS, Linux and Windows, and is refused
+  elsewhere ("--console isn't supported on <system> yet"): the host must be
+  able to check who connects to its socket. The socket is in a folder only
+  you can open (on Linux `$XDG_RUNTIME_DIR/entire-stream` when set, else
+  `entire-stream-<uid>` in the temp folder), and only processes running as
+  you are let in: any program running as you can reach it, as it could run
+  Claude itself. While a turn runs it keeps the machine from idle-sleeping
   on macOS and Linux, not yet on Windows. On Windows, Claude runs in a job
   object that ends with the host, an elevated and a normal terminal can't
   share a session, and resizing the terminal isn't followed.

@@ -2,8 +2,18 @@
 
 package console
 
-import "net"
+import (
+	"errors"
+	"net"
+)
 
-// peerIsThisUser can't ask the peer here: the per-user folder (0700) is the
-// guard. No release is built for these systems.
-func peerIsThisUser(net.Conn) error { return nil }
+// canCheckPeer is false: these systems have no peer credential check here,
+// so --console is refused before anything starts (Supported).
+const canCheckPeer = false
+
+// peerIsThisUser refuses every peer: nothing here can say who it is. No host
+// runs on these systems (Supported); this only keeps a socket shut should
+// one ever be made.
+func peerIsThisUser(net.Conn) error {
+	return errors.New("can't check who connects to the socket on this system")
+}
