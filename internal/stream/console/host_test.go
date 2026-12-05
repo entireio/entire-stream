@@ -68,7 +68,7 @@ func (d *fakeDriver) End(context.Context) error {
 type fakeAPI struct {
 	mu    sync.Mutex
 	calls []string
-	raw   []string         // the JSON of every state and permission open sent
+	raw   []string         // the JSON of every registration, state and permission open sent
 	err   map[string]error // by call kind: register, heartbeat, state, events, open, resolve
 }
 
@@ -80,6 +80,7 @@ func (a *fakeAPI) record(kind, line string) error {
 }
 
 func (a *fakeAPI) RegisterHost(_ context.Context, _ string, r livestream.HostRegister) (livestream.HostRegistration, error) {
+	a.keep(r)
 	return livestream.HostRegistration{HostID: r.HostID}, a.record(testRegister, "register "+r.Machine)
 }
 
@@ -636,4 +637,52 @@ func TestHostTellsNoDropsOnceTheLogIsFull(t *testing.T) {
 	if !contains(r.log, "console: 2 control events dropped while entire-api didn't take them") {
 		t.Fatalf("log %q", r.log)
 	}
+}
+
+// lastControl is the control of the last state (or registration) the fake
+// API kept.
+func (a *fakeAPI) lastControl(t *testing.T) string {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := len(a.raw) - 1; i >= 0; i-- {
+		var v struct {
+			Control *livestream.HostControl `json:"control"`
+		}
+		if json.Unmarshal([]byte(a.raw[i]), &v) == nil && v.Control != nil {
+			data, _ := json.Marshal(v.Control) //nolint:errcheck,errchkjson // the host's own type
+			return string(data)
+		}
+	}
+	t.Fatal("no control sent")
+	return ""
+}
+
+// The host registers waiting for a mode; each turn's mode sets the
+// control it reports: not_supported for a mode that asks while no poll has
+// worked, on once one has, bypass and unknown modes watch-only, mid-session
+// too.
+func TestHostReportsWebControl(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, false)
+	r.send(t)
+	if got := r.api.lastControl(t); got != `{"on":false,"reason":"waiting_for_mode"}` {
+		t.Fatalf("registration %s", got)
+	}
+	turn := func(mode, want string) {
+		t.Helper()
+		r.do(evReport{Report{Kind: ReportTurnStart, PermissionMode: mode}})
+		r.send(t)
+		if got := r.api.lastControl(t); got != want {
+			t.Fatalf("after a %s turn: %s, want %s", mode, got, want)
+		}
+		r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}})
+	}
+	turn(testMode, `{"on":false,"reason":"not_supported"}`)
+	r.h.polled = true // Chunk 2's first successful poll sets it
+	turn(testMode, `{"on":true}`)
+	turn(modeBypass, `{"on":false,"reason":"bypass"}`)
+	turn("dontAsk", `{"on":false,"reason":"unknown_mode"}`)
+	turn("auto", `{"on":true}`)
+	turn("", `{"on":false,"reason":"unknown_mode"}`) // a turn that reported no mode: not "waiting" again
 }

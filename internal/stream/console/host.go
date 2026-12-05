@@ -146,13 +146,17 @@ type host struct {
 	mode        string
 	version     string
 	model       string
-	perms       map[string]*openPermission
-	permOrder   []string
-	tasks       []livestream.HostTask
-	subagents   []livestream.HostSubagent
-	terminals   int
-	lastErr     *livestream.HostFailure
-	quiet       bool // stopped reporting: another host, or a refusal for good
+	// turned: a turn has reported (its mode, or none); polled: the host's
+	// poll of the page's commands has had a 200 (the page may act only
+	// then). Both feed webControl.
+	turned, polled bool
+	perms          map[string]*openPermission
+	permOrder      []string
+	tasks          []livestream.HostTask
+	subagents      []livestream.HostSubagent
+	terminals      int
+	lastErr        *livestream.HostFailure
+	quiet          bool // stopped reporting: another host, or a refusal for good
 	// logFull: entire-api's control log of the session is full (413
 	// control_log_full): no more control events or permission requests,
 	// set on the queue's goroutine; logFullSaid: the terminals were told.
@@ -275,7 +279,13 @@ func (h *host) queueRegister() {
 }
 
 func (h *host) registration() livestream.HostRegister {
-	return livestream.HostRegister{HostID: h.cfg.HostID, Machine: sentMachine(h.cfg.Machine), Agent: h.agent()}
+	return livestream.HostRegister{HostID: h.cfg.HostID, Machine: sentMachine(h.cfg.Machine), Agent: h.agent(), Control: h.control()}
+}
+
+// control is whether the page may control the session now (webControl).
+func (h *host) control() *livestream.HostControl {
+	c := webControl(h.mode, h.turned, h.polled)
+	return &c
 }
 
 func (h *host) agent() *livestream.HostAgent {

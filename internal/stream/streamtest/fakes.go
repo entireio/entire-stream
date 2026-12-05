@@ -108,9 +108,12 @@ func runFakeEntire(args []string) int {
 
 // ClaudeScenario is what the fake claude does.
 type ClaudeScenario struct {
-	Version        string                `json:"version,omitempty"`
-	PermissionMode string                `json:"permission_mode,omitempty"`
-	Turns          map[string][]FakeStep `json:"turns"` // by prompt; "*" for any other
+	Version        string `json:"version,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	// Modes is the permission mode a prompt's turn reports, by prompt
+	// (PermissionMode, else "default", for the others).
+	Modes map[string]string     `json:"modes,omitempty"`
+	Turns map[string][]FakeStep `json:"turns"` // by prompt; "*" for any other
 	// Linger keeps the fake running once its stdin ended, as Claude
 	// finishing a tool would: only a signal ends it then.
 	Linger bool `json:"linger,omitempty"`
@@ -298,7 +301,7 @@ func (f *fakeClaude) turn(prompt string) {
 	}
 	f.transcript("user", prompt)
 	f.emit(map[string]any{"type": "system", "subtype": "init", "claude_code_version": or(f.sc.Version, FakeClaudeVersion),
-		"permissionMode": or(f.sc.PermissionMode, "default"), "model": "claude-haiku"})
+		"permissionMode": or(f.sc.Modes[prompt], or(f.sc.PermissionMode, "default")), "model": "claude-haiku"})
 	steps, ok := f.sc.Turns[prompt]
 	if !ok {
 		steps = f.sc.Turns["*"]

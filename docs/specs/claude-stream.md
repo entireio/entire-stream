@@ -1091,7 +1091,9 @@ that sends the whole transcript.
 ### `entire stream claude --console`
 
 The console (trail A of `docs/superpowers/specs/2026-12-04-console-v1-redesign.md`,
-local only: the session's page watches, read-only) is the one exception to
+local only: the session's page watches; with trail B1 the page may also
+act on the session while the host reports control on (item 11); prompts
+from the page, trail B2, are not built yet) is the one exception to
 passive observation. Claude runs headless (`claude -p --input-format
 stream-json --output-format stream-json --verbose --permission-prompt-tool
 stdio`, then `--session-id <uuid>` or `--resume <id>`, then the arguments
@@ -1458,6 +1460,18 @@ session host, and the terminal shows it.
     a terminal's resizes (follow-up 137). The checks' decisions are pure
     functions (`access.go`) whose tests run on every platform; the Windows
     calls that feed them are thin.
+11. Web control (trail B1). The host tells entire-api whether the
+    session's page may control the session (`control` on `host/register`
+    and every `host/state`): off with `waiting_for_mode` until a turn
+    reports Claude's permission mode (Claude reports none before its first
+    turn); off with `bypass` for `bypassPermissions` (from the arguments,
+    the settings, or a change mid-session: the turn's report says so); off
+    with `unknown_mode` for any mode but `default`, `acceptEdits`, `plan`
+    and `auto`; and for those, on only once the host's poll of the page's
+    commands has worked (`not_supported` until then). In auto or
+    acceptEdits the page (entire.com's) may act, and says so next to its input box. The
+    ingest path has zero diff: livestream's changes are host calls only.
+    (`console.webControl`.)
 
 Who can reach a host: its socket's folder and the socket are this
 user's only, and a terminal is accepted only when its process runs as
@@ -2110,6 +2124,8 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback`, `TestStartDetachedInAJobWithoutBreakaway` (Windows) |
 | `--console` is refused, naming the system, where the host can't check who connects to its socket: no claude, host or socket starts; on those systems the peer check refuses everyone | `claude.TestConsoleRefusedWithoutPeerCheck`, `console.TestSupportedOn`, `console.TestNoPeerCheckRefusesTheConsole` (built for the other Unix systems only; `GOOS=freebsd go vet ./...` compiles it) |
 | Windows' decisions, on every platform: the folder's and socket's owner-only DACL, a folder name per user, the peer's process and user | `console.TestOwnerOnlyACL`, `TestRunDirNamePerUser`, `TestPeerChecks` |
+| Web control: an allowlist of modes (default, acceptEdits, plan, auto), waiting for the first turn's mode, bypass and unknown modes watch-only at launch (arguments or settings: the same turn report) and mid-session; not_supported until a poll works | `console.TestWebControl`, `TestHostReportsWebControl`, `e2e.TestConsoleWebControlFollowsTheMode`, `e2e.TestConsoleBypassAtLaunchWatchesOnly` |
+| `control` on the wire; the model keeps it as entire-api does | `livestream.TestHostControlOnTheWire`, `streamtest.TestModelKeepsControl` |
 | Windows' calls, on Windows CI: the folder is protected and owner-only (a plain folder, an Everyone entry, the Administrators group as owner (elevated only) and a junction are refused), one claim of a socket's lock, a peer of this user accepted, nobody listening, a process that ended, the job's kill-on-close | `console.TestRunDirIsOwnerOnly`, `TestExistingRunDirCreatesNothing`, `TestRunDirRefusesAnOpenFolder`, `TestRunDirRefusesAnAdministratorsFolder`, `TestRunDirRefusesAJunction`, `TestClaimSocketTwice`, `TestPeerIsThisUser`, `TestNobodyListens`, `TestProcessRunning`, `TestJobLimitsKillOnClose`; the e2e tests |
 | A reattached terminal's delivery summary; extra args refused | `e2e.TestConsoleDetachAndReattach`, `console.TestAwaitPID`, `TestPrintDelivery`, `claude.TestRefuseExtraArgs` |
 | A host that just ended, resumed at once: waits for its lock; takeover stops at the start limit; a detach racing the end | `console.TestListenWhenFreeWaitsForTheEndingHost`, `TestTakeoverStopsAtTheStartLimit`, `TestDetachRacingTheEndIsToldTheEnd` |
