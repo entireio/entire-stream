@@ -78,6 +78,17 @@ func OptedIn(ctx context.Context, repo string) bool {
 	return err == nil && strings.TrimSpace(string(out)) == gitTrue
 }
 
+// RequireOptIn is the refusal of an agent's own session (agent's, its
+// program, session id) in a clone at repo that didn't opt in: nil when it
+// did. StreamOwn checks it, and the background run again, as anything can
+// set ENTIRE_STREAM_OWN.
+func RequireOptIn(ctx context.Context, repo, agent, program, id string) error {
+	if OptedIn(ctx, repo) {
+		return nil
+	}
+	return fmt.Errorf("%s streams its own session only in a clone you opted in: run `entire stream init-agents` here (it records that in this clone's own git config, %s, which no commit carries), then ask again; or quit %s and run `entire stream %s:%s`", agent, OptInKey, program, program, id)
+}
+
 // OptIn records (on) or takes back the clone at repo's opt-in, in its own
 // git config, and reports whether that changed it.
 func OptIn(ctx context.Context, repo string, on bool) (bool, error) {
@@ -117,8 +128,8 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 	if runtime.GOOS == "windows" {
 		return fmt.Errorf("streaming the %s session it runs in isn't supported on Windows yet: quit %s and run `entire stream %s:%s`", c.Agent, c.Program, c.Program, c.SessionID)
 	}
-	if !OptedIn(ctx, c.Repo) {
-		return fmt.Errorf("%s streams its own session only in a clone you opted in: run `entire stream init-agents` here (it records that in this clone's own git config, %s, which no commit carries), then ask again; or quit %s and run `entire stream %s:%s`", c.Agent, OptInKey, c.Program, c.Program, c.SessionID)
+	if err := RequireOptIn(ctx, c.Repo, c.Agent, c.Program, c.SessionID); err != nil {
+		return err
 	}
 	if h, ok := StreamedBy(c.Repo, c.SessionID); ok {
 		fmt.Fprintf(c.Out, "This %s session (%s) is already streaming to Entire (%s, pid %d).\n", c.Agent, c.SessionID, h.Command, h.PID)
