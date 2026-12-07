@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b2912rkcg</task-id>
+<tool-use-id>toolu_017L1JUhhDB4BSRk4bxd5czu</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream-fixes/c9db753e-f936-4056-9afe-90a5e29a508a/tasks/b2912rkcg.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and 1/3's monitors" completed (exit code 0)</summary>
+</task-notification>
