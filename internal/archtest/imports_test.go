@@ -95,10 +95,29 @@ var layers = []layer{
 		module + "/internal/localfs",
 		cobra,
 	}},
+	// The console (--console): the one exception to passive observation,
+	// driving an agent through the Driver its agent's command implements.
+	{pkg: module + "/internal/stream/console", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/livestream",
+		module + "/internal/entireapi",
+		module + "/internal/localfs",
+		// the repo's redaction settings, applied to the host's process, and
+		// what the host reports (permission summaries, task commands,
+		// subagent descriptions, failure values) and the agent's last
+		// stderr line, redacted with them as the transcript is
+		"github.com/entireio/cli/redact",
+		"golang.org/x/term",     // the terminal's line editing
+		"golang.org/x/sys/unix", // the socket's peer user
+	}},
 	// Each agent's command uses agentrun and its own agent package, never
-	// another agent's.
+	// another agent's; Claude's also the console (stream/console is no
+	// agent's command: it knows no agent, and an agent's command builds on
+	// it by implementing its Driver), as AGENTS.md and the architecture's
+	// table say.
 	{pkg: module + "/internal/stream/claude", allowed: []string{
 		module + "/internal/stream/agentrun",
+		module + "/internal/stream/console",
 		module + "/internal/claude",
 		cobra,
 	}},
@@ -159,6 +178,7 @@ var final = []string{
 	module + "/internal/stream",
 	module + "/internal/agentguide",
 	module + "/internal/stream/agentrun",
+	module + "/internal/stream/console",
 	module + "/internal/stream/claude",
 	module + "/internal/stream/pi",
 	module + "/internal/stream/droid",
@@ -188,6 +208,7 @@ var shared = []string{
 	module + "/internal/archtest",
 	module + "/internal/agentcontract",
 	module + "/internal/stream/streamtest",
+	module + "/internal/stream/e2e",
 }
 
 // listed is the part of `go list -json` this test reads.
