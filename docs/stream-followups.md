@@ -1279,3 +1279,20 @@ Edge cases, checks and tidying.
     comment, a note that another live session edited the same file, item
     83). Where: `stream/agentrun` (`Launch`), with a server channel
     to design in entire-api.
+
+- **117. Queued prompts in the CLI's Claude adapter.** _(Dependencies,
+    release and cleanup)_ What: move the reading of a prompt Claude
+    absorbed mid-turn (a `queued_command` attachment, `commandMode`
+    `"prompt"`) as a user message from `internal/claude` (`queued.go`)
+    into the CLI's `transcript.NewClaudeAdapter` and `Convert`, then drop
+    `claude.NewAdapter`, `claude.Export` and the `claude/2` tag. Also
+    decide, with a real sample, whether other modes a user types (Claude's
+    `!` bash mode, if it is queued as a `queued_command` too) are prompts.
+    Why: `Convert` drops these prompts for checkpoints as well, so a
+    checkpoint's transcript shows the answer without its prompt; the
+    stream reads them only because its adapter wraps the CLI's. Only the
+    2.1.337 shape is known (one live sample); an agent contract test that
+    types mid-turn into the real `claude` would catch a change of shape.
+    Where: the CLI's `transcript/jsonl_records.go` and `compact.go`; here
+    `internal/claude/queued.go`, `tools/stream-replay` (`agents`), and
+    `internal/agentcontract`.
