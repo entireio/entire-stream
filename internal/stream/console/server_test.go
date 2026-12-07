@@ -1,11 +1,10 @@
-//go:build unix
-
 package console
 
 import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -13,7 +12,11 @@ import (
 // shortRunDir points the per-user folder at a new short folder.
 func shortRunDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "es") //nolint:usetesting // a socket's path must stay short
+	base := "/tmp" // a socket's path must stay short
+	if runtime.GOOS == "windows" {
+		base = "" // the temp folder, in its short (8.3) form
+	}
+	dir, err := os.MkdirTemp(base, "es") //nolint:usetesting // as above
 	if err != nil {
 		t.Fatal(err)
 	}

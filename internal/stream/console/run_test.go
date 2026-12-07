@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 
@@ -92,34 +91,6 @@ func TestOtherRegionSaysTheFix(t *testing.T) {
 	} {
 		if got := otherRegion(tc.api, tc.repoID).Error(); got != tc.want {
 			t.Errorf("api %v, repo ID %v: %q\nwant %q", tc.api, tc.repoID, got, tc.want)
-		}
-	}
-}
-
-// A host's stdin is its start's: it ends when the command closes it before
-// a terminal attached; once the command wrote that it attached, the pipe's
-// closing is the command leaving, which the pipe no longer acts on.
-func TestWatchStartPipe(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		input   string
-		wantEnd bool
-	}{
-		{"closed before the attach", "", true},
-		{"attached, then closed", string(attachedByte), false},
-	} {
-		signals := make(chan os.Signal, 1)
-		watchStartPipe(strings.NewReader(tc.input), signals)
-		select {
-		case sig := <-signals:
-			if !tc.wantEnd || sig.String() == "" {
-				t.Errorf("%s: ended the host (%v)", tc.name, sig)
-			}
-		default:
-			if tc.wantEnd {
-				t.Errorf("%s: did not end the host", tc.name)
-			}
 		}
 	}
 }

@@ -1031,6 +1031,11 @@ Missing features, gaps for less common options, and robustness.
     transcript's messages) and the `Driver` (an optional history), seeding
     the message list in `stream/console`.
 
+- **121. Keep-awake on Windows.** _(Console)_ What: keep a Windows machine
+    from idle-sleeping while a console turn runs
+    (`SetThreadExecutionState`). Why: macOS and Linux have it; Windows
+    sleeps mid-turn. Where: `stream/console` (`awake_windows.go`).
+
 - **122. A hung host holding its socket.** _(Console)_ What: when a host
     of the session holds the socket's lock but doesn't answer within 2 s,
     offer to stop it (its pid is in the registry) instead of refusing. Why:
@@ -1259,14 +1264,6 @@ Missing features, gaps for less common options, and robustness.
     is the test's, not the console's. Where: `internal/opencode`
     (`follow_test.go`: `waitFor`, the retry step).
 
-- **151. The console on Windows.** _(Console)_ What: `--console` on
-    Windows: an owner-only per-user folder and socket (a protected DACL
-    for this user and SYSTEM), a terminal accepted only when its process
-    runs as this user, Claude in a job object that ends with the host,
-    and the host started apart from the command's console and job. Why:
-    Windows refuses `--console` today. Where: `stream/console` (the
-    `_windows.go` files in place of `platform_windows.go`).
-
 - **133. Two terminals starting the same session at once.** _(Console)_
     What: when a second `--console` of a session gets `already_running`
     naming this machine from its own host's registration (the first
@@ -1287,6 +1284,19 @@ Missing features, gaps for less common options, and robustness.
     (stdin's EOF, after its current turn). Why: Linux has Pdeathsig from the
     start; macOS has only the watcher. Where: `console/agentproc_start_unix.go`
     (start the watcher first, handing it the group once it exists).
+
+- **136. A gap before the agent joins its job on Windows.** _(Console)_ What:
+    start the agent suspended (`CREATE_SUSPENDED`), put it in the job,
+    then resume it. Why: between `CreateProcess` and
+    `AssignProcessToJobObject` a child the agent starts is not in the job,
+    and a host killed then leaves the agent. Where:
+    `console/agentproc_windows.go`.
+
+- **137. Windows doesn't follow a terminal's resizes.** _(Console)_ What:
+    tell the view when the console's size changes (a poll of
+    `term.GetSize`, as Windows has no SIGWINCH). Why: the line editor keeps
+    the width it started with. Where: `console/view.go`, `resizeSignals`
+    in `hostproc_windows.go`.
 
 ## Low
 

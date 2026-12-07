@@ -52,8 +52,8 @@ streams.
   wire fixtures, and Go fakes of `claude` and `entire`); only tests import it.
 - `internal/stream/e2e`: end-to-end tests that build `entire stream` and run
   it as a person would, with the fakes on `PATH` and the model of
-  entire-api (Linux and macOS CI; they skip on Windows, where `--console`
-  is refused). No code of its own.
+  entire-api (Linux and macOS CI; Windows with the console's Windows
+  support). No code of its own.
 - `internal/agentcontract`: helpers for the agent contract tests (build tag
   `agentcontract`, `mise run test:agents`, nightly in CI), which check that
   the real agents still write their sessions where the agent packages look

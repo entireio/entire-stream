@@ -1101,9 +1101,9 @@ session host, and the terminal shows it.
 
 1. The command (`internal/stream/claude`, `runConsole`) first refuses
    `--console` on a system where the host can't ask who connects to its
-   socket (`console.Supported`): it runs on Linux (`SO_PEERCRED`) and macOS
-   (`LOCAL_PEERCRED`), and elsewhere (Windows until its owner checks come,
-   `platform_windows.go`, and the other Unix systems, `peer_other.go`) it says
+   socket (`console.Supported`): it runs on Linux (`SO_PEERCRED`), macOS
+   (`LOCAL_PEERCRED`) and Windows (the peer process's token), and
+   elsewhere (the other Unix systems, `peer_other.go`) it says
    "--console isn't supported on <GOOS> yet: it can't check who connects
    to its socket" before Claude, a host or a socket starts. It refuses the
    options the driver owns (`-p`, `--print`, `--input-format`,
@@ -1134,10 +1134,10 @@ session host, and the terminal shows it.
    folder (`$XDG_RUNTIME_DIR/entire-stream` on Linux when set, else
    `<temp>/entire-stream-<uid>`, 0700 and this user's, refused otherwise;
    the socket 0600, one host per session through its lock; a socket path
-   past what the system binds, 103 bytes on macOS and 107 on Linux, is
-   refused before binding with "the console's socket path is too long",
-   the folder, and the variable to shorten: `TMPDIR` (Linux:
-   `XDG_RUNTIME_DIR` when set)), starts the
+   past what the system binds, 103 bytes on macOS and 107 on Linux and
+   Windows, is refused before binding with "the console's socket path is
+   too long", the folder, and the variable to shorten: `TMPDIR` (Linux:
+   `XDG_RUNTIME_DIR` when set; Windows: `TMP`)), starts the
    transcript stream as `entire stream claude` does, with the console's
    login wait as its credentials (`agentrun.StartConsoleStreaming`, the
    console's only; the passive commands' `StartStreaming` is unchanged:
@@ -1436,10 +1436,32 @@ session host, and the terminal shows it.
    is follow-up 119.
 9. While a turn runs the host keeps the machine from idle-sleeping
    (`caffeinate -i -w <host pid>` on macOS, `systemd-inhibit
-   --what=idle:sleep` on Linux). An
+   --what=idle:sleep` on Linux; none yet on Windows, follow-up 121). An
    inhibitor that exits by itself (no logind or polkit) is logged once,
    with what it said, and not started again; it is never signalled
    after it exited.
+10. On Windows the per-user folder is `entire-stream-<8 hex digits of the
+    hash of the user's SID>` in the user's temp folder (one name for all
+    would be the first user's, refused to every other on a shared temp),
+    created with a protected DACL letting in only this user and SYSTEM
+    and naming this user its owner, elevated or not (refused if it is a
+    link or junction, another user's, the Administrators group's, which
+    owns what an elevated program makes without naming an owner ("not
+    this user's: the Administrators group (S-1-5-32-544) owns it"), or
+    open to others), the socket gets the same owner and DACL, a terminal is accepted only
+    when its process's token is this user's (`SIO_AF_UNIX_GETPEERPID`,
+    then the token's SID; a peer whose token can't be read, as across
+    integrity levels (an elevated terminal and a normal one), is refused),
+    and Claude runs in a job object that kills it, and what it started,
+    when its last handle closes: with the host. The host starts outside
+    the job its command may run in (`CREATE_BREAKAWAY_FROM_JOB`, without
+    it when the job refuses), and a process can't be asked to end there,
+    so the start pipe above is how the command ends a host before a
+    terminal attached. A job that forbids breakaway refuses the first
+    start (access denied): a fresh command starts without it. Windows doesn't follow
+    a terminal's resizes (follow-up 137). The checks' decisions are pure
+    functions (`access.go`) whose tests run on every platform; the Windows
+    calls that feed them are thin.
 
 Who can reach a host: its socket's folder and the socket are this
 user's only, and a terminal is accepted only when its process runs as
@@ -2045,8 +2067,7 @@ Each package with fakes at its boundary:
 Each promise of the console and the test that keeps it (deterministic
 package tests run on an injected clock with no sleeps; the end-to-end ones
 run the built binary with a fake `claude` and `entire` on `PATH` against
-`streamtest.Model`, on Linux and macOS CI; on Windows `--console` is
-refused, and they skip):
+`streamtest.Model`, on Linux, macOS and Windows CI):
 
 | Promise | Test |
 | --- | --- |
@@ -2091,8 +2112,10 @@ refused, and they skip):
 | A plain `claude:<id>` never looks for a console host (no folder made) and doesn't attach to one that runs (the passive stream refuses the session the host streams; `--console` attaches), and only a held lock makes an entry a host; a reattached terminal's input at its end detaches | `stream/claude.TestPlainResumeCreatesNoConsoleFolder`, `e2e.TestPlainResumeDoesNotAttach`, `console.TestFindHostNeedsItsLockHeld`, `TestReattachedInputEndDetaches` |
 | `/detach` answered `detached`, the session goes on; Ctrl-D on an empty line detaches (after a Ctrl-C too); a held socket's probe | `console.TestDetach`, `TestViewCtrlDDetaches`, `TestAnswers` |
 | Keep-awake follows the turns, never blocking the loop; an inhibitor that exits is given up on | `console.TestKeepAwakeFollowsTheTurns`, `TestKeepAwakeGivesUpOnAnInhibitorThatExits` |
-| A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback` |
+| A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback`, `TestStartDetachedInAJobWithoutBreakaway` (Windows) |
 | `--console` is refused, naming the system, where the host can't check who connects to its socket: no claude, host or socket starts; on those systems the peer check refuses everyone | `claude.TestConsoleRefusedWithoutPeerCheck`, `console.TestSupportedOn`, `console.TestNoPeerCheckRefusesTheConsole` (built for the other Unix systems only; `GOOS=freebsd go vet ./...` compiles it) |
+| Windows' decisions, on every platform: the folder's and socket's owner-only DACL, a folder name per user, the peer's process and user | `console.TestOwnerOnlyACL`, `TestRunDirNamePerUser`, `TestPeerChecks` |
+| Windows' calls, on Windows CI: the folder is protected and owner-only (a plain folder, an Everyone entry, the Administrators group as owner (elevated only) and a junction are refused), one claim of a socket's lock, a peer of this user accepted, nobody listening, a process that ended, the job's kill-on-close | `console.TestRunDirIsOwnerOnly`, `TestExistingRunDirCreatesNothing`, `TestRunDirRefusesAnOpenFolder`, `TestRunDirRefusesAnAdministratorsFolder`, `TestRunDirRefusesAJunction`, `TestClaimSocketTwice`, `TestPeerIsThisUser`, `TestNobodyListens`, `TestProcessRunning`, `TestJobLimitsKillOnClose`; the e2e tests |
 | A reattached terminal's delivery summary; extra args refused | `e2e.TestConsoleDetachAndReattach`, `console.TestAwaitPID`, `TestPrintDelivery`, `claude.TestRefuseExtraArgs` |
 | A host that just ended, resumed at once: waits for its lock; takeover stops at the start limit; a detach racing the end | `console.TestListenWhenFreeWaitsForTheEndingHost`, `TestTakeoverStopsAtTheStartLimit`, `TestDetachRacingTheEndIsToldTheEnd` |
 

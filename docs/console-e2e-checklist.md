@@ -40,3 +40,5 @@ Trail A (`entire stream claude --console`, the page read-only):
       says so, Claude keeps running; after `entire login` it resumes, and
       `stream-replay --check` of the session MATCHes.
 - [ ] Proxy/LB idle timeouts on the API path (heartbeat every 15 s).
+- [ ] Windows: no console window opens for the host, Claude, `entire` or
+      `git` while a console session runs.
