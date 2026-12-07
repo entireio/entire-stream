@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.13.6-nightly.202612010623.ed6f8d34f.0.20261201192019-87812dcc1fc0",
+  "checkpoint_id": "01M98ZK21P7RZN2H5S6RREV3T8",
+  "strategy": "manual-commit",
+  "branch": "own-c",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "internal/stream/agentrun/own.go",
+    "internal/stream/claude/own.go",
+    "internal/stream/claude/own_unix_test.go",
+    "internal/stream/codex/own.go",
+    "internal/stream/codex/own_unix_test.go",
+    "internal/stream/opencode/own.go",
+    "internal/stream/opencode/own_unix_test.go",
+    "internal/stream/pi/own.go",
+    "internal/stream/pi/own_unix_test.go",
+    "internal/stream/refuse_unix_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 4920,
+    "cache_read_tokens": 3818345,
+    "output_tokens": 2935,
+    "api_call_count": 5
+  },
+  "redaction": {
+    "replacements": 141,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 64,
+      "credentialed_uri": 0,
+      "entropy": 77,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
