@@ -1472,8 +1472,11 @@ session host, and the terminal shows it.
 11. Web control (trail B1). The host tells entire-api whether the
     session's page may control the session (`control` on `host/register`
     and every `host/state`): off with `not_supported` whenever the host's
-    poll of the page's commands isn't working (before its first `200`, and
-    from a failed poll until the next `200`), whatever the mode, so the
+    poll of the page's commands isn't working (before its first `200`,
+    from an answer without `host/commands`, and from the third failed poll
+    in a row until the next `200`: one or two failures, a passing 503, 429
+    or network error, leave control on; counted, not timed), whatever the
+    mode, so the
     page's End too is refused for a host that wouldn't take it. While the
     poll works: off with `waiting_for_mode` until a turn
     reports Claude's permission mode (Claude reports none before its first
@@ -2164,9 +2167,9 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback`, `TestStartDetachedInAJobWithoutBreakaway` (Windows) |
 | `--console` is refused, naming the system, where the host can't check who connects to its socket: no claude, host or socket starts; on those systems the peer check refuses everyone | `claude.TestConsoleRefusedWithoutPeerCheck`, `console.TestSupportedOn`, `console.TestNoPeerCheckRefusesTheConsole` (built for the other Unix systems only; `GOOS=freebsd go vet ./...` compiles it) |
 | Windows' decisions, on every platform: the folder's and socket's owner-only DACL, a folder name per user, the peer's process and user | `console.TestOwnerOnlyACL`, `TestRunDirNamePerUser`, `TestPeerChecks` |
-| Web control: an allowlist of modes (default, acceptEdits, plan, auto), waiting for the first turn's mode, bypass and unknown modes watch-only at launch (arguments or settings: the same turn report) and mid-session; not_supported, whatever the mode, until a poll works and again from a failed poll until the next works; the terminals told once, the first time control is on (never in bypass, an unknown mode or before the first turn's mode) | `console.TestWebControl`, `TestHostReportsWebControl`, `TestHostSaysWebControlOnlyWhenOn`, `TestPollerFailures`, `e2e.TestConsoleWebControlFollowsTheMode`, `e2e.TestConsoleBypassAtLaunchWatchesOnly` |
+| Web control: an allowlist of modes (default, acceptEdits, plan, auto), waiting for the first turn's mode, bypass and unknown modes watch-only at launch (arguments or settings: the same turn report) and mid-session; not_supported, whatever the mode, until a poll works and again from the third failed poll in a row (at once without host/commands) until the next works; the terminals told once, the first time control is on (never in bypass, an unknown mode or before the first turn's mode) | `console.TestWebControl`, `TestHostReportsWebControl`, `TestHostSaysWebControlOnlyWhenOn`, `TestPollerFailures`, `e2e.TestConsoleWebControlFollowsTheMode`, `e2e.TestConsoleBypassAtLaunchWatchesOnly` |
 | `control` on the wire; the model keeps it as entire-api does | `livestream.TestHostControlOnTheWire`, `streamtest.TestModelKeepsControl` |
-| The long-poll: cursor, pacing, failures, a server without it, a region 404 | `livestream.TestPollCommands`, `TestPollCommandsRefusals`, `console.TestPollerFollowsTheCursor`, `TestPollerFailures`, `TestHostControlOnOncePolled`, `TestHostEndStopsThePoller` |
+| The long-poll: cursor, pacing, failures, a server without it, a region 404; control off only without host/commands or at the third failure in a row | `livestream.TestPollCommands`, `TestPollCommandsRefusals`, `console.TestPollerFollowsTheCursor`, `TestPollerFailures`, `TestPollerControlOffAfterThreeFailuresInARow`, `TestHostControlOnOncePolled`, `TestHostEndStopsThePoller` |
 | The page's Stop, Allow/Deny and End: once each, the first answer wins, not applied without control, End in watch-only, a decision after a Stop of its turn left to expire | `console.TestPageCommandsHandledOnce`, `TestHostTakesThePageCommands`, `TestHostFirstAnswerWins`, `TestHostPageCommandsWithoutControl`, `TestHostPageDecisionAfterItsStop` |
 | The model answers B1 as entire-api: the fixtures, a parked poll woken by a write | `streamtest.TestModelAnswersTheWireFixtures`, `TestModelPollWakesOnAPageWrite`, `TestModelCommandKnobs` |
 | B1 through the built binary | `e2e.TestConsolePageStopsTheTurn`, `TestConsolePageAnswersAPermission`, `TestConsolePageEndsInWatchOnly`, `TestConsoleExitWithAParkedPoll`, `TestConsoleWithoutHostCommands` |

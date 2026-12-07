@@ -66,3 +66,5 @@ Trail B1 (control from the page; with entire.io's B1 page):
       (End refused too), the terminal says nothing about it and never says
       the page can control the session.
 - [ ] Laptop sleep and wake: the page's controls come back with the host.
+- [ ] One failed poll (a brief network drop): the page keeps its
+      controls; three in a row take them away until a poll works again.

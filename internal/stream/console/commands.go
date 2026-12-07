@@ -25,6 +25,11 @@ const (
 	// host/commands (an older replica during a rolling deploy, or a server
 	// from before web control): it may take them later.
 	unsupportedPause = 30 * time.Second
+	// pollFailsOff is how many polls in a row must fail before the page
+	// watches only: one 503, 429 or network error is retried with control
+	// still on. Counted, not timed: a failure's wait grows (the stream's
+	// backoff), so three take a few seconds at least.
+	pollFailsOff = 3
 )
 
 // stopsReporting reports whether err is a refusal after which the host
@@ -47,9 +52,10 @@ type commandPoller struct {
 	// (hasAfter false: the server read after its stored cursor).
 	got func(after int64, hasAfter bool, c livestream.HostCommands)
 	// working tells the loop each change of whether polling works: true
-	// at a 200 after none or after a failure, false at a failure after a
-	// 200. Only while it works does the host take the page's commands, so
-	// only then may the page act (webControl).
+	// at a 200 after none or after control went off, false after a 200 at
+	// a server without host/commands or at the pollFailsOff-th failure in
+	// a row. Only while it works does the host take the page's commands,
+	// so only then may the page act (webControl).
 	working func(bool)
 	// refused gets a refusal that stops the host's reporting
 	// (stopsReporting); the poller stops.
@@ -62,7 +68,9 @@ type commandPoller struct {
 // every other failure is polled again, a server without host/commands no
 // sooner than unsupportedPause. The first poll has no after (the server
 // starts at its stored cursor) and asks wait=0: its 200 is what turns
-// control on.
+// control on. Control goes off at once only for a server without
+// host/commands; any other failure turns it off once pollFailsOff polls
+// in a row failed (a passing 503 leaves the page in control).
 func (p *commandPoller) run(ctx context.Context) {
 	var after int64
 	hasAfter, fails, up, lastLogged := false, 0, false, ""
@@ -109,16 +117,16 @@ func (p *commandPoller) run(ctx context.Context) {
 			fails++
 			pause, wait = max(p.delay(fails, 0), unsupportedPause), 0
 		case livestream.Retryable(err):
-			setUp(false)
 			fails++
+			setUp(up && fails < pollFailsOff)
 			pause, wait = p.delay(fails, livestream.RetryAfterOf(err)), 0
 		default:
 			// A refusal the host reports through (invalid_cursor,
 			// host_not_registered, a 422, an answer too large, a cell that
 			// doesn't hold the repo): keep polling, from the stored cursor.
-			setUp(false)
 			logOnce(fmt.Sprintf("console: polling the page's commands: %v: polling again from the stored cursor", err))
 			fails++
+			setUp(up && fails < pollFailsOff)
 			pause, wait, hasAfter = p.delay(fails, 0), 0, false
 		}
 		if pause > 0 {

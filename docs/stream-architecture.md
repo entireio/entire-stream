@@ -728,7 +728,8 @@ the heartbeat (presence only, every
 15 s on its own goroutine), the command poller (web control: a long-poll
 of `host/commands` on its own goroutine, beside the heartbeat, handing
 each answer to the loop, which decides, and each change of whether its
-polls work; the gate `webControl` is a pure function of whether polling
+polls work: off without `host/commands` or at the third failure in a
+row; the gate `webControl` is a pure function of whether polling
 works now and the reported mode), each
 terminal's reader and writer on the message list (one numbered list, the newest 5,000 entries plus the open
 permissions and the status; a slow terminal lags and is never dropped),

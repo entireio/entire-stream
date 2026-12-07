@@ -107,10 +107,11 @@ func TestPollerFollowsTheCursor(t *testing.T) {
 // (invalid_cursor, host_not_registered, a cell without the repo) is logged
 // and polled again from the stored cursor after the delay; a server without
 // host/commands (an older replica in a rolling deploy) is polled again too,
-// no sooner than unsupportedPause, said once in the log only. Each failure
-// after a 200 tells the loop polling stopped working, and the next 200
-// that it works again. A refusal that stops the host's reporting goes to
-// the host and stops the poller.
+// no sooner than unsupportedPause, said once in the log only. The third
+// failure in a row, or at once a server without host/commands, tells the
+// loop polling stopped working, and the next 200 that it works again. A
+// refusal that stops the host's reporting goes to the host and stops the
+// poller.
 func TestPollerFailures(t *testing.T) {
 	t.Parallel()
 	netErr := errors.New("connection refused")
@@ -165,6 +166,46 @@ func TestPollerFailures(t *testing.T) {
 	<-s.done
 	if len(s.refused) != 1 {
 		t.Fatalf("refused %v", s.refused)
+	}
+}
+
+// One failed poll, or two in a row, leave the page in control (a 503
+// passing, a 429, a network blip): only the third failure in a row turns
+// it off, however long the waits between them; a 200 starts the count
+// again.
+func TestPollerControlOffAfterThreeFailuresInARow(t *testing.T) {
+	t.Parallel()
+	unavailable := &livestream.HostError{StatusCode: 503}
+	r := runPoller(t,
+		pollAnswer{c: livestream.HostCommands{Cursor: 1}},
+		pollAnswer{err: unavailable},
+		pollAnswer{c: livestream.HostCommands{Cursor: 1}},
+		pollAnswer{err: &livestream.HostError{StatusCode: 429}},
+		pollAnswer{err: errors.New("connection reset")},
+		pollAnswer{c: livestream.HostCommands{Cursor: 1}},
+		pollAnswer{err: unavailable},
+		pollAnswer{err: unavailable},
+		pollAnswer{err: unavailable},
+		pollAnswer{c: livestream.HostCommands{Cursor: 1}},
+	)
+	working := func() string {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return fmt.Sprint(r.working)
+	}
+	for i := range 10 {
+		<-r.polls
+		r.clock.WaitForWaiters(t, 1) // the poll's answer handled: its pause
+		const on = "[true]"
+		want := map[int]string{1: on, 4: on, 7: on, 8: "[true false]"}[i]
+		if got := working(); want != "" && got != want {
+			t.Fatalf("after poll %d, working %s, want %s", i+1, got, want)
+		}
+		r.clock.Advance(time.Hour) // each failure's wait, or an early answer's pause
+	}
+	<-r.polls // parked on the eleventh
+	if got := working(); got != "[true false true]" {
+		t.Fatalf("working %s, want on, off at the third failure in a row, on again", got)
 	}
 }
 
