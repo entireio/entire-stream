@@ -80,6 +80,10 @@ func runOwn(ctx context.Context, o codexOptions, own agentrun.Own, errout io.Wri
 	if err != nil {
 		return fail(err)
 	}
+	// Again here, as anything can set ENTIRE_STREAM_OWN.
+	if err := agentrun.RequireOptIn(ctx, project.Repo, agent.AgentName, codexBinName, own.SessionID); err != nil {
+		return fail(err)
+	}
 	session, err := agent.Resume(cfg, own.SessionID)
 	if err != nil {
 		return fail(fmt.Errorf("the Codex session to stream: %w", err))

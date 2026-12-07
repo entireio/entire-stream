@@ -130,6 +130,10 @@ func runOwn(ctx context.Context, o openCodeOptions, own agentrun.Own, errout io.
 	if err != nil {
 		return fail(err)
 	}
+	// Again here, as anything can set ENTIRE_STREAM_OWN.
+	if err := agentrun.RequireOptIn(ctx, project.Repo, agent.AgentName, openCodeBinName, own.SessionID); err != nil {
+		return fail(err)
+	}
 	session, err := agent.Locate(ctx, cfg, own.SessionID)
 	if err != nil {
 		return fail(fmt.Errorf("the OpenCode session to stream: %w", err))
