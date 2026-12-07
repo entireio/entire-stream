@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01CNqMoAWvp5PhS4vbPjVL8X",
+  "agent_id": "a1e750fa2c3ced015",
+  "subagent_type": "general-purpose",
+  "task_description": "B2 review: tester-eyes QA",
+  "token_usage": {
+    "input_tokens": 204,
+    "cache_creation_tokens": 267451,
+    "cache_read_tokens": 20711882,
+    "output_tokens": 66871,
+    "api_call_count": 102
+  },
+  "started_at": "2026-12-05T00:30:27.663021-08:00",
+  "completed_at": "2026-12-05T00:53:21.73026-08:00"
+}

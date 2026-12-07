@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01NLkd54hUKNREVC75whUwHF",
+  "agent_id": "a87cf50c97aa74be9",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix crash report after interrupted End",
+  "token_usage": {
+    "input_tokens": 136,
+    "cache_creation_tokens": 142705,
+    "cache_read_tokens": 8203724,
+    "output_tokens": 28847,
+    "api_call_count": 66
+  },
+  "started_at": "2026-12-05T00:20:25.389393-08:00",
+  "completed_at": "2026-12-05T00:34:57.892147-08:00"
+}
