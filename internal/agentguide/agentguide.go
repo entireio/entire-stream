@@ -23,12 +23,13 @@ At the start of a task, before you plan or edit, run:
 Each session's "intent", when it has one, is what its agent says it is
 working on now; its "firstPrompt" is what its owner first asked. Compare
 the intent, or the first prompt when there is none. If another session's
-looks like the same or a related issue, even in other files, stop: tell the
-user who (the owner's login), in which agent, and what they are working on
-(quote its intent or first prompt briefly, and say which), and don't plan or
-edit further until the user answers. A session has an intent only when its
-agent records one, which the teammate's repo turns on with
-"session_intent": true in .entire/settings.json.
+intent (or first prompt) looks like the same or a related issue, even in
+other files, stop: tell the user who (the owner's login), in which agent,
+and what they are working on (quote its intent or first prompt briefly, and
+say which), and don't plan or edit further until the user answers. A
+session has an intent only when its agent records one, which the
+teammate's repo turns on with "session_intent": true in
+.entire/settings.json.
 
 Before you edit files, run:
 

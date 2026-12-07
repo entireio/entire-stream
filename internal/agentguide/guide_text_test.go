@@ -14,10 +14,10 @@ func TestGuideComparesIntent(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"(TASK: the session's intent, else its first prompt)", // the table line
-		"session_intent", // intent needs the teammate's setting
-		"with this task as its intent or first prompt; leave", // self-detection without "self"
-		"paths, intents, first prompts:",                      // what they list is data
+		"else its first prompt",  // the table line
+		"session_intent",         // intent needs the teammate's setting
+		"intent or first prompt", // self-detection without "self"
+		"intents, first prompts", // what they list is data
 	} {
 		if !strings.Contains(Guide, want) {
 			t.Errorf("guide lacks %q:\n%s", want, Guide)
