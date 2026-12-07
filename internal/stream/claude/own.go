@@ -11,6 +11,10 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 )
 
+// MarkerEnv is Claude Code's marker in the commands it runs ("1"), for the
+// root's check of a run whose marker an older Entire CLI dropped.
+const MarkerEnv = claudeCodeEnv
+
 // Claude's environment in the commands it runs.
 const (
 	claudeCodeEnv  = "CLAUDECODE"             // "1": Claude Code runs this command
