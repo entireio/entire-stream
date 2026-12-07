@@ -132,7 +132,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 			return runAgentGuide(args, out, errout)
 		}),
 		agentrun.Command(initAgentsCmd, "Put that guide in this repository's AGENTS.md and CLAUDE.md (--pi: and a Pi extension)", func(ctx context.Context, args []string) error {
-			return runInitAgents(ctx, args, out, errout)
+			return runInitAgents(ctx, args, in, out, errout)
 		}),
 	} {
 		cmd.GroupID = otherGroup

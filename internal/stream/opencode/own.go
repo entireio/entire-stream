@@ -34,7 +34,7 @@ var errNoOwn = errors.New("not run by opencode for its own session")
 // (OPENCODE=1, no opencode arguments) or when StreamOwn started it;
 // errNoOwn when it is neither.
 func ownRun(ctx context.Context, o openCodeOptions, out, errout io.Writer) error {
-	if ok, err := agentrun.HandedOff(func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
+	if ok, err := agentrun.HandedOff(ctx, func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
 		return err
 	}
 	if os.Getenv(openCodeEnv) != "1" || len(o.args) > 0 {
@@ -157,7 +157,7 @@ func runOwn(ctx context.Context, o openCodeOptions, own agentrun.Own, errout io.
 		return fail(err)
 	}
 	agentrun.OwnReady(s.Link(session.ID), nil)
-	err = agentrun.FollowOwn(ctx, own, status, logPath, func(ctx context.Context, end <-chan struct{}) error {
+	err = agentrun.FollowOwn(ctx, own, status, logPath, nil, func(ctx context.Context, end <-chan struct{}) error {
 		if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {
 			return fmt.Errorf("follow OpenCode session %s: %w", session.ID, err)
 		}

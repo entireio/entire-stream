@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // maxAncestors bounds the walk up from this process.
@@ -128,4 +129,23 @@ func ProcessExe(ctx context.Context, pid int) (string, error) {
 func ProcessArgs(ctx context.Context, pid int) (string, error) {
 	_, args, err := parentOf(ctx, pid)
 	return args, err
+}
+
+// lstartLayout is ps's lstart, its spaces collapsed ("Mon Dec 7 10:00:00
+// 2026"), on macOS and Linux alike.
+const lstartLayout = "Mon Jan 2 15:04:05 2006"
+
+// ProcessStart is when process pid started, in Unix seconds (ps's lstart):
+// with the pid, the process's identity, which a pid the system gives
+// another process after this one exits doesn't share (an exec keeps it).
+func ProcessStart(ctx context.Context, pid int) (int64, error) {
+	out, err := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a process ID, as a number
+	if err != nil {
+		return 0, fmt.Errorf("ps %d: %w", pid, err)
+	}
+	t, err := time.ParseInLocation(lstartLayout, strings.Join(strings.Fields(string(out)), " "), time.Local)
+	if err != nil {
+		return 0, fmt.Errorf("ps %d: start %q: %w", pid, strings.TrimSpace(string(out)), err)
+	}
+	return t.Unix(), nil
 }

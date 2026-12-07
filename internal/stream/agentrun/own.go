@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -27,16 +29,17 @@ import (
 // it until the agent's window exits, then closes it, as a launch does.
 
 // ownEnv hands a session to the background run StreamOwn starts:
-// "<agent window pid>:<session id>".
+// "<agent window pid>:<its start, Unix seconds>:<session id>".
 const ownEnv = "ENTIRE_STREAM_OWN"
 
 // ownReadyFD is the pipe the background run reports its start on: the
 // first of Detach's extra files.
 const ownReadyFD = 3
 
-// ownReadyTimeout bounds the wait for the background run's start (it
-// checks the credentials, which asks `entire`).
-var ownReadyTimeout = 30 * time.Second
+// ownReadyTimeout bounds the wait for the background run's start: it checks
+// the credentials, which asks `entire` twice (each bounded at 15 s) and git,
+// so past their worst case.
+var ownReadyTimeout = 60 * time.Second
 
 // selfExe is this program, which StreamOwn runs again (tests: the test
 // binary).
@@ -130,7 +133,8 @@ func nearestAgent(ctx context.Context, markers []Marker) int {
 // Own is the agent session a command run by the agent itself streams.
 type Own struct {
 	SessionID string
-	AgentPID  int // the agent's window; its exit closes the session
+	AgentPID  int   // the agent's window; its exit closes the session
+	Started   int64 // when that window started (ProcessStart): with its pid, its identity
 }
 
 // OwnConfig is what StreamOwn needs.
@@ -210,7 +214,7 @@ var (
 	ownEnvNames = []string{
 		"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TZ", "LANG", "LANGUAGE",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
-		"SSH_AUTH_SOCK",
+		"SSH_AUTH_SOCK", "SSL_CERT_FILE", "SSL_CERT_DIR",
 	}
 	ownEnvPrefixes = []string{"ENTIRE_", "LC_", "XDG_"}
 )
@@ -231,6 +235,10 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 		fmt.Fprintf(c.Out, "This %s session (%s) is already streaming to Entire (%s, pid %d).\n", c.Agent, c.SessionID, h.Command, h.PID)
 		return nil
 	}
+	started, err := ProcessStart(ctx, c.AgentPID)
+	if err != nil {
+		return fmt.Errorf("can't tell which %s process this runs under: %w", c.Program, err)
+	}
 	exe, err := selfExe()
 	if err != nil {
 		return fmt.Errorf("find this program: %w", err)
@@ -241,7 +249,7 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 	}
 	defer r.Close()
 	env := append(ownEnvOf(os.Environ(), c.Keep), c.Env...)
-	env = append(env, fmt.Sprintf("%s=%d:%s", ownEnv, c.AgentPID, c.SessionID))
+	env = append(env, fmt.Sprintf("%s=%d:%d:%s", ownEnv, c.AgentPID, started, c.SessionID))
 	pid, err := Detach(ctx, exe, c.Args, c.Repo, env, []*os.File{w})
 	_ = w.Close() // the background run holds its own copy
 	if err != nil {
@@ -249,11 +257,10 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 	}
 	line, err := readLine(r, ownReadyTimeout)
 	if err != nil {
-		// It may still start: stop it, so that no stream goes on that the
-		// agent was told didn't start.
-		if p, ferr := os.FindProcess(pid); ferr == nil {
-			_ = p.Kill() //nolint:errcheck // it may have exited
-		}
+		// It may still start: stop it and what it started (entire, git:
+		// its own process group, Detach's session), so that no stream goes
+		// on that the agent was told didn't start.
+		killGroup(pid)
 		return fmt.Errorf("the background stream of %s session %s didn't start: %w", c.Agent, c.SessionID, err)
 	}
 	if msg, ok := strings.CutPrefix(line, "error "); ok {
@@ -264,8 +271,8 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 }
 
 // StreamedBy is who streams session id of checkout repo now: the holder of
-// its stream state lock, while that holder runs (a crashed holder's record
-// whose pid was reused reads as running too).
+// its stream state lock, while that holder runs this program (a killed
+// holder's record whose pid the system gave another process doesn't count).
 func StreamedBy(repo, id string) (livestream.Holder, bool) {
 	dir, err := OpenStreams(repo)
 	if err != nil {
@@ -273,10 +280,24 @@ func StreamedBy(repo, id string) (livestream.Holder, bool) {
 	}
 	defer dir.Close()
 	h, ok := livestream.ReadHolder(dir, id)
-	if !ok || !processRunning(h.PID) {
+	if !ok || !processRunning(h.PID) || !runsThisProgram(h.PID) {
 		return livestream.Holder{}, false
 	}
 	return h, true
+}
+
+// runsThisProgram reports whether process pid runs this program (its
+// command line's program, as ps shows it); true when that can't be told.
+func runsThisProgram(pid int) bool {
+	exe, err := selfExe()
+	if err != nil {
+		return true
+	}
+	args, err := ProcessArgs(context.Background(), pid)
+	if err != nil {
+		return true
+	}
+	return RunsProgram(args, strings.TrimSuffix(filepath.Base(exe), ".exe"))
 }
 
 // readLine is the first line r gives within timeout.
@@ -293,11 +314,13 @@ func readLine(r *os.File, timeout time.Duration) (string, error) {
 }
 
 // ownEnvOf is the background run's environment from env: ownEnvNames,
-// ownEnvPrefixes and keep, without ownEnv.
+// ownEnvPrefixes and keep, without ownEnv, nor the stream target's
+// overrides unless they target this machine (remoteTarget).
 func ownEnvOf(env, keep []string) []string {
+	remote := remoteTarget(env)
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		if name == ownEnv {
+		if name == ownEnv || (remote && (name == APIEnv || name == repoIDEnv)) {
 			return true
 		}
 		if slices.Contains(ownEnvNames, name) || slices.Contains(keep, name) {
@@ -312,6 +335,29 @@ func ownEnvOf(env, keep []string) []string {
 	})
 }
 
+// remoteTarget reports whether env overrides the stream's target
+// (ENTIRE_STREAM_API, for local development) to anything but this machine.
+// An agent's own session never streams there: anything that can have the
+// agent run a command could otherwise send the session, and the token, to
+// a server of its choosing. It streams to the server the CLI is logged in
+// to, or to a local one under development.
+func remoteTarget(env []string) bool {
+	for _, kv := range env {
+		if name, value, _ := strings.Cut(kv, "="); name == APIEnv && value != "" {
+			u, err := url.Parse(value)
+			if err != nil {
+				return true
+			}
+			switch u.Hostname() {
+			case "localhost", "127.0.0.1", "::1":
+				return false
+			}
+			return true
+		}
+	}
+	return false
+}
+
 // FollowingOwn is the session StreamOwn handed to this run: ok is false for
 // any other run. A hand-off that can't be read is an error. It unsets
 // ownEnv and keeps the ready pipe from the processes this run starts, so
@@ -323,21 +369,35 @@ func FollowingOwn() (own Own, ok bool, err error) {
 	}
 	_ = os.Unsetenv(ownEnv) // it can't fail for a valid name
 	keepReadyPipe()
-	pidText, id, found := strings.Cut(v, ":")
-	pid, perr := strconv.Atoi(pidText)
-	if !found || perr != nil || pid <= 0 || id == "" {
-		return Own{}, true, fmt.Errorf("%s=%q: not <pid>:<session id>", ownEnv, v)
+	parts := strings.SplitN(v, ":", 3)
+	if len(parts) != 3 {
+		return Own{}, true, fmt.Errorf("%s=%q: not <pid>:<start>:<session id>", ownEnv, v)
 	}
-	return Own{SessionID: id, AgentPID: pid}, true, nil
+	pid, perr := strconv.Atoi(parts[0])
+	started, serr := strconv.ParseInt(parts[1], 10, 64)
+	if perr != nil || serr != nil || pid <= 0 || started <= 0 || parts[2] == "" {
+		return Own{}, true, fmt.Errorf("%s=%q: not <pid>:<start>:<session id>", ownEnv, v)
+	}
+	return Own{SessionID: parts[2], AgentPID: pid, Started: started}, true, nil
 }
 
 // HandedOff runs run for the session StreamOwn handed to this run, and
-// reports whether there was one: a hand-off that can't be read goes back to
-// StreamOwn (OwnReady) and is returned.
-func HandedOff(run func(Own) error) (bool, error) {
+// reports whether there was one. Anything can set ENTIRE_STREAM_OWN, so it
+// checks again what StreamOwn did that the hand-off carries: the window is
+// still the same process, and the target no other machine's (the agent's
+// own checks, the opt-in among them, are run's). A hand-off that can't be
+// read, or a check that fails, goes back to StreamOwn (OwnReady) and is
+// returned.
+func HandedOff(ctx context.Context, run func(Own) error) (bool, error) {
 	own, ok, err := FollowingOwn()
 	if !ok {
 		return false, nil
+	}
+	if err == nil && !sameStart(ctx, own) {
+		err = fmt.Errorf("the agent's window (pid %d) is no longer the process that asked", own.AgentPID)
+	}
+	if err == nil && remoteTarget(os.Environ()) {
+		err = fmt.Errorf("an agent's own session streams only to the server the Entire CLI is logged in to, not %s's", APIEnv)
 	}
 	if err != nil {
 		OwnReady("", err)
@@ -369,31 +429,31 @@ func OwnReady(link string, err error) {
 	})
 }
 
-// sameProcess reports whether process pid still runs, with command line
-// args when known: once the agent exits the system may give its pid to
-// another process, whose command line differs. When ps can't tell, it is
-// whether pid runs at all.
-func sameProcess(ctx context.Context, pid int, args string) bool {
-	if !processRunning(pid) {
+// sameStart reports whether own's window still runs as the process that
+// asked: its pid, started when it did (a pid the system gives another
+// process after the window exits doesn't share its start).
+func sameStart(ctx context.Context, own Own) bool {
+	if !processRunning(own.AgentPID) {
 		return false
 	}
-	if args == "" {
-		return true
-	}
-	now, err := ProcessArgs(ctx, pid)
-	if err != nil {
-		return processRunning(pid)
-	}
-	return now == args
+	started, err := ProcessStart(ctx, own.AgentPID)
+	return err == nil && started == own.Started
 }
+
+// maxIdentityMisses is how many checks in a row that can't read the
+// window's start (ps failing) end the follow: it fails closed, without
+// closing the session on one slow ps.
+const maxIdentityMisses = 3
 
 // FollowOwn follows the session the agent (window pid own.AgentPID) runs,
 // without launching anything: follow's end closes when that process exits
-// or its command line changes (its pid given to another process),
-// which winds the session up and closes it, as Launch's end does. A SIGTERM
-// or SIGINT stops at once and leaves the stream open; a SIGHUP is ignored
-// (there is no terminal). Status goes to log.
-func FollowOwn(ctx context.Context, own Own, status *Status, log string, follow func(ctx context.Context, end <-chan struct{}) error) error {
+// or is no longer the one that asked (another start: its pid given to
+// another process), or when still, when given, says the window has moved
+// on to another session (Claude's /clear), which winds the session up and
+// closes it, as Launch's end does. A SIGTERM or SIGINT stops at once and
+// leaves the stream open; a SIGHUP is ignored (there is no terminal).
+// Status goes to log.
+func FollowOwn(ctx context.Context, own Own, status *Status, log string, still func() bool, follow func(ctx context.Context, end <-chan struct{}) error) error {
 	if err := status.toLog(log); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
@@ -402,19 +462,37 @@ func FollowOwn(ctx context.Context, own Own, status *Status, log string, follow 
 	defer stop()
 	status.Printf("streaming %s session %s for %s (pid %d), which asked; it closes when that process exits", status.agent, own.SessionID, status.program, own.AgentPID)
 	end := make(chan struct{})
-	args, _ := ProcessArgs(ctx, own.AgentPID) //nolint:errcheck // "": its pid alone tells
 	go func() {
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
-		for sameProcess(ctx, own.AgentPID, args) {
+		for misses := 0; ; {
+			switch started, err := ProcessStart(ctx, own.AgentPID); {
+			case ctx.Err() != nil:
+				return
+			case !processRunning(own.AgentPID) || (err == nil && started != own.Started):
+				status.Printf("%s (pid %d) exited: closing the session", status.program, own.AgentPID)
+				close(end)
+				return
+			case err != nil:
+				if misses++; misses >= maxIdentityMisses {
+					status.Printf("can't tell whether %s (pid %d) still runs (%v): closing the session", status.program, own.AgentPID, err)
+					close(end)
+					return
+				}
+			default:
+				misses = 0
+			}
+			if still != nil && !still() {
+				status.Printf("%s (pid %d) moved on to another session: closing this one", status.program, own.AgentPID)
+				close(end)
+				return
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
 			}
 		}
-		status.Printf("%s (pid %d) exited: closing the session", status.program, own.AgentPID)
-		close(end)
 	}()
 	err := follow(ctx, end)
 	if ctx.Err() != nil {

@@ -20,3 +20,9 @@ func keepReadyPipe() {
 		syscall.CloseOnExec(ownReadyFD)
 	}
 }
+
+// killGroup kills process pid's group: Detach starts it in its own session,
+// so its group holds what it started (entire, git) too.
+func killGroup(pid int) {
+	_ = syscall.Kill(-pid, syscall.SIGKILL) //nolint:errcheck // it may have exited
+}

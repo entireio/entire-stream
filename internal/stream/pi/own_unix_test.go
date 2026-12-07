@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -188,7 +189,11 @@ func TestPiHandOffSetByHandInACloneThatDidntOptIn(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "config", "--local", "--unset", agentrun.OptInKey).CombinedOutput(); err != nil {
 		t.Fatalf("unset: %v\n%s", err, out)
 	}
-	t.Setenv("ENTIRE_STREAM_OWN", "1:"+streamtest.FakePiID)
+	started, err := agentrun.ProcessStart(t.Context(), os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ENTIRE_STREAM_OWN", strconv.Itoa(os.Getpid())+":"+strconv.FormatInt(started, 10)+":"+streamtest.FakePiID)
 	out, code := openPiWindow(t).result(t)
 	if code != "1" || !strings.Contains(out, "only in a clone you opted in") {
 		t.Fatalf("exit %s, printed %q", code, out)

@@ -28,7 +28,7 @@ var errNoOwn = errors.New("not run by codex for its own session")
 // (CODEX_THREAD_ID set, no codex arguments) or when StreamOwn started it;
 // errNoOwn when it is neither.
 func ownRun(ctx context.Context, o codexOptions, out, errout io.Writer) error {
-	if ok, err := agentrun.HandedOff(func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
+	if ok, err := agentrun.HandedOff(ctx, func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
 		return err
 	}
 	id := os.Getenv(codexThreadEnv)
@@ -108,7 +108,7 @@ func runOwn(ctx context.Context, o codexOptions, own agentrun.Own, errout io.Wri
 		return fail(err)
 	}
 	agentrun.OwnReady(s.Link(session.ID), nil)
-	err = agentrun.FollowOwn(ctx, own, status, logPath, func(ctx context.Context, end <-chan struct{}) error {
+	err = agentrun.FollowOwn(ctx, own, status, logPath, nil, func(ctx context.Context, end <-chan struct{}) error {
 		if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {
 			return fmt.Errorf("follow Codex session %s: %w", session.ID, err)
 		}

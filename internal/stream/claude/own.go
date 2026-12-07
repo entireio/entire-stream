@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	agent "github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
@@ -28,6 +29,9 @@ func ownSession(ctx context.Context, o claudeOptions, getenv func(string) string
 	id := getenv(claudeIDEnv)
 	if id == "" {
 		return agentrun.Own{}, true, fmt.Errorf("claude didn't say which session this is (no %s): %s", claudeIDEnv, claudeOwnUsage)
+	}
+	if runtime.GOOS == "windows" {
+		return agentrun.Own{}, true, fmt.Errorf("streaming the Claude session it runs in isn't supported on Windows yet: quit claude and run `entire stream claude:%s`", id)
 	}
 	pid := agentrun.AncestorPID(ctx, func(args string) bool { return agentrun.RunsProgram(args, claudeBinName) })
 	if pid == 0 {
@@ -112,7 +116,13 @@ func runOwn(ctx context.Context, o claudeOptions, own agentrun.Own, errout io.Wr
 		return fail(err)
 	}
 	agentrun.OwnReady(s.Link(session.ID), nil)
-	err = agentrun.FollowOwn(ctx, own, status, logPath, func(ctx context.Context, end <-chan struct{}) error {
+	// Claude's /clear moves its window on to another session: this one then
+	// ends, as it does when Claude quits.
+	still := func() bool {
+		rec, ok, err := agent.ReadWindowRecord(home, own.AgentPID)
+		return err != nil || !ok || rec.SessionID == "" || rec.SessionID == own.SessionID
+	}
+	err = agentrun.FollowOwn(ctx, own, status, logPath, still, func(ctx context.Context, end <-chan struct{}) error {
 		if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {
 			return fmt.Errorf("follow Claude session %s: %w", session.ID, err)
 		}
@@ -132,7 +142,7 @@ var errNoOwn = errors.New("not run by claude for its own session")
 // ownRun is the run Run makes when Claude runs it for its own session or
 // when StreamOwn started it; errNoOwn when it is neither.
 func ownRun(ctx context.Context, o claudeOptions, out, errout io.Writer) error {
-	if ok, err := agentrun.HandedOff(func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
+	if ok, err := agentrun.HandedOff(ctx, func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
 		return err
 	}
 	own, ok, err := ownSession(ctx, o, os.Getenv)
