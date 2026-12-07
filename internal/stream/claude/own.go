@@ -11,10 +11,6 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 )
 
-// MarkerEnv is Claude Code's marker in the commands it runs ("1"), for the
-// root's check of a run whose marker an older Entire CLI dropped.
-const MarkerEnv = claudeCodeEnv
-
 // Claude's environment in the commands it runs.
 const (
 	claudeCodeEnv  = "CLAUDECODE"             // "1": Claude Code runs this command
@@ -38,6 +34,26 @@ func ownSession(ctx context.Context, o claudeOptions, getenv func(string) string
 		return agentrun.Own{}, true, fmt.Errorf("can't find the claude process this command runs under: %s", claudeOwnUsage)
 	}
 	return agentrun.Own{SessionID: id, AgentPID: pid}, true, nil
+}
+
+// cliVersionEnv is set by the Entire CLI for the plugins it runs: its
+// version.
+const cliVersionEnv = "ENTIRE_CLI_VERSION"
+
+// refuseThroughAnOlderCLI refuses `entire stream claude` with no claude
+// arguments that Claude runs through an Entire CLI that dropped its marker
+// from the plugin's environment (before cli/1913): with no marker it would
+// launch a claude inside Claude's tool, which fails. It is: the CLI's
+// version set (run through it), no marker, and a claude above.
+func refuseThroughAnOlderCLI(ctx context.Context, o claudeOptions, getenv func(string) string) error {
+	cli := getenv(cliVersionEnv)
+	if len(o.args) > 0 || cli == "" || getenv(claudeCodeEnv) != "" {
+		return nil
+	}
+	if agentrun.AncestorPID(ctx, func(args string) bool { return agentrun.RunsProgram(args, claudeBinName) }) == 0 {
+		return nil
+	}
+	return fmt.Errorf("`entire stream claude` is run by Claude Code, but this Entire CLI (%s) doesn't pass on which session: update the Entire CLI to stream it, or quit Claude Code and resume the session streaming, `entire stream claude:<session id>` (`entire stream list` shows it)", cli)
 }
 
 // streamOwn hands Claude's own session (ownSession) to a background run.
@@ -126,6 +142,9 @@ var errNoOwn = errors.New("not run by claude for its own session")
 // when StreamOwn started it; errNoOwn when it is neither.
 func ownRun(ctx context.Context, o claudeOptions, out, errout io.Writer) error {
 	if ok, err := agentrun.HandedOff(func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
+		return err
+	}
+	if err := refuseThroughAnOlderCLI(ctx, o, os.Getenv); err != nil {
 		return err
 	}
 	own, ok, err := ownSession(ctx, o, os.Getenv)

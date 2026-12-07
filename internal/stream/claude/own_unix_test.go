@@ -325,3 +325,45 @@ func TestClaudeRunByClaudeInACloneThatDidntOptIn(t *testing.T) {
 		t.Fatalf("streamed %v", ids)
 	}
 }
+
+// Claude runs `entire stream claude` through an Entire CLI that drops its
+// marker (before cli/1913): refused, saying to update the CLI, and no
+// claude is launched in Claude's tool (the fake one on PATH says if it is).
+func TestClaudeRunThroughAnOlderCLIIsRefused(t *testing.T) {
+	e := newOwnEnv(t)
+	t.Setenv(claudeCodeEnv, "")
+	t.Setenv(claudeIDEnv, "")
+	t.Setenv(cliVersionEnv, "0.13.6")
+	out, code := openClaudeWindow(t).result(t)
+	if code != "1" || !strings.Contains(out, "this Entire CLI (0.13.6) doesn't pass on which session: update the Entire CLI") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := e.in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
+
+// With claude arguments, or not through the CLI, or with Claude's marker,
+// nothing is refused.
+func TestRefuseThroughAnOlderCLILetsTheOthersBe(t *testing.T) {
+	withArgs, err := parseClaudeFlags([]string{"--", "-p", "hi"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := parseClaudeFlags(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		o   claudeOptions
+		env map[string]string
+	}{
+		"with claude arguments": {withArgs, map[string]string{cliVersionEnv: "0.13.6"}},
+		"not through the CLI":   {none, map[string]string{}},
+		"with Claude's marker":  {none, map[string]string{cliVersionEnv: "0.13.7", claudeCodeEnv: "1"}},
+	} {
+		if err := refuseThroughAnOlderCLI(t.Context(), tc.o, func(k string) string { return tc.env[k] }); err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+		}
+	}
+}

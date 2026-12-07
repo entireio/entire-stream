@@ -30,9 +30,6 @@ import (
 // "<agent window pid>:<session id>".
 const ownEnv = "ENTIRE_STREAM_OWN"
 
-// OwnEnv is ownEnv, for the root to tell StreamOwn's background run.
-const OwnEnv = ownEnv
-
 // ownReadyFD is the pipe the background run reports its start on: the
 // first of Detach's extra files.
 const ownReadyFD = 3

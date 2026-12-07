@@ -1414,11 +1414,15 @@ names).
 
 Through an Entire CLI that drops Claude's marker from a plugin's
 environment (before cli/1913), `entire stream claude` run by Claude would
-be a launch, a claude inside Claude's tool: the root refuses it instead
-(`refuseClaudeThroughAnOlderCLI`: the CLI's version set, no marker, stdin
-not a terminal and a claude above), saying to update the CLI or to quit and
-resume the session streaming (`entire stream claude:<id>`). A person
-typing it at a terminal, or a run with claude arguments, launches as ever.
+be a launch, a claude inside Claude's tool: it is refused instead
+(`claude.refuseThroughAnOlderCLI`: the CLI's version set, no marker and a
+claude above), saying to update the CLI or to quit and resume the session
+streaming (`entire stream claude:<id>`). A run with claude arguments, or
+not through the CLI, launches as ever.
+
+Such a stream is redacted on the user's machine like every stream (the
+same `sessionsource`, redact's built-in rules; a line that fails to redact
+stops the stream rather than being sent).
 
 Anything that can make the agent run a command can make it start such a
 stream (a prompt injection in a file the agent reads): the session goes to

@@ -154,16 +154,15 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 	}
 }
 
-// The commands that launch an agent, and only those, start the self-update
-// (temporary, see selfupdate), as on the old command, after the check of a
-// run whose marker an older CLI dropped: both in PreRunE.
+// The commands that launch an agent, and only those, start
+// the self-update (temporary, see selfupdate), as on the old command.
 func TestSelfUpdateRunsBeforeTheAgentCommands(t *testing.T) {
 	t.Parallel()
 	root := newRootCmd(strings.NewReader(""), io.Discard, io.Discard)
 	want := []string{claude.Name, codex.Name, cursor.Name, droid.Name, opencode.Name, pi.Name}
 	var got []string
 	for _, cmd := range root.Commands() {
-		if cmd.PreRunE != nil {
+		if cmd.PreRun != nil {
 			got = append(got, cmd.Name())
 		}
 	}

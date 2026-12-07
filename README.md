@@ -210,7 +210,8 @@ you are in, from its start, then live, and returns at once with the link
 and how to stop it; you keep working in the same session, and it closes
 when you quit the agent. Elsewhere it is refused, so nothing an agent
 reads, and no file a repository ships, can start an upload where you
-haven't opted in.
+haven't opted in. It is redacted on your machine like every stream
+(below).
 
 | Agent | How the session is found | Closed when |
 | --- | --- | --- |
