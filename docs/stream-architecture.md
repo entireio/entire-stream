@@ -112,11 +112,16 @@ Beside the ingest, `host.go` has the calls of a console's session host to
 entire-api's host routes, for the console to come (no command calls them
 yet): `RegisterHost`, `Heartbeat`, `PostHostState`, `PostHostEvents`,
 `OpenPermission`, `ResolvePermission`, `ProbeToken`, `Retryable`,
-`RetryDelay`; the ingest's own code is unchanged. They refresh the target
-once on a `409 wrong_cell` and on entire-api's codeless 404 "repo not in
-this region" (`ErrRepoElsewhere` when it stands, not retryable), which
-`RegisterHost` never takes for a server without the console
-(`ErrConsoleUnsupported`: a missing route only).
+`RetryDelay`; the ingest's own code is unchanged. entire-api refuses
+them as `application/problem+json` (`{type, title, status, detail, code,
+request_id}`, plus `machine` or `reason`): a `*HostError` keeps `code`,
+`detail` as its message, `machine` and `reason` (an older server's compact
+`{error, code}` reads the same). They refresh the target once on a `409
+wrong_cell` and on entire-api's 404 "repo not in this region" without a
+console code (none, or the status's own `not_found`; `ErrRepoElsewhere`
+when it stands, not retryable), which `RegisterHost` never takes for a
+server without the console (`ErrConsoleUnsupported`: a missing route
+only).
 
 ### Trigger: `trigger`
 

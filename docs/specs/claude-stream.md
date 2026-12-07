@@ -589,7 +589,9 @@ phase 4): `200` is `{"ack": n}`; `409 seq_gap` and `409 session_closed` are
 `{"error": "<message>", "code": "<code>"}` (`401` and huma's own validation
 `422` have no `code`: `{"error": "authentication required"}`,
 `{"error": "validation failed"}`). The client reads `ack` and `code`, and uses
-`error` as the message. A `422` comes from the path patterns too: a session ID
+`error` as the message. (The console's host routes answer their refusals as
+`application/problem+json` instead, `detail` being the message; the client
+reads both shapes.) A `422` comes from the path patterns too: a session ID
 must match `[A-Za-z0-9._:-]{1,128}` (Claude's UUIDs and
 `<uuid>:agent:<agentId>` do) and a stream ID must be a ULID.
 

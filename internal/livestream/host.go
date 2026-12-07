@@ -23,7 +23,11 @@ import (
 // to retry (Retryable) or act on.
 // The ingest doesn't use them.
 
-// The host routes' error codes the console acts on.
+// The host routes' error codes the console acts on. entire-api answers
+// their refusals as application/problem+json ({type, title, status,
+// detail, code, request_id}, plus machine or reason): the code is what a
+// caller branches on, detail is prose (kept as HostError.Message). The
+// compact {error, code} of an older entire-api reads the same.
 const (
 	CodeAlreadyRunning    = "already_running"
 	CodeHostSuperseded    = "host_superseded"
@@ -38,6 +42,10 @@ const (
 	// request: the session's control log is at its caps (50,000 events,
 	// 32 MiB), for good. Heartbeats and state still go.
 	CodeControlLogFull = "control_log_full"
+
+	// codeNotFound is problem+json's code for a 404 without a more
+	// specific one: to the console, a 404 without a code.
+	codeNotFound = "not_found"
 )
 
 // The host calls' bounds.
@@ -69,7 +77,8 @@ type HostError struct {
 	StatusCode int
 	Code       string        // the server's error code; may be empty
 	Message    string        // the server's message, cut
-	Machine    string        // already_running: the machine the session runs on
+	Machine    string        // already_running, host_offline: the machine the session runs on
+	Reason     string        // web_off: why web control is off
 	RetryAfter time.Duration // a 429's or 503's Retry-After; 0 without one
 }
 
@@ -237,7 +246,7 @@ func (c *Client) RegisterHost(ctx context.Context, sessionID string, r HostRegis
 	var out HostRegistration
 	err := c.hostPost(ctx, sessionID, "register", r, &out)
 	if he, ok := errors.AsType[*HostError](err); ok && !errors.Is(err, ErrRepoElsewhere) &&
-		((he.StatusCode == http.StatusNotFound && he.Code == "") || he.StatusCode == http.StatusMethodNotAllowed) {
+		(codeless404(he.StatusCode, response{code: he.Code}) || he.StatusCode == http.StatusMethodNotAllowed) {
 		return out, fmt.Errorf("register the console's host: %w (%w)", ErrConsoleUnsupported, err)
 	}
 	return out, wrapHost("register the console's host", err)
@@ -421,23 +430,34 @@ func (c *Client) hostDo(ctx context.Context, apiURL, repoID, token, sessionID, r
 	return res.StatusCode, data, after, nil
 }
 
-// notInRegion reports whether a host route's answer is entire-api's 404
-// for a repo its cell doesn't hold: {"error":"repo not in this region
-// (...)"}, without a code: its message is what tells it (any case). A
-// coded 404 is another refusal, and a missing route's 404 doesn't say it.
-func notInRegion(status int, data []byte) bool {
-	r := parseResponse(status, data)
-	return status == http.StatusNotFound && r.code == "" && strings.Contains(strings.ToLower(r.message), "not in this region")
+// codeless404 reports whether a host route's answer is a 404 without a
+// console code: none (an entire-api from before the console, a gateway) or
+// the status's own, not_found (problem+json gives every refusal a code).
+func codeless404(status int, r response) bool {
+	return status == http.StatusNotFound && (r.code == "" || r.code == codeNotFound)
 }
 
-// hostError is a refusal's *HostError: its code, message and machine.
+// notInRegion reports whether a host route's answer is entire-api's 404
+// for a repo its cell doesn't hold: detail (error, before problem+json)
+// "repo not in this region (...)", without a console code: its message is
+// what tells it (any case). A console-coded 404 is another refusal, and a
+// missing route's 404 doesn't say it.
+func notInRegion(status int, data []byte) bool {
+	r := parseResponse(status, data)
+	return codeless404(status, r) && strings.Contains(strings.ToLower(r.message), "not in this region")
+}
+
+// hostError is a refusal's *HostError: its code, message (problem+json's
+// detail), machine and reason.
 func hostError(status int, data []byte, after time.Duration) *HostError {
 	r := parseResponse(status, data)
 	var v struct {
 		Machine string `json:"machine"`
+		Reason  string `json:"reason"`
 	}
 	_ = json.Unmarshal(data, &v) //nolint:errcheck // an unreadable body names no machine
-	return &HostError{StatusCode: status, Code: r.code, Message: r.message, Machine: cutText(v.Machine, 256), RetryAfter: after}
+	return &HostError{StatusCode: status, Code: r.code, Message: r.message, Machine: cutText(v.Machine, 256),
+		Reason: cutText(v.Reason, 256), RetryAfter: after}
 }
 
 func wrapHost(what string, err error) error {

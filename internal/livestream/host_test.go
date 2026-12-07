@@ -75,8 +75,10 @@ func newHostModel(t *testing.T, answers map[string][]hostAnswer) (*hostModel, *f
 }
 
 const (
-	hostA         = "01JF0000000000000000000000"
-	routeRegister = "register"
+	hostA          = "01JF0000000000000000000000"
+	routeRegister  = "register"
+	otherMachine   = "mini"
+	routeHeartbeat = "heartbeat"
 )
 
 func TestRegisterHost(t *testing.T) {
@@ -94,6 +96,22 @@ func TestRegisterHost(t *testing.T) {
 	}
 }
 
+// problem is entire-api's application/problem+json refusal of a console
+// route: type, title, status, detail, code and request_id, plus extra
+// fields (already_running's machine, web_off's reason).
+func problem(status int, code, detail string, extra ...string) hostAnswer {
+	body := map[string]any{"type": "https://entire.com/errors/" + code, "title": http.StatusText(status),
+		"status": status, "detail": detail, "code": code, "request_id": "req-1"}
+	for i := 0; i+1 < len(extra); i += 2 {
+		body[extra[i]] = extra[i+1]
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		panic(err)
+	}
+	return hostAnswer{status: status, body: string(data), header: map[string]string{"Content-Type": "application/problem+json"}}
+}
+
 func TestRegisterHostRefusals(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -102,12 +120,22 @@ func TestRegisterHostRefusals(t *testing.T) {
 		unsupported bool
 		code        string
 		machine     string
+		message     string
 	}{
-		{"another host online", hostAnswer{status: 409, body: `{"error":"running","code":"already_running","machine":"mini"}`}, false, livestream.CodeAlreadyRunning, "mini"},
-		{"no session yet", hostAnswer{status: 404, body: `{"error":"no session","code":"no_live_session"}`}, false, livestream.CodeNoLiveSession, ""},
-		{"a server without the console", hostAnswer{status: 404, body: `404 page not found`}, true, "", ""},
-		{"a route without POST", hostAnswer{status: 405}, true, "", ""},
-		{"someone else's session", hostAnswer{status: 403, body: `{"error":"not yours","code":"not_owner"}`}, false, livestream.CodeNotOwner, ""},
+		{"another host online", problem(409, "already_running", "this session is already running on another host", "machine", otherMachine),
+			false, livestream.CodeAlreadyRunning, otherMachine, "this session is already running on another host"},
+		{"no session yet", problem(404, "no_live_session", "no live session with that id"), false, livestream.CodeNoLiveSession, "", "no live session with that id"},
+		{"someone else's session", problem(403, "not_owner", "only the session's owner may use its console"), false, livestream.CodeNotOwner, "", "only the session's owner may use its console"},
+		{"no push on the repo", problem(403, "forbidden", "push required"), false, "forbidden", "", "push required"},
+		{"a body outside the schema", problem(422, "validation_error", "validation failed"), false, "validation_error", "", "validation failed"},
+		{"a server without the console", hostAnswer{status: 404, body: `404 page not found`}, true, "", "", ""},
+		{"a route without POST", hostAnswer{status: 405}, true, "", "", ""},
+		// A 404 with no console code: the status's own (not_found), or a
+		// gateway's problem without a code.
+		{"a generic not_found", problem(404, "not_found", "Not Found"), true, "", "", ""},
+		{"a gateway's 404", hostAnswer{status: 404, body: `{"title":"Not Found","status":404,"detail":"no route"}`}, true, "", "", ""},
+		// An entire-api from before problem+json: the compact {error, code}.
+		{"a compact refusal", hostAnswer{status: 409, body: `{"error":"running","code":"already_running","machine":"mini"}`}, false, livestream.CodeAlreadyRunning, otherMachine, "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -120,20 +148,34 @@ func TestRegisterHostRefusals(t *testing.T) {
 				return
 			}
 			he, ok := errors.AsType[*livestream.HostError](err)
-			if !ok || he.Code != tc.code || he.Machine != tc.machine {
-				t.Fatalf("err = %v, want code %q machine %q", err, tc.code, tc.machine)
+			if !ok || he.Code != tc.code || he.Machine != tc.machine || he.Message != tc.message {
+				t.Fatalf("err = %#v, want code %q machine %q message %q", he, tc.code, tc.machine, tc.message)
 			}
 		})
 	}
 }
 
-// entire-api's 404 for a repo its cell doesn't hold (no code, only its
-// message says it) is no missing route: the host refreshes the target once
-// and registers there; if the refreshed target's cell doesn't hold it
+// A refusal's reason (409 web_off's) is read beside its code.
+func TestHostRefusalReason(t *testing.T) {
+	t.Parallel()
+	_, _, c := newHostModel(t, map[string][]hostAnswer{routeHeartbeat: {problem(409, "web_off", "web control is off", "reason", "owner_turned_off")}})
+	err := c.Heartbeat(t.Context(), "s1", hostA)
+	he, ok := errors.AsType[*livestream.HostError](err)
+	if !ok || he.Code != "web_off" || he.Reason != "owner_turned_off" || he.Message != "web control is off" {
+		t.Fatalf("err = %#v", he)
+	}
+	if !strings.Contains(err.Error(), "(web_off)") || !strings.Contains(err.Error(), "web control is off") {
+		t.Fatalf("Error() = %q", err)
+	}
+}
+
+// entire-api's 404 for a repo its cell doesn't hold (no console code, only
+// its message says it) is no missing route: the host refreshes the target
+// once and registers there; if the refreshed target's cell doesn't hold it
 // either, the answer is ErrRepoElsewhere, not ErrConsoleUnsupported.
 func TestRegisterHostNotInRegion(t *testing.T) {
 	t.Parallel()
-	const elsewhere = `{"error":"repo not in this region (locate it via /me's jurisdiction)"}`
+	elsewhere := problem(404, "not_found", "repo not in this region (locate it via /me's jurisdiction)").body
 	ok := `{"host_id":"` + hostA + `","web":false}`
 	reg := livestream.HostRegister{HostID: hostA, Machine: "mini"}
 	register := func(a hostAnswer) map[string][]hostAnswer { return map[string][]hostAnswer{routeRegister: {a}} }
@@ -164,7 +206,7 @@ func TestRegisterHostNotInRegion(t *testing.T) {
 			t.Fatalf("sent %d, target refreshes %d", len(m.sent()), creds.targetRefresh)
 		}
 	})
-	for _, body := range []string{elsewhere, `{"error":"Repo Not In This Region"}`} {
+	for _, body := range []string{elsewhere, `{"error":"repo not in this region (locate it via /me's jurisdiction)"}`, `{"error":"Repo Not In This Region"}`} {
 		t.Run("still elsewhere: "+body, func(t *testing.T) {
 			t.Parallel()
 			m, creds, c := newHostModel(t, register(hostAnswer{status: 404, body: body}))
@@ -186,7 +228,7 @@ func TestRegisterHostNotInRegion(t *testing.T) {
 // target.
 func TestHostCallsRefreshOnce(t *testing.T) {
 	t.Parallel()
-	m, creds, c := newHostModel(t, map[string][]hostAnswer{"heartbeat": {{status: 401}, {status: 409, body: `{"error":"x","code":"wrong_cell"}`}, {status: 204}}})
+	m, creds, c := newHostModel(t, map[string][]hostAnswer{routeHeartbeat: {{status: 401}, problem(409, "wrong_cell", "x"), {status: 204}}})
 	creds.afterRefresh = "fresh"
 	if err := c.Heartbeat(t.Context(), "s1", hostA); err != nil {
 		t.Fatal(err)

@@ -625,11 +625,14 @@ func parseRetryAfter(h string, now time.Time) time.Duration {
 
 // parseResponse reads the ack and error code of a response, leniently: an
 // unreadable body leaves them unset and keeps its start as the message.
+// The message is the body's message, detail (application/problem+json's
+// prose) or error (the compact error), the first one set.
 func parseResponse(status int, data []byte) response {
 	var v struct {
 		Ack     *int64 `json:"ack"`
 		Code    string `json:"code"`
 		Error   string `json:"error"`
+		Detail  string `json:"detail"`
 		Message string `json:"message"`
 	}
 	r := response{status: status}
@@ -642,6 +645,9 @@ func parseResponse(status int, data []byte) response {
 	}
 	r.code = v.Code
 	r.message = v.Message
+	if r.message == "" {
+		r.message = v.Detail
+	}
 	if r.message == "" && v.Error != v.Code {
 		r.message = v.Error
 	}
