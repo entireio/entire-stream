@@ -211,7 +211,8 @@ claude` with nothing after it, which streams the session you are in
 with the link and how to stop it; you keep working in the same session,
 and it closes when the `claude` it runs under exits. Elsewhere it is
 refused, so nothing an agent reads, and no file a repository ships, can
-start an upload where you haven't opted in. Only an interactive Claude session streams itself (not `claude
+start an upload where you haven't opted in. It is redacted on your
+machine like every stream (below). Only an interactive Claude session streams itself (not `claude
 -p` or a background agent). The other agents and Windows aren't supported
 yet. A session streamed this way can't receive messages from Entire later
 (stream doesn't hold its terminal).

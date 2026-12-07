@@ -12,11 +12,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
-	"github.com/entireio/cli/cmd/entire/cli/interactive"
 	"github.com/entireio/entire-stream/internal/agentguide"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
@@ -51,26 +49,6 @@ entire stream <agent>:<session-id> [flags] [-- agent-args…] resumes a session
   claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor: the same)
   pi:<id>      is  entire stream pi -- --session <id>  (opencode: the same)
   codex:<id>   is  entire stream codex -- resume <id>`
-
-// refuseClaudeThroughAnOlderCLI refuses `entire stream claude` with no claude
-// arguments (none after --) that Claude Code's shell tool runs through an
-// Entire CLI that dropped Claude's marker from the plugin's environment
-// (before cli/1913): with no marker it would launch a claude inside Claude's
-// tool, which fails. It is: the CLI's version set (run through it), no
-// marker, stdin not a terminal (no person typing it) and a claude above.
-func refuseClaudeThroughAnOlderCLI(cmd *cobra.Command, args []string) error {
-	if cmd.Name() != claude.Name || asksHelp(args) || slices.Contains(args, "--") || os.Getenv(agentrun.OwnEnv) != "" {
-		return nil
-	}
-	cli := os.Getenv("ENTIRE_CLI_VERSION")
-	if cli == "" || os.Getenv(claude.MarkerEnv) != "" || interactive.IsTerminalReader(cmd.InOrStdin()) {
-		return nil
-	}
-	if agentrun.AncestorPID(cmd.Context(), func(args string) bool { return agentrun.RunsProgram(args, claude.Name) }) == 0 {
-		return nil
-	}
-	return fmt.Errorf("`entire stream claude` is run by Claude Code, but this Entire CLI (%s) doesn't pass on which session: update the Entire CLI to stream it, or quit Claude Code and resume the session streaming, `entire stream claude:<session id>` (`entire stream list` shows it)", cli)
-}
 
 // The groups of entire stream's commands in its help.
 const (
@@ -117,13 +95,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		opencode.Command(in, out, errout),
 	} {
 		cmd.GroupID = agentsGroup
-		cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
-			if err := refuseClaudeThroughAnOlderCLI(cmd, args); err != nil {
-				return err
-			}
-			selfUpdate(cmd, args)
-			return nil
-		}
+		cmd.PreRun = selfUpdate
 		root.AddCommand(cmd)
 	}
 	for _, cmd := range []*cobra.Command{
