@@ -174,6 +174,17 @@ func RequireOptIn(ctx context.Context, repo, agent, program, id string) error {
 	return fmt.Errorf("%s streams its own session only in a clone you opted in: run `entire stream init-agents` here (it records that in this clone's own git config, %s, which no commit carries), then ask again; or quit %s and run `entire stream %s:%s`", agent, OptInKey, program, program, id)
 }
 
+// RequireOptInHere is RequireOptIn for the checkout of this folder: an agent
+// command checks it first, before its setup writes to the checkout or runs
+// the agent's CLI (which, in a background run, may be one handed to it).
+func RequireOptInHere(ctx context.Context, agent, program, id string) error {
+	project, err := ResolveCheckout(ctx, ".")
+	if err != nil {
+		return fmt.Errorf("resolve checkout: %w", err)
+	}
+	return RequireOptIn(ctx, project.Repo, agent, program, id)
+}
+
 // OptIn records (on) or takes back the clone at repo's opt-in, in its own
 // git config, and reports whether that changed it.
 func OptIn(ctx context.Context, repo string, on bool) (bool, error) {

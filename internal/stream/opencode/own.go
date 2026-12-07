@@ -44,6 +44,10 @@ func ownRun(ctx context.Context, o openCodeOptions, out, errout io.Writer) error
 	if id == "" {
 		return errors.New("OpenCode 1 doesn't say which session runs this command: update OpenCode, or " + openCodeOwnHelp)
 	}
+	// The opt-in first: nothing is written or run in a clone that didn't.
+	if err := agentrun.RequireOptInHere(ctx, agent.AgentName, openCodeBinName, id); err != nil {
+		return err
+	}
 	bin := ownOpenCode(ctx)
 	project, cfg, _, err := openCodeSetup(ctx, bin, io.Discard)
 	if err != nil {
@@ -127,14 +131,16 @@ func runOwn(ctx context.Context, o openCodeOptions, own agentrun.Own, errout io.
 		agentrun.OwnReady("", err)
 		return err
 	}
+	// Again here, as anything can set ENTIRE_STREAM_OWN, and first: the
+	// handed opencode is run, and the checkout written to, only in a clone
+	// that opted in.
+	if err := agentrun.RequireOptInHere(ctx, agent.AgentName, openCodeBinName, own.SessionID); err != nil {
+		return fail(err)
+	}
 	bin := handedOpenCode(os.Getenv(openCodeBinEnv))
 	_ = os.Unsetenv(openCodeBinEnv) // it can't fail for a valid name
 	project, cfg, status, err := openCodeSetup(ctx, bin, errout)
 	if err != nil {
-		return fail(err)
-	}
-	// Again here, as anything can set ENTIRE_STREAM_OWN.
-	if err := agentrun.RequireOptIn(ctx, project.Repo, agent.AgentName, openCodeBinName, own.SessionID); err != nil {
 		return fail(err)
 	}
 	session, err := agent.Locate(ctx, cfg, own.SessionID)
