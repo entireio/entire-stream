@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_014Uyb99jUxMyKSXVMBcBk8Y",
+  "agent_id": "a4c1f1495a6bed28f",
+  "subagent_type": "general-purpose",
+  "task_description": "Restack B1/B2 stream onto the split",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 67309,
+    "cache_read_tokens": 1606789,
+    "output_tokens": 8703,
+    "api_call_count": 21
+  },
+  "started_at": "2026-12-07T11:16:25.312164-08:00",
+  "completed_at": "2026-12-07T11:21:22.076777-08:00"
+}
