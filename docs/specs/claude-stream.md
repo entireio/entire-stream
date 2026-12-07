@@ -1433,6 +1433,10 @@ write-only: in any other process with `ENTIRE_STREAM_OWN` set, fd 3 can be
 the Go runtime's poller (macOS reports its kqueue as a FIFO), and an empty
 value is no hand-off.
 
+Such a stream is redacted on the user's machine like every stream (the
+same `sessionsource`, redact's built-in rules; a line that fails to redact
+stops the stream rather than being sent).
+
 Anything that can make the agent run a command can make it start such a
 stream (a prompt injection in a file the agent reads): the session goes to
 the user's own Entire, as a launch's does; only in a clone its user opted
