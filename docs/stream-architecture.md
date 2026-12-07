@@ -108,6 +108,16 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 **Promises:** the server ends up with the source's events exactly once, in
 order, or the stream stops with a visible reason.
 
+Beside the ingest, `host.go` has the calls of a console's session host to
+entire-api's host routes, for the console to come (no command calls them
+yet): `RegisterHost`, `Heartbeat`, `PostHostState`, `PostHostEvents`,
+`OpenPermission`, `ResolvePermission`, `ProbeToken`, `Retryable`,
+`RetryDelay`; the ingest's own code is unchanged. They refresh the target
+once on a `409 wrong_cell` and on entire-api's codeless 404 "repo not in
+this region" (`ErrRepoElsewhere` when it stands, not retryable), which
+`RegisterHost` never takes for a server without the console
+(`ErrConsoleUnsupported`: a missing route only).
+
 ### Trigger: `trigger`
 
 **Does:** tells an agent layer when to look at its files again.

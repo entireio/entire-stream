@@ -990,6 +990,14 @@ Missing features, gaps for less common options, and robustness.
     without a login, so the nightly checks only Claude's version until the
     secret is set. Where: the repository's secrets.
 
+- **141. One request helper for the host's and the queries' calls.**
+    _(Console)_ What: merge `livestream/host.go`'s retry of a 401 and a
+    `wrong_cell` (`hostPost`/`hostDo`) with `query.go`'s get and read into
+    one helper, and fold `HostError` into the existing error types. Why:
+    the loop was copied; two copies of the token refresh and the cell
+    redirect can drift. Behaviour stays the same and the tests stay
+    green. Where: `livestream` (`host.go`, `query.go`).
+
 - **149. Pin what /compact gives on stdout.** _(Console)_ What: extend
     `internal/claude/contract_headless_test.go` (nightly, real Claude) to
     run `/model`, then `/compact`, and record the stream-JSON lines the
