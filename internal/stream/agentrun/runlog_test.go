@@ -111,7 +111,7 @@ func TestSessionLogAppendsEachRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	header := fmt.Sprintf(" entire-stream %s (pid %d): %s\n", Version(), os.Getpid(), runStarted)
+	header := fmt.Sprintf(" entire-stream %s (pid %d): %s\n", Version(), os.Getpid(), RunStarted)
 	first, second := strings.Index(string(data), "first run"), strings.Index(string(data), "second run")
 	if strings.Count(string(data), header) != 2 || first < 0 || second < first ||
 		!strings.Contains(string(data[first:second]), header) {

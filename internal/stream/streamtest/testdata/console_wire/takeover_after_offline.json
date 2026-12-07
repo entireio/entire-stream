@@ -1,0 +1,21 @@
+{
+  "name": "takeover_after_offline",
+  "doc": "Once the current host is offline (45 s without a post) another host id takes over, even one minted on a clock behind; the replaced id gets host_superseded on every route, register included.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"advance_s": 45},
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_b}}", "machine": "mini"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_b}}", "web": false}}},
+    {"request": {"method": "POST", "path": "host/heartbeat", "body": {"host_id": "{{host_a}}"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "host_superseded"}}},
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "host_superseded"}}},
+    {"request": {"method": "POST", "path": "host/state", "body": {"host_id": "{{host_a}}", "phase": "idle"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "host_superseded"}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "k", "kind": "terminal.attached", "body": {}}]}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "host_superseded"}}},
+    {"request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r1", "open": {"tool": "Bash", "summary": "ls"}}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "host_superseded"}}}
+  ]
+}

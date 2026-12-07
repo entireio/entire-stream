@@ -1,0 +1,10 @@
+{
+  "name": "register_and_retry",
+  "doc": "Registering makes the host the session's; a retry answers the same.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "agent": {"name": "claude-code", "version": "2.1.3", "model": "opus"}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}}
+  ]
+}

@@ -16,11 +16,12 @@ import (
 // written, besides those of sessions being streamed (LiveHolder).
 const keepLogs = 10
 
-// A run's trace lines in its session's log: runStarted (after the build
-// and pid) starts its part, runEnded ends it.
+// A run's trace lines in its session's log: RunStarted (after the build
+// and pid) starts its part, RunEnded ends it (the console's terminal
+// prints the summary after it).
 const (
-	runStarted = "streaming started"
-	runEnded   = "streaming ended"
+	RunStarted = "streaming started"
+	RunEnded   = "streaming ended"
 )
 
 // logID is a session ID that names its log; a session with no ID yet (a new
