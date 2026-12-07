@@ -53,8 +53,8 @@ while :; do sleep 1; done # stays open as the agent's program (exec would make i
 func (w *piWindow) result(t *testing.T) (string, string) {
 	t.Helper()
 	streamtest.WaitFor(t, "the command Pi ran to return", func() bool {
-		_, err := os.Stat(w.code)
-		return err == nil
+		code, err := os.ReadFile(w.code) // written by `echo $? >`: there once it holds the code
+		return err == nil && strings.TrimSpace(string(code)) != ""
 	})
 	out, _ := os.ReadFile(w.out)   //nolint:errcheck // empty when missing
 	code, _ := os.ReadFile(w.code) //nolint:errcheck // as above
