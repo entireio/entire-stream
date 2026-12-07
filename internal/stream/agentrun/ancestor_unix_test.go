@@ -43,3 +43,19 @@ func TestAncestorPIDNoneMatches(t *testing.T) {
 		t.Fatalf("AncestorPID(none) = %d, want 0", got)
 	}
 }
+
+// ps writes lstart in the locale's words ("lun. 7 déc.", "Mo. 7 Dez."):
+// ProcessStart reads it whatever the user's locale.
+func TestProcessStartInAnyLocale(t *testing.T) {
+	want, err := ProcessStart(t.Context(), os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, locale := range []string{"fr_FR.UTF-8", "de_DE.UTF-8", "ja_JP.UTF-8"} {
+		t.Setenv("LC_ALL", locale)
+		t.Setenv("LC_TIME", locale)
+		if got, err := ProcessStart(t.Context(), os.Getpid()); err != nil || got != want {
+			t.Errorf("%s: ProcessStart = %d, %v; want %d", locale, got, err, want)
+		}
+	}
+}

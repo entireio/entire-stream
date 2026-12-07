@@ -61,7 +61,9 @@ const lstartLayout = "Mon Jan 2 15:04:05 2006"
 // with the pid, the process's identity, which a pid the system gives
 // another process after this one exits doesn't share (an exec keeps it).
 func ProcessStart(ctx context.Context, pid int) (int64, error) {
-	out, err := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a process ID, as a number
+	cmd := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid)) //nolint:gosec // a process ID, as a number
+	cmd.Env = append(os.Environ(), "LC_ALL=C")                                      // lstart is in the locale's words ("lun. 7 déc."): English, always
+	out, err := cmd.Output()
 	if err != nil {
 		return 0, fmt.Errorf("ps %d: %w", pid, err)
 	}
