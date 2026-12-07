@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01V6sNyEm3751UWS95YoGVmG",
+  "agent_id": "a4aca1a2eca78398c",
+  "task_description": "Fix queued prompt missing from stream",
+  "token_usage": {
+    "input_tokens": 106,
+    "cache_creation_tokens": 151439,
+    "cache_read_tokens": 6991510,
+    "output_tokens": 33751,
+    "api_call_count": 53
+  },
+  "started_at": "2026-12-07T13:10:05.48458-08:00",
+  "completed_at": "2026-12-07T13:18:43.879732-08:00"
+}

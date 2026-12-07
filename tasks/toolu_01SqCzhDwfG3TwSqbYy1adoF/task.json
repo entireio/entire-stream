@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01SqCzhDwfG3TwSqbYy1adoF",
+  "agent_id": "a10c1bd12689f43b8",
+  "task_description": "Live end-to-end run of trail B2",
+  "token_usage": {
+    "input_tokens": 352,
+    "cache_creation_tokens": 307832,
+    "cache_read_tokens": 33492953,
+    "output_tokens": 84344,
+    "api_call_count": 171
+  },
+  "started_at": "2026-12-07T12:26:34.823872-08:00",
+  "completed_at": "2026-12-07T13:09:32.073759-08:00"
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_018xAJMQDBdc3YbSBTDGFAQE",
+  "agent_id": "a051573ad0dbb21de",
+  "task_description": "Fix console end summary line",
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 98878,
+    "cache_read_tokens": 2757026,
+    "output_tokens": 15561,
+    "api_call_count": 29
+  },
+  "started_at": "2026-12-07T13:10:05.513065-08:00",
+  "completed_at": "2026-12-07T13:18:16.827817-08:00"
+}
