@@ -141,8 +141,8 @@ It writes:
   `init-agents` replaces it.
 - `entire-stream.ownsession` in this clone's own git config (`.git/config`):
   lets agents stream their own session when you ask ("Streaming a session
-  you already started"). Each clone opts in by itself; `--remove` takes it
-  back.
+  you already started"). Each clone opts in by itself, and only you can:
+  run by an agent, `init-agents` doesn't set it. `--remove` takes it back.
 - `AGENTS.md` and `CLAUDE.md`: a short block pointing to the guide, which
   Claude Code, Codex, OpenCode, Cursor, Droid and Pi read. Your text outside
   the block is kept.

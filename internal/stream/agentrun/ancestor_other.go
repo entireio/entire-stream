@@ -29,3 +29,8 @@ func ProcessArgs(context.Context, int) (string, error) {
 func ProcessDir(context.Context, int) (string, error) {
 	return "", errors.New("reading a process's folder is unix only")
 }
+
+// ProcessStart has no start time here: it takes ps.
+func ProcessStart(context.Context, int) (int64, error) {
+	return 0, errors.New("reading a process's start is unix only")
+}

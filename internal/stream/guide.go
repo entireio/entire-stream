@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/entireio/cli/cmd/entire/cli/interactive"
 	"io"
 	"os"
 	"os/exec"
@@ -65,7 +66,7 @@ func runAgentGuide(args []string, out, errout io.Writer) error {
 
 // runInitAgents is `entire stream init-agents [--pi] [--remove]`, in the checkout
 // containing the working directory.
-func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) error {
+func runInitAgents(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
 	flags := agentrun.NewFlagSet(initAgentsCmd, "entire stream "+initAgentsCmd+" [--pi] [--remove]", initAgentsAbout, errout)
 	remove := flags.Bool("remove", false, "take the guide, its blocks and the Pi extension out instead")
 	withPi := flags.Bool("pi", false, "also write the Pi extension that checks live sessions before Pi edits a file")
@@ -101,10 +102,16 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 		return fmt.Errorf("%s: %w", initAgentsCmd, err)
 	}
 	// The opt-in that lets agents stream their own session is this clone's,
-	// in its own git config, never in a file a repository could carry.
-	optChanged, err := agentrun.OptIn(ctx, checkout.Repo, !*remove)
-	if err != nil {
-		return fmt.Errorf("%s: %w", initAgentsCmd, err)
+	// in its own git config, never in a file a repository could carry, and a
+	// person's: an agent running init-agents (a prompt injection's) installs
+	// the guide but doesn't opt in. Taking it back needs no person.
+	optChanged := false
+	if *remove || personRuns(in) {
+		if optChanged, err = agentrun.OptIn(ctx, checkout.Repo, !*remove); err != nil {
+			return fmt.Errorf("%s: %w", initAgentsCmd, err)
+		}
+	} else if !agentrun.OptedIn(ctx, checkout.Repo) {
+		fmt.Fprintf(out, "not setting %s: an agent runs this, and agents can't opt a clone in to streaming their own session; run `entire stream init-agents` yourself, in a terminal\n", agentrun.OptInKey)
 	}
 	if optChanged {
 		fmt.Fprintf(out, "%s %s in this clone's git config: agents %s stream their own session here\n", map[bool]string{false: "set", true: "unset"}[*remove], agentrun.OptInKey, map[bool]string{false: "may", true: "may no longer"}[*remove])
@@ -113,6 +120,22 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 		fmt.Fprintln(out, "nothing to change: the guide is already", map[bool]string{false: "in place", true: "out"}[*remove])
 	}
 	return nil
+}
+
+// agentMarkerEnv are the variables the coding agents set in the commands
+// their shell tools run (any one set: an agent runs this).
+var agentMarkerEnv = []string{"CLAUDECODE", "CODEX_THREAD_ID", "OPENCODE", "PI_CODING_AGENT"}
+
+// personRuns reports whether a person runs this command: stdin a terminal
+// and no agent's marker set. It is a variable for tests, which have no
+// terminal.
+var personRuns = func(in io.Reader) bool {
+	for _, name := range agentMarkerEnv {
+		if os.Getenv(name) != "" {
+			return false
+		}
+	}
+	return interactive.IsTerminalReader(in)
 }
 
 // gitLinks are the instruction files git's index records as symbolic links

@@ -338,7 +338,7 @@ func TestOpenCodeHandOffSetByHandInACloneThatDidntOptIn(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "config", "--local", "--unset", agentrun.OptInKey).CombinedOutput(); err != nil {
 		t.Fatalf("unset: %v\n%s", err, out)
 	}
-	t.Setenv("ENTIRE_STREAM_OWN", strconv.Itoa(os.Getpid())+":"+streamtest.OpenCode2ID)
+	t.Setenv("ENTIRE_STREAM_OWN", handOffOfThisProcess(t)+streamtest.OpenCode2ID)
 	out, err := runAsOpenCode(t, repo)
 	if err == nil || !strings.Contains(out, "only in a clone you opted in") {
 		t.Fatalf("err = %v, printed %q", err, out)
@@ -364,7 +364,7 @@ func TestOpenCodeHandOffSetByHandRunsNothingBeforeTheOptIn(t *testing.T) {
 	}
 	exclude := filepath.Join(repo, ".git", "info", "exclude")
 	before, _ := os.ReadFile(exclude) //nolint:errcheck // none yet reads as empty
-	t.Setenv("ENTIRE_STREAM_OWN", strconv.Itoa(os.Getpid())+":"+streamtest.OpenCode2ID)
+	t.Setenv("ENTIRE_STREAM_OWN", handOffOfThisProcess(t)+streamtest.OpenCode2ID)
 	t.Setenv(openCodeBinEnv, planted)
 	out, err := runAsOpenCode(t, repo)
 	if err == nil || !strings.Contains(out, "only in a clone you opted in") {
@@ -379,4 +379,15 @@ func TestOpenCodeHandOffSetByHandRunsNothingBeforeTheOptIn(t *testing.T) {
 	if ids := in.IDs(); len(ids) != 0 {
 		t.Fatalf("streamed %v", ids)
 	}
+}
+
+// handOffOfThisProcess is "<pid>:<start>:" of this process, the start of a
+// hand-off naming it as the agent's window.
+func handOffOfThisProcess(t *testing.T) string {
+	t.Helper()
+	started, err := agentrun.ProcessStart(t.Context(), os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strconv.Itoa(os.Getpid()) + ":" + strconv.FormatInt(started, 10) + ":"
 }

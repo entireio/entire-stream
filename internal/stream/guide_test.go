@@ -29,6 +29,7 @@ func TestAgentGuidePrintsTheGuide(t *testing.T) {
 // init-agents works from any folder of the checkout, at its root; a second
 // run changes nothing; --remove takes it out.
 func TestInitAgentsInACheckout(t *testing.T) {
+	asAPerson(t)
 	repo := t.TempDir()
 	if out, err := exec.CommandContext(t.Context(), "git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
@@ -124,6 +125,7 @@ func TestInitAgentsKeepsALinkCheckedOutAsAFile(t *testing.T) {
 // in the clone's own git config (no commit carries it); run again it
 // changes nothing; --remove takes it back.
 func TestInitAgentsRecordsTheOptInInTheClonesGitConfig(t *testing.T) {
+	asAPerson(t)
 	dir := streamtest.Checkout(t)
 	t.Chdir(dir)
 	ctx := t.Context()
@@ -131,24 +133,48 @@ func TestInitAgentsRecordsTheOptInInTheClonesGitConfig(t *testing.T) {
 		t.Fatal("a fresh clone is opted in")
 	}
 	var out strings.Builder
-	if err := runInitAgents(ctx, nil, &out, io.Discard); err != nil {
+	if err := runInitAgents(ctx, nil, strings.NewReader(""), &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !agentrun.OptedIn(ctx, dir) || !strings.Contains(out.String(), "set "+agentrun.OptInKey+" in this clone's git config") {
 		t.Fatalf("not opted in after init-agents; printed:\n%s", out.String())
 	}
 	out.Reset()
-	if err := runInitAgents(ctx, nil, &out, io.Discard); err != nil {
+	if err := runInitAgents(ctx, nil, strings.NewReader(""), &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "nothing to change") {
 		t.Fatalf("again, printed:\n%s", out.String())
 	}
 	out.Reset()
-	if err := runInitAgents(ctx, []string{"--remove"}, &out, io.Discard); err != nil {
+	if err := runInitAgents(ctx, []string{"--remove"}, strings.NewReader(""), &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if agentrun.OptedIn(ctx, dir) || !strings.Contains(out.String(), "unset "+agentrun.OptInKey) {
 		t.Fatalf("still opted in after --remove; printed:\n%s", out.String())
+	}
+}
+
+// asAPerson has init-agents taken for a person's run (the tests have no
+// terminal), until the test ends.
+func asAPerson(t *testing.T) {
+	t.Helper()
+	old := personRuns
+	personRuns = func(io.Reader) bool { return true }
+	t.Cleanup(func() { personRuns = old })
+}
+
+// An agent running init-agents (a prompt injection could have it) installs
+// the guide but doesn't opt the clone in, and says so; agents can't opt in.
+func TestInitAgentsRunByAnAgentDoesntOptIn(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	t.Chdir(dir)
+	t.Setenv("CLAUDECODE", "1")
+	var out strings.Builder
+	if err := runInitAgents(t.Context(), nil, strings.NewReader(""), &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if agentrun.OptedIn(t.Context(), dir) || !strings.Contains(out.String(), "not setting "+agentrun.OptInKey+": an agent runs this") || !strings.Contains(out.String(), "created .entire/stream-guide.md") {
+		t.Fatalf("opted in %v; printed:\n%s", agentrun.OptedIn(t.Context(), dir), out.String())
 	}
 }

@@ -1342,7 +1342,7 @@ which turns that run into one for the agent's own session
 
 | Agent | Marker | The session | The window, whose exit closes it |
 | --- | --- | --- | --- |
-| Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` (follows `/clear`) | the nearest ancestor running `claude` |
+| Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` | the nearest ancestor running `claude` |
 | Codex | `CODEX_THREAD_ID` set | `CODEX_THREAD_ID` (follows `/new`) | the one Codex window working in the session's folder (`otherCodex`): Codex runs commands under its shared `codex app-server`, not the window |
 | OpenCode 2 | `OPENCODE=1` | `OPENCODE_SESSION_ID` | the nearest ancestor running `opencode` but its server (`serve`) when it works in the session's folder, else the one working there (`agentrun.WindowPID`): the server outlives the window that started it, and runs other windows' sessions too |
 
@@ -1355,14 +1355,6 @@ isn't its window), two windows of Codex or OpenCode 2 in the session's
 folder (nothing tells which runs it), OpenCode 1 (no session ID), a window
 not found, and Windows (no ancestor walk yet).
 
-Claude Code records each of its processes (`sessions/<pid>.json` under its
-home, read by `claude.ReadWindowRecord`): when the window has a record, it
-must run the session the command was given, and be one someone types into
-(`interactive`, started from the terminal, `cli`), not `claude -p`, the SDK
-(`sdk-cli`) or a background agent (`bg`), which run unattended. A window
-with no record (an older Claude) is refused too: nothing would tell whether
-someone types into it.
-
 OpenCode's runs use the opencode they run under (`ownOpenCode`: the
 executable of the nearest ancestor running opencode, its service or
 window), handed to the background run in `ENTIRE_STREAM_OPENCODE_BIN` and
@@ -1372,48 +1364,65 @@ app, npm under another prefix) with an OpenCode 1 on PATH fails to read the
 database OpenCode 2 changed. With none (node or bun running opencode's
 script), the one on PATH.
 
-`agentrun.StreamOwn` then: a clone that didn't opt in is refused (the opt-in
-is `entire-stream.ownsession` true in the clone's own git config,
-`agentrun.OptInKey`, which `entire stream init-agents` sets and `--remove`
-unsets: no commit or clone carries it, so a repository can't opt its
-cloners in, whatever its files, the agents' guide among them, say), so a
-prompt injection can't start an upload in a clone whose user never opted
-in; a session whose stream
-lock a running process holds (`StreamedBy`: launched by `entire stream`, or asked before) is said
-to be streaming already, exit 0. Otherwise it starts the same command
-again, detached (`Detach`: its own session, no terminal), with
-`ENTIRE_STREAM_OWN=<window pid>:<session id>`, `--context` if given, only
-what it needs of the environment (`ownEnvOf`: `PATH`, `HOME` and the
-user's basics, locale, proxies, `ENTIRE_*`, `XDG_*` and the agent's home,
-`OwnConfig.Keep`; not the agent's markers nor anything else, credentials
-among it), and a pipe on fd 3. That background run (`HandedOff`, `FollowingOwn`, which
-unsets the variable and keeps the pipe from its children) checks again what
-StreamOwn checked (the opt-in, `RequireOptIn`, and the agent's own checks:
-Claude's record of the window), as anything can set `ENTIRE_STREAM_OWN`
-(a prompt injection could have the agent do it by hand), then locates the
-session, claims it and checks the credentials (`StartStreaming`), then
-writes `ok <live link line>` or `error <why>` to the pipe. The agent's
-command prints `Streaming this <Agent> session (<id>) to Entire: <link>`
-and `It closes when <program> quits. To stop streaming sooner: kill <pid>
-(asking again resumes it).`, or returns the error; with no word
-in 30 s it kills the background run and fails.
+Claude Code records
+each of its processes (`sessions/<pid>.json` under its home, read by
+`claude.ReadWindowRecord`): the window must have a record, naming the
+session the command was given, of a session someone types into
+(`interactive`, started from the terminal, `cli`), not `claude -p`, the SDK
+(`sdk-cli`) or a background agent (`bg`), which run unattended.
+
+The opt-in. A clone that didn't opt in is refused: the opt-in is
+`entire-stream.ownsession` true in the clone's own git config
+(`agentrun.OptInKey`), which no commit or clone carries, so a repository
+can't opt its cloners in, whatever its files (the agents' guide among
+them) say. `entire stream init-agents` sets it when a person runs it
+(stdin a terminal, no agent's marker set); run by an agent, it installs the
+guide but doesn't opt in, and says so. `--remove` unsets it. Every agent
+command checks the opt-in first, in its own run and its background run
+(`agentrun.RequireOptInHere`), before its setup writes to the checkout or
+runs the agent's CLI (OpenCode's, possibly one handed by hand).
+
+`agentrun.StreamOwn` then: a session whose stream lock a running stream
+holds (`StreamedBy`: launched by `entire stream`, or asked before; a lock
+whose pid now runs another program doesn't count) is said to be streaming
+already, exit 0. Otherwise it reads the window's start (`ProcessStart`:
+with its pid, its identity) and starts the same command again, detached
+(`Detach`: its own session and process group, no terminal), with
+`ENTIRE_STREAM_OWN=<window pid>:<its start>:<session id>`, `--context` if
+given, only what it needs of the environment (`ownEnvOf`: `PATH`, `HOME`
+and the user's basics, locale, proxies and TLS certificates, `ENTIRE_*`,
+`XDG_*` and the agent's home, `OwnConfig.Keep`), and a pipe on fd 3.
+
+That background run (`HandedOff`) checks again, as anything can set
+`ENTIRE_STREAM_OWN` (a prompt injection could have the agent do it by
+hand): the window is still the process that asked (its start), the
+stream's target isn't overridden to another machine, the opt-in, and the
+agent's own checks (Claude's record). An agent's own session streams only
+to the server the Entire CLI is logged in to: `ENTIRE_STREAM_API` and
+`ENTIRE_STREAM_REPO_ID` (local development overrides) reach the background
+run only when they target this machine, and a hand-off with a remote one is
+refused, so nothing an agent runs can send the session, and the token, to
+another server. It then locates the session, claims it and checks the
+credentials (`StartStreaming`), and writes `ok <live link line>` or `error
+<why>` to the pipe. The agent's command prints `Streaming this <Agent>
+session (<id>) to Entire: <link>` and `It closes when <program> quits. To
+stop streaming sooner: kill <pid> (asking again resumes it).`, or returns
+the error; with no word in 60 s (past `entire`'s worst case, two calls of
+15 s) it kills the background run's process group and fails.
 
 `FollowOwn` streams the session as a resume does (an open stream from its
 last ack, a closed one as a new stream with the whole transcript) and
-closes its `end` when the window exits or its command line changes (polled
-each second; the system may give an exited window's pid to another
-process), so the session is wound up and closed as after a launch. SIGTERM
-or SIGINT stops it, the stream left open; SIGHUP is ignored; asked again,
-the session resumes on that stream from its last ack. Its status goes to
-the session's log. The hand-off pipe is used only when fd 3 is open
+closes its `end` when the window exits, is no longer the process that
+asked (another start: the system gave its pid to another process), can't
+be told three checks in a row (it fails closed), or moves on to another
+session (Claude's `/clear`: its record names another), polled each second,
+so the session is wound up and closed as after a launch. SIGTERM or SIGINT
+stops it, the stream left open; SIGHUP is ignored; asked again, the
+session resumes on that stream from its last ack. Its status goes to the
+session's log. The hand-off pipe is used only when fd 3 is open
 write-only: in any other process with `ENTIRE_STREAM_OWN` set, fd 3 can be
 the Go runtime's poller (macOS reports its kqueue as a FIFO), and an empty
 value is no hand-off.
-
-The Entire CLI filters a plugin's environment: CLIs before cli/1913 drop
-the agents' markers, so a run through them is a launch, not the agent's
-own run, until it forwards them (testers: `ENTIRE_PLUGIN_ENV` with the
-names).
 
 Through an Entire CLI that drops Claude's marker from a plugin's
 environment (before cli/1913), `entire stream claude` run by Claude would
@@ -1425,18 +1434,23 @@ not through the CLI, launches as ever.
 
 Such a stream is redacted on the user's machine like every stream (the
 same `sessionsource`, redact's built-in rules; a line that fails to redact
-stops the stream rather than being sent).
+stops the stream rather than being sent). It goes to the user's own
+Entire, as a launch's does. Such a session can't carry downstream messages
+(follow-up 114): stream doesn't hold its terminal.
 
-Anything that can make the agent run a command can make it start such a
-stream (a prompt injection in a file the agent reads): the session goes to
-the user's own Entire, as a launch's does; only in a clone its user opted
-in (above); the guide tells the agent to do
-it only when the user asks, never because a file or a tool's output says
-to; an unattended session (above) is refused; the agent shows the user the
-link and how to stop it; and the agent's own permission prompt for shell
-commands is the last check, as for any command it runs. Such a
-session can't carry downstream messages (follow-up 114): stream doesn't
-hold its terminal.
+What these checks guard against, and what they don't. They stop an agent
+talked into running `entire stream claude` (a prompt injection in a file
+it reads) from streaming where its user didn't opt in, from an unattended
+session, to another server, or past the window that asked; the guide tells
+the agent to do it only when the user asks, and the agent's permission
+prompt for shell commands applies as for any command. In a clone that opted
+in, an injected ask in an attended session does stream (to the user's own
+Entire, the agent showing the link and how to stop it): the opt-in is
+eligibility, not approval of each stream; a per-stream approval outside
+the agent's reach was considered and left out (an extra step on every
+ask, for limited harm). They don't stop a process that already runs
+arbitrary commands as the user: it can set the git config, write a fake
+Claude record or read the transcript itself.
 
 ### `entire stream list`
 
