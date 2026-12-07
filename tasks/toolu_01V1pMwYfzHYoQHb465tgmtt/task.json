@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01V1pMwYfzHYoQHb465tgmtt",
+  "agent_id": "a7913f973848f74dc",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix trail A web+api open findings",
+  "token_usage": {
+    "input_tokens": 118,
+    "cache_creation_tokens": 161427,
+    "cache_read_tokens": 7782137,
+    "output_tokens": 48629,
+    "api_call_count": 58
+  },
+  "started_at": "2026-12-07T10:01:04.56346-08:00",
+  "completed_at": "2026-12-07T10:14:23.284968-08:00"
+}
