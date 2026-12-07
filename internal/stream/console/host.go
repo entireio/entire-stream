@@ -86,6 +86,7 @@ const (
 	noticeWebAnswered   = "Answered on the session's page."
 	noticeWebStop       = "The session's page stopped the turn."
 	noticeWebEnd        = "Ended from the session's page."
+	noticeWebLate       = "The %s from the session's page arrived too late, not applied."
 	noticeInterrupted   = "(interrupted)"
 	noticeLoginBack     = "Entire login works again."
 	noticeOnline        = "Back online with Entire."

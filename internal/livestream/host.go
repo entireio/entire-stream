@@ -265,12 +265,23 @@ const (
 	CommandEnd      = "end"      // {}
 )
 
-// HostCommand is one command the session's page sent.
+// HostCommand is one command the session's page sent. AgeMS is how long
+// ago the server took it (milliseconds, by the server's clock): a host
+// doesn't apply a Stop or Allow/Deny that waited too long, and reports it
+// (EventCommandExpired).
 type HostCommand struct {
-	Seq  int64           `json:"seq"`
-	Kind string          `json:"kind"`
-	Body json.RawMessage `json:"body"`
+	Seq   int64           `json:"seq"`
+	Kind  string          `json:"kind"`
+	Body  json.RawMessage `json:"body"`
+	AgeMS int64           `json:"age_ms"`
 }
+
+// EventCommandExpired is the host's report (a host/events kind) of a page
+// command it won't apply, {seq, why}: CommandLate, it waited too long.
+const (
+	EventCommandExpired = "command.expired"
+	CommandLate         = "late"
+)
 
 // HostCommands is host/commands' answer: the waiting commands after the
 // poll's after (each repeated until the cursor passes it), and Cursor, the

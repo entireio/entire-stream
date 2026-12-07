@@ -166,7 +166,8 @@ func (m *Model) listed(s *modelSession, from int64) (out []map[string]any, last 
 		if c.seq <= from || c.state != "waiting" || (c.kind == "decision" && !pendingRequest(s, c.req)) {
 			continue
 		}
-		out = append(out, map[string]any{"seq": c.seq, "kind": c.kind, "body": c.body, "created_at": c.at.UTC().Format("2006-01-02T15:04:05.000Z")})
+		out = append(out, map[string]any{"seq": c.seq, "kind": c.kind, "body": c.body, "created_at": c.at.UTC().Format("2006-01-02T15:04:05.000Z"),
+			"age_ms": max(m.now.Sub(c.at).Milliseconds(), 0)})
 		last = c.seq
 		if len(out) == maxCommandsListed {
 			break
@@ -417,4 +418,35 @@ func (m *Model) pageAnswer(r *http.Request, data []byte) (int, any) {
 		answer["seq"] = seq
 	}
 	return http.StatusOK, answer
+}
+
+// lateCommands checks a batch's new command.expired events (B1: a Stop or
+// Allow/Deny the host got too late to apply), as entire-api's: each names
+// a decision or stop of the session delivered to this host, or still
+// waiting but answered to it (seq <= sent), not named twice in the batch.
+// A retry (its key stored) isn't checked. It returns the command each new
+// one expires, or the index of the first that fails (-1: none).
+func (m *Model) lateCommands(s *modelSession, b hostBody, bodies []json.RawMessage) ([]*modelCommand, int) {
+	late := make([]*modelCommand, len(b.Events))
+	seen := map[int64]bool{}
+	for i, e := range b.Events {
+		if _, retry := s.keys[b.HostID+":"+e.Key]; e.Kind != "command.expired" || retry {
+			continue
+		}
+		var v struct {
+			Seq int64 `json:"seq"`
+		}
+		_ = json.Unmarshal(bodies[i], &v) //nolint:errcheck // normalized already
+		var c *modelCommand
+		if v.Seq <= int64(len(s.commands)) {
+			c = s.commands[v.Seq-1]
+		}
+		if c == nil || (c.kind != "decision" && c.kind != "stop") || seen[v.Seq] ||
+			(c.state != "delivered" && (c.state != "waiting" || c.seq > s.sent)) {
+			return nil, i
+		}
+		seen[v.Seq] = true
+		late[i] = c
+	}
+	return late, -1
 }

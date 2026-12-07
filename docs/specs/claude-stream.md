@@ -1506,6 +1506,12 @@ session host, and the terminal shows it.
     Ctrl-C) is not applied: the request expires with the turn
     (`expired: turn_end`), as the Stop asked. Stop and Allow/Deny act only
     while control is on. End acts as `/exit` does, in watch-only too.
+    A Stop or Allow/Deny whose `age_ms` (how long ago entire-api took it,
+    by its clock) is over 30 s is not applied, whatever else holds: the
+    host reports `command.expired {seq, why: "late"}` through the call
+    queue's kept path (never dropped in an outage) and the terminals say
+    "The Stop (Allow, Deny) from the session's page arrived too late, not
+    applied." End has no such bound.
     The poller stops only when the host stops reporting and when the
     session ends; every other failure is polled again. An answer without
     `host/commands` (404 without a code, or 405: a server from before web
@@ -2170,7 +2176,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Web control: an allowlist of modes (default, acceptEdits, plan, auto), waiting for the first turn's mode, bypass and unknown modes watch-only at launch (arguments or settings: the same turn report) and mid-session; not_supported, whatever the mode, until a poll works and again from the third failed poll in a row (at once without host/commands) until the next works; the terminals told once, the first time control is on (never in bypass, an unknown mode or before the first turn's mode) | `console.TestWebControl`, `TestHostReportsWebControl`, `TestHostSaysWebControlOnlyWhenOn`, `TestPollerFailures`, `e2e.TestConsoleWebControlFollowsTheMode`, `e2e.TestConsoleBypassAtLaunchWatchesOnly` |
 | `control` on the wire; the model keeps it as entire-api does | `livestream.TestHostControlOnTheWire`, `streamtest.TestModelKeepsControl` |
 | The long-poll: cursor, pacing, failures, a server without it, a region 404; control off only without host/commands or at the third failure in a row | `livestream.TestPollCommands`, `TestPollCommandsRefusals`, `console.TestPollerFollowsTheCursor`, `TestPollerFailures`, `TestPollerControlOffAfterThreeFailuresInARow`, `TestHostControlOnOncePolled`, `TestHostEndStopsThePoller` |
-| The page's Stop, Allow/Deny and End: once each, the first answer wins, not applied without control, End in watch-only, a decision after a Stop of its turn left to expire | `console.TestPageCommandsHandledOnce`, `TestHostTakesThePageCommands`, `TestHostFirstAnswerWins`, `TestHostPageCommandsWithoutControl`, `TestHostPageDecisionAfterItsStop` |
+| The page's Stop, Allow/Deny and End: once each, the first answer wins, not applied without control, End in watch-only, a decision after a Stop of its turn left to expire; a Stop or Allow/Deny over 30 s old not applied, reported `command.expired late` (kept) and said | `console.TestPageCommandsHandledOnce`, `TestHostTakesThePageCommands`, `TestHostFirstAnswerWins`, `TestHostPageCommandsWithoutControl`, `TestHostPageDecisionAfterItsStop`, `TestHostLatePageCommands`, `streamtest.TestModelAnswersTheWireFixtures` (`late_command`) |
 | The model answers B1 as entire-api: the fixtures, a parked poll woken by a write | `streamtest.TestModelAnswersTheWireFixtures`, `TestModelPollWakesOnAPageWrite`, `TestModelCommandKnobs` |
 | B1 through the built binary | `e2e.TestConsolePageStopsTheTurn`, `TestConsolePageAnswersAPermission`, `TestConsolePageEndsInWatchOnly`, `TestConsoleExitWithAParkedPoll`, `TestConsoleWithoutHostCommands` |
 | Windows' calls, on Windows CI: the folder is protected and owner-only (a plain folder, an Everyone entry, the Administrators group as owner (elevated only) and a junction are refused), one claim of a socket's lock, a peer of this user accepted, nobody listening, a process that ended, the job's kill-on-close | `console.TestRunDirIsOwnerOnly`, `TestExistingRunDirCreatesNothing`, `TestRunDirRefusesAnOpenFolder`, `TestRunDirRefusesAnAdministratorsFolder`, `TestRunDirRefusesAJunction`, `TestClaimSocketTwice`, `TestPeerIsThisUser`, `TestNobodyListens`, `TestProcessRunning`, `TestJobLimitsKillOnClose`; the e2e tests |

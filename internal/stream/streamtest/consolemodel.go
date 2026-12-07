@@ -353,14 +353,16 @@ const (
 	maxValueBytes     = 1024 // a failure value
 )
 
-// fieldRule is one string field of a host event's body (entire-api's
-// livesession rules): the stored body holds only these, in this order.
+// fieldRule is one string or integer field of a host event's body
+// (entire-api's livesession rules): the stored body holds only these, in
+// this order.
 type fieldRule struct {
 	name     string
 	required bool
 	allowed  []string
 	maxBytes int
 	turnID   bool
+	integer  bool // a positive integer (int64), spelt as one: 1.5, "3" and 1e0 refused
 }
 
 // hostKinds are the kinds a host posts, with their fields; failure's are
@@ -373,6 +375,7 @@ var hostKinds = map[string][]fieldRule{
 	"terminal.attached": {},
 	"terminal.detached": {},
 	"failure":           nil,
+	"command.expired":   {{name: "seq", required: true, integer: true}, {name: "why", required: true, allowed: []string{"late"}}},
 }
 
 // normalizeEvent is a host event's body as entire-api stores it: only the
@@ -393,6 +396,18 @@ func normalizeEvent(kind string, body json.RawMessage) (json.RawMessage, error) 
 	var out bytes.Buffer
 	out.WriteByte('{')
 	for _, r := range rules {
+		if r.integer {
+			// Into an int64, json refuses 1.5, "3" and 1e0, as entire-api's.
+			var n int64
+			if raw, present := obj[r.name]; !present || json.Unmarshal(raw, &n) != nil || n < 1 {
+				return nil, fmt.Errorf("%s: %s must be a positive integer", kind, r.name)
+			}
+			if out.Len() > 1 {
+				out.WriteByte(',')
+			}
+			fmt.Fprintf(&out, "%q:%d", r.name, n)
+			continue
+		}
 		var v string
 		if raw, present := obj[r.name]; present && json.Unmarshal(raw, &v) != nil {
 			return nil, fmt.Errorf("%s: %s must be a string", kind, r.name)
@@ -771,8 +786,13 @@ func (m *Model) state(s *modelSession, h *modelHost, b hostBody, data []byte) (i
 // and as JSON (the same again answers its id; another event under it
 // refuses the batch); a turn's first turn.end wins (a later one answers
 // its id and stores nothing under its key); a batch whose new events don't
-// fit the caps is refused whole.
+// fit the caps is refused whole. A new command.expired must name a
+// decision or stop this host may expire (lateCommands), and expires it.
 func (m *Model) events(s *modelSession, b hostBody, bodies []json.RawMessage) (int, any) {
+	late, bad := m.lateCommands(s, b, bodies)
+	if bad >= 0 {
+		return http.StatusBadRequest, invalidEvent(bad)
+	}
 	type held struct {
 		kind string
 		body json.RawMessage
@@ -808,6 +828,9 @@ func (m *Model) events(s *modelSession, b hostBody, bodies []json.RawMessage) (i
 		if !ok {
 			id = m.appendRaw(s, e.Kind, bodies[i])
 			s.keys[key] = id
+			if late[i] != nil {
+				late[i].state = "expired"
+			}
 		}
 		ids = append(ids, id)
 	}

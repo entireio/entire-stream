@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -388,4 +389,45 @@ func TestHostPageDecisionAfterItsStop(t *testing.T) {
 	if shown := r.shown(); slices.Contains(shown, "notice: "+noticeWebAnswered) {
 		t.Fatalf("shown %q", shown)
 	}
+}
+
+// A Stop or Allow/Deny older than commandLate (its age_ms) is not
+// applied: entire-api hears command.expired late, through the queue's kept
+// path (an outage never drops it), and the terminals say which button
+// came too late. One just at the bound is applied; End has no bound.
+func TestHostLatePageCommands(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	controlOn(r)
+	r.do(evReport{Report{Kind: ReportPermission, Permission: Permission{RequestID: "r1", Tool: testTool, Summary: "ls"}}},
+		evReport{Report{Kind: ReportPermission, Permission: Permission{RequestID: "r2", Tool: testTool, Summary: "git status"}}})
+	r.send(t)
+	r.shown()
+	turn := r.h.turnID
+	late := func(c livestream.HostCommand, ms int64) livestream.HostCommand { c.AgeMS = ms; return c }
+	r.do(evCommands{0, false, livestream.HostCommands{Cursor: 3, Commands: []livestream.HostCommand{
+		late(cmd(1, livestream.CommandDecision, `{"request_id":"r1","decision":"allow"}`), 30_001),
+		late(cmd(2, livestream.CommandStop, `{"turn_id":"`+turn+`"}`), 95_000),
+		late(cmd(3, livestream.CommandDecision, `{"request_id":"r2","decision":"deny"}`), 30_000),
+	}}})
+	check(t, "to the agent", r.ops(), "answer  r2 false")
+	r.h.calls.mu.Lock()
+	var kept []string
+	for _, c := range r.h.calls.calls {
+		if strings.HasPrefix(c.what, livestream.EventCommandExpired) && !c.event {
+			kept = append(kept, c.what)
+		}
+	}
+	r.h.calls.mu.Unlock()
+	check(t, "kept reports", kept, "command.expired c1.expired", "command.expired c2.expired")
+	check(t, "sent", r.send(t), `command.expired {"seq":1,"why":"late"}`, `command.expired {"seq":2,"why":"late"}`,
+		"resolve r2 deny web")
+	check(t, "shown", r.shown(), "notice: The Allow from the session's page arrived too late, not applied.",
+		"notice: The Stop from the session's page arrived too late, not applied.",
+		`permission r2 Bash "git status" denied`, "notice: "+noticeWebAnswered)
+	if r.h.phase != phaseActive || r.h.perms["r1"] == nil {
+		t.Fatalf("phase %s, r1 open %v: a late command was applied", r.h.phase, r.h.perms["r1"] != nil)
+	}
+	r.do(evCommands{3, true, livestream.HostCommands{Cursor: 4, Commands: []livestream.HostCommand{late(cmd(4, livestream.CommandEnd, `{}`), 600_000)}}})
+	<-r.drv.Done()
 }

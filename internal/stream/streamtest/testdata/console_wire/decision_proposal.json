@@ -9,7 +9,7 @@
     {"request": {"method": "POST", "path": "console/permissions/r1", "body": {"decision": "allow"}},
      "response": {"status": 200, "body": {"request_id": "r1", "seq": 1, "state": "pending"}}},
     {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&wait=0"},
-     "response": {"status": 200, "body": {"cursor": 1, "commands": [{"seq": 1, "kind": "decision", "body": {"request_id": "r1", "decision": "allow"}, "created_at": "{{timestamp}}"}]}}},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": [{"seq": 1, "kind": "decision", "body": {"request_id": "r1", "decision": "allow"}, "created_at": "{{timestamp}}", "age_ms": 0}]}}},
     {"request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r1", "resolve": {"decision": "allow", "via": "web"}}},
      "response": {"status": 200, "body": {"request_id": "r1", "state": "allowed"}}},
     {"request": {"method": "POST", "path": "console/permissions/r1", "body": {"decision": "deny"}},

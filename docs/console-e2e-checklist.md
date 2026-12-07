@@ -66,5 +66,9 @@ Trail B1 (control from the page; with entire.io's B1 page):
       (End refused too), the terminal says nothing about it and never says
       the page can control the session.
 - [ ] Laptop sleep and wake: the page's controls come back with the host.
+- [ ] A Stop or Allow from the page that reaches the host over 30 s late
+      (block the host's network, click, restore it after 40 s): not
+      applied; the terminal says it "arrived too late, not applied", and
+      the page shows the command expired.
 - [ ] One failed poll (a brief network drop): the page keeps its
       controls; three in a row take them away until a poll works again.

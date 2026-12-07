@@ -30,6 +30,12 @@ const (
 	// still on. Counted, not timed: a failure's wait grows (the stream's
 	// backoff), so three take a few seconds at least.
 	pollFailsOff = 3
+	// commandLate is the oldest a page's Stop or Allow/Deny is applied (its
+	// age_ms, by the server's clock): one older (the host's poll was away
+	// or slow) may no longer be what the person meant, another turn or
+	// request may be the one they see now. It is reported
+	// (command.expired late), and the terminals say so.
+	commandLate = 30 * time.Second
 )
 
 // stopsReporting reports whether err is a refusal after which the host
@@ -201,6 +207,7 @@ func (h *host) pageStop(cmd livestream.HostCommand, on bool) {
 	switch {
 	case json.Unmarshal(cmd.Body, &b) != nil || b.TurnID == "":
 		h.cfg.Log(fmt.Sprintf("console: page command %d: stop without a turn: skipped", cmd.Seq))
+	case h.late(cmd, "Stop"):
 	case !on:
 		h.cfg.Log(fmt.Sprintf("console: page command %d: stop while the page watches only: not applied", cmd.Seq))
 	case h.phase != phaseActive || b.TurnID != h.turnID || h.interruptBy != "":
@@ -225,6 +232,7 @@ func (h *host) pageDecision(cmd livestream.HostCommand, on bool) {
 	switch {
 	case json.Unmarshal(cmd.Body, &b) != nil || b.RequestID == "" || (b.Decision != decisionAllow && b.Decision != decisionDeny):
 		h.cfg.Log(fmt.Sprintf("console: page command %d: a decision without a request or an allow/deny: skipped", cmd.Seq))
+	case h.late(cmd, map[string]string{decisionAllow: "Allow", decisionDeny: "Deny"}[b.Decision]):
 	case !on:
 		h.cfg.Log(fmt.Sprintf("console: page command %d: decision while the page watches only: not applied", cmd.Seq))
 	case h.perms[b.RequestID] != nil && h.interruptBy != "":
@@ -234,4 +242,20 @@ func (h *host) pageDecision(cmd livestream.HostCommand, on bool) {
 	default:
 		h.notice(noticeWebAnswered)
 	}
+}
+
+// late reports whether the page's Stop or Allow/Deny cmd (what: the
+// page's button) waited past commandLate: it is not applied, entire-api
+// hears so (command.expired late, never dropped: the page shows the
+// command's end) and the terminals say so. Late wins over every other
+// reason not to apply it: the person sees why.
+func (h *host) late(cmd livestream.HostCommand, what string) bool {
+	if cmd.AgeMS <= commandLate.Milliseconds() {
+		return false
+	}
+	h.cfg.Log(fmt.Sprintf("console: page command %d: %d ms old, over %s: not applied", cmd.Seq, cmd.AgeMS, commandLate))
+	h.keptEvent(fmt.Sprintf("c%d.expired", cmd.Seq), livestream.EventCommandExpired,
+		map[string]any{"seq": cmd.Seq, "why": livestream.CommandLate})
+	h.notice(fmt.Sprintf(noticeWebLate, what))
+	return true
 }

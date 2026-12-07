@@ -210,6 +210,23 @@ func (h *host) event(kind string, body any) {
 	})
 }
 
+// keptEvent queues control event kind with body through the queue's
+// kept path (add, not addEvent): a report the page's state of something
+// waits on is never dropped in an outage, and goes past a full log's
+// check here (entire-api decides). key is the event's own (a retry, or
+// the same report again, adds it once).
+func (h *host) keptEvent(key, kind string, body any) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return
+	}
+	ev := livestream.HostEvent{Key: key, Kind: kind, Body: data, At: h.cfg.Clock.Now()}
+	h.callAPI(kind+" "+key, func(ctx context.Context) error {
+		_, err := h.cfg.API.PostHostEvents(ctx, h.cfg.SessionID, h.cfg.HostID, []livestream.HostEvent{ev})
+		return err
+	})
+}
+
 // callAPI queues a call unless the host stopped reporting.
 func (h *host) callAPI(what string, call func(context.Context) error) {
 	if !h.quiet {
