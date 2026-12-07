@@ -157,6 +157,45 @@ Once the guide is in place, you can ask in plain language:
 | Check a file | Is a teammate's live session editing `internal/queue/retry.go`? |
 | Check your changes | Do any live sessions touch the files I've changed? |
 
+## Driving Claude from a console (experimental)
+
+> [!NOTE]
+> `--console` is experimental and Claude Code only: its behaviour and output
+> may change. It needs an Entire server with the console routes; an older
+> one refuses it ("--console needs a newer Entire server"), and plain
+> `entire stream claude` still works.
+
+With `--console`, Claude runs headless under a session host on your machine
+and you drive it from this terminal. The session streams live as usual.
+
+```sh
+entire stream claude --console                    # start a session; arguments after -- go to Claude
+entire stream claude --console -- --model haiku
+entire stream claude:<session-id> --console       # resume it under a new host
+```
+
+- Type prompts and slash commands as in Claude Code. Ctrl-C stops the
+  running turn; `/exit` ends Claude, the host and the stream together.
+  Ctrl-D on an empty line ends the session once no turn runs, and closing
+  the terminal ends it at once; `claude:<session-id> --console` resumes it.
+- Permissions are Claude's own: its permission mode and settings (and flags
+  after `--`) decide what it asks. Answer `y` or `n` in the terminal (`y 2`
+  names one of several); the first answer wins.
+- The session's page on entire.com shows it live, with its state (working,
+  waiting on a permission, offline), permission requests and their answers,
+  subagents and background tasks. It only watches for now.
+- Unlike the other commands, it also applies your repository's redaction
+  settings, and refuses to start when it can't.
+- Platforms: `--console` runs on macOS and Linux, and is refused
+  elsewhere, Windows included ("--console isn't supported on <system>
+  yet"): the host must be able to check who connects to its socket. The
+  socket is in a folder only you can open (on Linux
+  `$XDG_RUNTIME_DIR/entire-stream` when set, else `entire-stream-<uid>` in
+  the temp folder), and only processes running as you are let in: any
+  program running as you can reach it, as it could run Claude itself.
+- `/clear`, `/new` and `/reset` are refused: the console doesn't follow a
+  new conversation yet. Exit and start a new console.
+
 ## Commands
 
 | Command | What it does |
@@ -201,7 +240,8 @@ are in [the spec](docs/specs/claude-stream.md#the-other-agents-commands).
 - **The session's transcript**, redacted before it leaves your machine with
   Entire's built-in checkpoint rules (token shapes, high-entropy strings, URL
   passwords, connection strings, credential key=value). Your repository's own
-  redaction settings in `.entire/settings.json` aren't applied yet. If
+  redaction settings in `.entire/settings.json` are applied only by
+  `--console` so far. If
   redaction fails, the stream stops rather than send the line.
 - **The model in use and, experimentally, the files edited** (above).
 - **Who sees it**: people with write access to the repository see its live

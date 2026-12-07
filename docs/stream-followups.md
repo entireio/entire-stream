@@ -17,8 +17,14 @@ Content the stream must not send, or a stream that silently sends nothing.
    (`sessionsource/5`): each complete line goes through
    `redact.JSONLBytes` before the adapter reads it, a redaction error stops
    the stream, and `stream-replay --check` compares with the redacted
-   transcript (see the spec's event sequence). Left: what the repo's
-   `.entire/settings.json` (and `settings.local.json`) and
+   transcript (see the spec's event sequence). The console (`--console`)
+   applies the repo's settings already, in its host's process only
+   (`internal/stream/console/redaction.go`, `ConfigureRedaction`: its own
+   reading of the few keys, not the CLI's settings package, which pulls in
+   go-git; fail closed), so its reports and its transcript stream redact
+   with them; the OpenAI Privacy Filter is left out there, as the CLI's
+   per-turn writes leave it out. Left: the passive commands apply none of
+   what the repo's `.entire/settings.json` (and `settings.local.json`) and
    `.entire/redactors/` choose: the scanner set (betterleaks, goredact), PII
    detection, inline `custom_redactions` and rule packs. Why: a team that
    added rules for its own secrets or turned on PII gets them in its
@@ -27,11 +33,19 @@ Content the stream must not send, or a stream that silently sends nothing.
    redaction config from a given checkout root and calls the `redact.Configure*`
    setters (today only `strategy.EnsureRedactionConfigured` does, and it
    pulls in the strategy package and go-git and reads the repo of the
-   current folder), called by the agent commands (`stream/agentrun`, `StartStreaming`) once before streaming; then decide
+   current folder), called by the agent commands (`stream/agentrun`, `StartStreaming`) once before streaming, and by the console in place of its own loader; then decide
    whether the stream format includes `redact.ConfigFingerprint()`, so that a
    change to the rules starts a new stream instead of resuming with events
    redacted under other rules (the format already restarts streams when the
-   CLI library changes). Until then betterleaks always runs, so
+   CLI library changes). That fingerprint matters for the console today: a
+   console session resumed by the passive `entire stream claude:<id>`
+   (built-in rules only), or by a console after the settings changed,
+   resumes its stream with events redacted under other rules, the
+   passive one without the repo's rules (the gap this item closes); the
+   format has no fingerprint because the stream's format comes from
+   `sessionsource` (`Transcript.FormatTag`), which the console can't set
+   without changing the passive path. Where: with the passive commands'
+   loader, the fingerprint in the format for every command at once. Until then, for the passive commands, betterleaks always runs, so
    `redact.ErrScannerDegraded` (goredact failing with betterleaks off) does
    not occur; a replacement that did not land
    (`redact.ErrRedactionIncomplete`) still stops a stream. Also: the CLI's redaction pulls in
@@ -983,12 +997,123 @@ Missing features, gaps for less common options, and robustness.
     each agent's command package (a process check like Codex's
     `otherCodex`), before launch.
 
+- **116. A console for Codex.** _(Console)_ What: `entire stream codex
+    --console`, Codex driven headless (its app-server or `codex exec
+    --json` with approvals on stdin) under the same session host. Why: the
+    console drives only Claude; Codex is a stable-release agent. Where:
+    `internal/codex` (the headless process and its events) and
+    `internal/stream/codex` (a `console.Driver` over it), nothing in
+    `stream/console`.
+
+- **117. A console for OpenCode.** _(Console)_ What: `entire stream
+    opencode --console`, OpenCode driven through `opencode serve`'s HTTP
+    API. Why and where: as 116, in `internal/opencode` and
+    `internal/stream/opencode`.
+
+- **118. A console for Pi.** _(Console)_ What: `entire stream pi
+    --console`, Pi driven over its RPC mode. Why and where: as 116, in
+    `internal/pi` and `internal/stream/pi`.
+
+- **120. A resumed console's conversation so far.** _(Console)_ What: show
+    a session resumed with `--console` its earlier messages, read from its
+    transcript, before the new ones. Why: a host started on a resumed
+    session starts with no entries, so the terminal begins empty. Where: `internal/claude` (the
+    transcript's messages) and the `Driver` (an optional history), seeding
+    the message list in `stream/console`.
+
 - **123. The headless contract tests' login in the nightly.** _(Console)_
     What: set `ANTHROPIC_API_KEY` for the Claude job of
     `agents-nightly.yml` (the workflow passes it when the secret exists).
     Why: the headless contract tests need a model's reply and skip
     without a login, so the nightly checks only Claude's version until the
     secret is set. Where: the repository's secrets.
+
+- **124. The model of entire-api validates less than the server.**
+    _(Console)_ What: make `streamtest.Model` enforce the rest of
+    entire-api's schema (`host/state`'s lists, their caps and
+    `background_tasks`' 64 KiB, `turn_id`'s pattern, `machine`'s and the
+    agent's lengths, an open's `tool`) and its order of checks (the
+    schema's 422 before the session's 404 and 403; the model checks the
+    session first). It already has the event rules, the keys, the
+    first `turn.end`, `last_error`, the permission body's rules and the
+    caps. Why: the host's tests pass against a model that accepts what
+    the server would refuse. Where:
+    `internal/stream/streamtest/consolemodel.go` (`answer`, `checkBody`),
+    with fixtures from entire-api.
+
+- **140. A state sent again after the server ended its turn.**
+    _(Console)_ What: when entire-api settled a silent host offline mid-turn
+    (its `turn.end` `failed`) and the turn went on locally, the host's
+    state sent again on its return still says `active` with that
+    `turn_id`: have the page trust the log's `turn.end` for a turn id
+    that has one, or entire-api refuse to revive a turn it ended (or the
+    host start a new turn id on its return). Why: the page shows the
+    session working on a turn its log says failed. Where: entire.io's
+    console page or entire-api's `host/state`; `stream/console`
+    (`resendState`) for the host's side.
+
+- **125. A failed agent start after registration posts no `ended`.**
+    _(Console)_ What: when `Driver.Start` fails after the host registered,
+    post `host/state` with phase `ended` before the host returns. Why: the
+    session's page shows the host live until it times out offline. Where:
+    `console.RunHost`'s `Driver.Start` error path.
+
+- **126. The sockets' `.lock` files pile up.** _(Console)_ What: remove a
+    session's `<socket>.lock` when its host ends, and prune old ones.
+    Why: each console session leaves one in the per-user folder. Where:
+    `console/socketlock_unix.go` (`claimSocket`'s release).
+
+- **127. The handshake reader goroutine outlives `StartHost`'s failures.**
+    _(Console)_ What: stop the goroutine that reads the host's stdout
+    when `StartHost` returns an error or a timeout. Why: it waits for the
+    pipe's end, which only the host's exit brings. Where:
+    `console/hostproc.go` (`StartHost`).
+
+- **128. The host's stdout is closed, not redirected.** _(Console)_ What:
+    point the host's file descriptor 1 at the null device (`dup2`) once
+    the handshake ends, instead of closing it. Why: a descriptor 1 that
+    is closed is the first one the next `open` returns, so a stray
+    `fmt.Print` could write into a socket or log. Where: `console/run.go`
+    (`handshake`) and `hostproc_unix.go`.
+
+- **129. Refusals the host only logs.** _(Console)_ What: a registration
+    refused with 400, 413 or 422 is only logged and a refused heartbeat
+    stops the presence silently: say both on the terminals. Why: the page
+    shows the session offline with no word on the terminal. Where:
+    `console/host.go`, `console/heartbeat.go`.
+
+- **130. The message list's entries have no size cap.** _(Console)_ What:
+    cap an entry's text, and delete the oldest entries in one slice, not
+    one at a time. Why: a 16 MiB line is kept whole, up to 5,000 times,
+    and trimming is quadratic. Where: `console/msglist.go`.
+
+- **131. The host's loop never finishes if the agent can't end.**
+    _(Console)_ What: when `Driver.End` fails and the agent never exits,
+    end the loop after a bound (kill the agent's process, say so). Why:
+    `/exit` then hangs the host and the command. Where: `console/host.go`
+    (the end's `Driver.End` call).
+
+- **138. A paste that never ends.** _(Console)_ What: when a terminal
+    sends a bracketed paste's start marker and no end marker, end the
+    paste after a bound (a pause in the input, or Enter typed alone), or
+    let Ctrl-C end it. Why: until the end marker comes, the view's input
+    filter and the line editor take Enter, Ctrl-C and Ctrl-D as pasted
+    text, so the terminal can neither send, interrupt nor end its input
+    until the view exits. Where: `console/view.go` (`ctrlWatch.filter`).
+
+- **139. A per-prompt acknowledgement for the end of piped input.**
+    _(Console)_ What: end a session whose terminal's input ended once
+    every prompt sent was taken by a turn, from an acknowledgement per
+    prompt (e.g. `--replay-user-messages`, once checked against real
+    Claude), instead of counting turn starts with a 30 s quiet bound; and
+    extend `internal/claude/contract_headless_test.go` to count the
+    init/result lines for back-to-back prompts, a prompt sent mid-turn
+    and `/cost`. Why: Claude may merge queued prompts into one turn, and
+    a local command may start none, so the count can be off and the end
+    then waits for the bound, or a mid-turn prompt run as a turn of its
+    own after a merged one may be cut short; and a background task's turn
+    start can use up a user prompt's count. Where: `internal/claude`
+    (headless output), `console/host.go` (`endIfIdle`).
 
 - **141. One request helper for the host's and the queries' calls.**
     _(Console)_ What: merge `livestream/host.go`'s retry of a 401 and a
@@ -997,6 +1122,82 @@ Missing features, gaps for less common options, and robustness.
     the loop was copied; two copies of the token refresh and the cell
     redirect can drift. Behaviour stays the same and the tests stay
     green. Where: `livestream` (`host.go`, `query.go`).
+
+- **142. Dead code in the console's first cut.** _(Console)_ What: remove
+    what production doesn't use: `HostRegistration.Web` (return only the
+    error), `PostHostEvents`' batching, ids and `MaxHostEvents` if the
+    host never batches, `OpenPermission`/`ResolvePermission`'s unused
+    results, `CodeHostNotRegistered`, `CodeNoPermission`, `Headless.Err`,
+    the message list's attach and detach counts if unread, and
+    `exitStatus`'s always-nil error. Why: each is a second path to keep
+    in step with no caller. Where: `livestream/host.go`,
+    `internal/claude/headless.go`, `stream/console` (`msglist.go`,
+    `hostproc.go`).
+
+- **143. Small shared helpers.** _(Console)_ What: one `or` (first
+    non-empty) helper, and one set of UTF-8 cut helpers (the failure
+    values', the host's reports' and the view's). Why: copies of the same
+    small functions. Where: `stream/console`, `livestream`.
+
+- **144. A watched folder costs a descriptor per entry on macOS.**
+    _(Watching)_ What: watch a large session folder on macOS without
+    one open file per entry, or refuse it with a clear message before
+    watching. Why: fsnotify's kqueue backend opens every file of a
+    watched folder (and each new one), so a Droid session folder of
+    more entries than the open-file limit (about 10 240 on GitHub's
+    macOS runners) fails the watch with "too many open files" instead
+    of streaming, and a folder that grows past it while watched stops
+    the follow with that error. `droid`'s
+    `TestFollowRefusesAFolderGrownPastTheBound` (16 385 entries) fails
+    on macOS for this reason (it reproduces on any machine under
+    `ulimit -n 8192`); CI does not run Droid's tests on macOS, only the
+    console's packages there. A fix was tried on the console branch
+    (refuse a folder past `maxFolderFiles` before watching) and taken
+    out so that branch leaves passive Droid code alone. The same holds
+    for every agent's watched folders (Claude's project folder holds
+    every transcript of the project). Where: `internal/trigger`
+    (`filewatch.go`: on macOS, watch the folder alone, or FSEvents),
+    `internal/droid` (`follow.go`), `.github/workflows/ci.yml`
+    (`test-macos`: widen to `./...` once fixed).
+
+- **145. PII custom patterns the redact package left out, counted.**
+    _(Console)_ What: ask the CLI's `redact` package for a count of the
+    PII custom patterns it took (an `ActivePIICustomPatterns()`, as
+    `ActiveCustomRules()` counts the custom rules), and use it in
+    `console.ConfigureRedaction`. Why: today the console tells a
+    `redaction.pii.custom_patterns` entry left out by counting the
+    warnings `ConfigurePII` logs (its only one, "skipping invalid custom
+    PII pattern"); a new warning there would refuse the console, and a
+    pattern dropped without a warning would let it start with fewer rules.
+    Where: the CLI's `redact` (`pii.go`), then
+    `internal/stream/console/redaction.go`.
+
+- **147. The page isn't told the events a long outage dropped.**
+    _(Console)_ What: tell the session's page that the host dropped
+    control events, and how many: a `host/state` field (the count since
+    the session started, sent with the latest state, which is never
+    dropped) or an event kind the viewer renders that the queue never
+    drops. Why: past the call queue's 1,000 waiting events the oldest are
+    dropped (`callqueue.go`); the terminals are told once entire-api takes
+    a call again, but the page shows the outage's history with silent
+    gaps (a turn.end without its turn.start). Where: entire-api (the field
+    or kind, and its model in `streamtest/consolemodel.go`), entire.io's
+    viewer, then `console/hoststate.go` and `host.go`.
+
+- **148. A code for entire-api's "repo not in this region" 404.**
+    _(Console, Stream)_ What: have entire-api give its 404 for a repo its
+    cell doesn't hold a code (as `wrong_cell`), match that code in
+    `livestream` instead of the message, and treat it in the ingest as
+    the host calls do (refresh the target once, then a clear final
+    error). Why: today only the message ("repo not in this region (…)")
+    tells it from a missing route, and only the console's host calls
+    refresh on it; the passive stream's ingest still stops with the
+    server's 404. Also not done: finding the repo's cell from the login's
+    `/me` jurisdiction, as the error suggests, when `entire repo view`
+    still names the wrong one (today the console only says so, with the
+    fix). Where: entire-api (the error's code), `livestream`
+    (`host.go`'s `notInRegion`, `stream.go`'s `send`), `entireapi`
+    (`Resolver.Target`, or the entire CLI's `repo view`).
 
 - **149. Pin what /compact gives on stdout.** _(Console)_ What: extend
     `internal/claude/contract_headless_test.go` (nightly, real Claude) to
@@ -1016,6 +1217,32 @@ Missing features, gaps for less common options, and robustness.
     (the same /model again, typed while /compact runs) is dropped with the
     replays. Where: `internal/claude` (`streamjson.go`, the contract
     test).
+
+- **150. OpenCode's failed-export retry test times out under load.**
+    _(Stream, tests)_ What: make `TestFollowRetriesAFailedExport` (each
+    OpenCode version) wait on the retry with a bound that holds under the
+    full suite's `-race` load, or drive the retry from the trigger
+    directly instead of a file notification of `o.touch`. Why: it timed out
+    once in `mise run check` on peyton/console-v1 ("timed out waiting for
+    the retry", 1.18.33, 10 s bound) and passed on rerun; `internal/opencode`
+    is the same as main's there and the trigger's code too, so the flake
+    is the test's, not the console's. Where: `internal/opencode`
+    (`follow_test.go`: `waitFor`, the retry step).
+
+- **151. Detach and reattach, and the console on Windows.** _(Console)_
+    What: `/detach` (and Ctrl-D) leaving the session running in its host,
+    `entire stream claude:<id> --console` reattaching to it from any
+    folder, several terminals at once, `list` marking it a console's; a
+    killed host's Claude stopped at once (a watcher, Linux's Pdeathsig)
+    and its session taken over once entire-api marks it offline; the
+    machine kept from idle-sleeping while a turn runs; and `--console` on
+    Windows (an owner-only folder and socket, the peer's user, a job
+    object for Claude). Why: today the session ends with its terminal, a
+    crashed host's session is refused for 45 s, a long turn can be cut by
+    the machine's sleep, and Windows refuses `--console`. Where:
+    `stream/console` (a host registry, the takeover, the watcher, the
+    keep-awake, the Windows files), `stream/claude` (`runConsole`),
+    `internal/stream` (`list`).
 
 ## Low
 
