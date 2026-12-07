@@ -5,14 +5,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/entireio/cli/cmd/entire/cli/interactive"
 	"io"
 	"os"
 	"os/exec"
 	"strings"
 
+	"github.com/entireio/cli/cmd/entire/cli/interactive"
 	"github.com/entireio/entire-stream/internal/agentguide"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/claude"
+	"github.com/entireio/entire-stream/internal/stream/codex"
+	"github.com/entireio/entire-stream/internal/stream/opencode"
+	"github.com/entireio/entire-stream/internal/stream/pi"
 )
 
 const (
@@ -122,16 +126,12 @@ func runInitAgents(ctx context.Context, args []string, in io.Reader, out, errout
 	return nil
 }
 
-// agentMarkerEnv are the variables the coding agents set in the commands
-// their shell tools run (any one set: an agent runs this).
-var agentMarkerEnv = []string{"CLAUDECODE", "CODEX_THREAD_ID", "OPENCODE", "PI_CODING_AGENT"}
-
 // personRuns reports whether a person runs this command: stdin a terminal
-// and no agent's marker set. It is a variable for tests, which have no
-// terminal.
+// and no agent runs it (each agent command tells its own, RunByAgent). It
+// is a variable for tests, which have no terminal.
 var personRuns = func(in io.Reader) bool {
-	for _, name := range agentMarkerEnv {
-		if os.Getenv(name) != "" {
+	for _, runBy := range []func(func(string) string) bool{claude.RunByAgent, codex.RunByAgent, opencode.RunByAgent, pi.RunByAgent} {
+		if runBy(os.Getenv) {
 			return false
 		}
 	}
