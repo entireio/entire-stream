@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XYVrxHZDZ7b2D4wb7MqvAP",
+  "agent_id": "ad6012fe2f490f1c3",
+  "subagent_type": "general-purpose",
+  "task_description": "Split entire-stream/87 into three branches",
+  "token_usage": {
+    "input_tokens": 316,
+    "cache_creation_tokens": 407842,
+    "cache_read_tokens": 47588186,
+    "output_tokens": 115619,
+    "api_call_count": 158
+  },
+  "started_at": "2026-12-07T10:02:30.591495-08:00",
+  "completed_at": "2026-12-07T10:34:01.387374-08:00"
+}

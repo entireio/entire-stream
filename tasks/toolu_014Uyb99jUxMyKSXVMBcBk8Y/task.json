@@ -1,0 +1,7 @@
+{
+  "tool_use_id": "toolu_014Uyb99jUxMyKSXVMBcBk8Y",
+  "agent_id": "a4c1f1495a6bed28f",
+  "subagent_type": "general-purpose",
+  "task_description": "Restack B1/B2 stream onto the split",
+  "started_at": "2026-12-07T11:16:25.312164-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GvS9LYrbKkx2kwzxQJxHTc",
+  "agent_id": "acc7bd7284888e18f",
+  "subagent_type": "general-purpose",
+  "task_description": "Web: two new lows + restack B1/B2 web",
+  "token_usage": {
+    "input_tokens": 382,
+    "cache_creation_tokens": 368367,
+    "cache_read_tokens": 47632530,
+    "output_tokens": 125546,
+    "api_call_count": 188
+  },
+  "started_at": "2026-12-07T10:21:53.748239-08:00",
+  "completed_at": "2026-12-07T11:05:26.243031-08:00"
+}
