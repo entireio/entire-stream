@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01L36xP851FufwFVzzn3vgWK",
+  "agent_id": "a05150e009725415d",
+  "subagent_type": "general-purpose",
+  "task_description": "Review live intent spec",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 212247,
+    "cache_read_tokens": 1828375,
+    "output_tokens": 12514,
+    "api_call_count": 20
+  },
+  "started_at": "2026-12-07T12:55:47.324008-08:00",
+  "completed_at": "2026-12-07T12:56:45.81051-08:00"
+}

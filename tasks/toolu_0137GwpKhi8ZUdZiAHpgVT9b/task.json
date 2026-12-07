@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0137GwpKhi8ZUdZiAHpgVT9b",
+  "agent_id": "a9c214749890db069",
+  "subagent_type": "Explore",
+  "task_description": "Map intent and non-live session data",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 88599,
+    "cache_read_tokens": 792656,
+    "output_tokens": 7335,
+    "api_call_count": 12
+  },
+  "started_at": "2026-12-07T12:12:45.296645-08:00",
+  "completed_at": "2026-12-07T12:13:53.287992-08:00"
+}
