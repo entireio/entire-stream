@@ -265,6 +265,19 @@ other sessions in the same store are never opened. It never writes to
 Claude's files or settings, runs no git and has no HTTP. A session is ended
 only when `end` is closed; its subagents end with it.
 
+The package also has the headless driver the console is to run Claude
+with (no command runs it yet): `StartHeadless(HeadlessConfig, on)` runs
+`claude -p` with stream-JSON over its stdin and stdout
+(`HeadlessArgs`; `--permission-prompt-tool stdio`, so permission requests
+come as `can_use_tool` and are answered on stdin) and gives each output
+line, parsed, to `on` as an `Output` (init, messages, permission
+requests, tasks, subagents, a local command's reply, a turn's result);
+`Headless.Send`, `Interrupt`, `Allow`, `Deny`, `End` (stdin's end, then
+a bounded wait), `Stop`, `Done`, `ExitCode`, `LastStderr`;
+`Version`/`VersionAtLeast` and `MinConsoleVersion`, `ToolSummary`. It is
+the one code here that writes to the agent, and it writes nothing to
+Claude's settings.
+
 ### Agent: `pi`
 
 **Does:** finds a Pi session file, watches it, and says when it changed or

@@ -24,7 +24,8 @@ streams.
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs; it knows no
   agent), `internal/claude` (agent: finds and follows
-  one session's transcript), `internal/pi` (agent: finds and follows a Pi
+  one session's transcript, and has the headless driver the console is to
+  run Claude with; no command runs it yet), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's
   transcript), `internal/codex` (agent: finds and follows a Codex
