@@ -894,7 +894,7 @@ is in the list: the guide tells it to leave out the sessions marked
 `self`, and to treat those marked `you` (and not `self`) as the same
 user's other sessions, mentioning them only if related; with none marked
 `self` (a session an earlier build streams), to leave out the user's session
-in its own agent with its task as first prompt.
+in its own agent with its task as intent or first prompt.
 
 `init-agents --pi` also writes `agentguide.PiExtension` (embedded
 TypeScript) to `.pi/extensions/entire-stream.ts`, where Pi loads a
@@ -1415,8 +1415,8 @@ earlier prototype).
 `entire stream list --live [--touching [paths…]] [--json] [--context NAME]`
 lists the repo's live sessions from the list route: `SESSION`, `AGENT`,
 `OWNER` (login, else the automation's label), `LAST EVENT`, with
-`--touching` `TOUCHING` (the paths each edited), and `TASK` (the owner's
-first prompt, on one line, cut to 60 characters); each value stripped and
+`--touching` `TOUCHING` (the paths each edited), and `TASK` (the session's
+intent, else the owner's first prompt, on one line, cut to 60 characters); each value stripped and
 cut, `-` when empty; `no live sessions` when there are none. `--touching`
 asks about the paths given (the flags before or after them; a path that
 starts with `-` after `--`, or written `./-x`; relative to the current folder
@@ -1427,8 +1427,11 @@ changed files (`git --no-optional-locks status --porcelain=v1 -z
 --untracked-files=all`, within 30 s; renamed and copied ones by their new
 path; ones the server wouldn't keep left out, which is said; the first 100,
 which is said). No changed files: said on stderr, and nothing asked (with
-`--json`, `{"sessions":[]}`). `--json` prints the server's items, less each
-one's `open`, as `{"sessions":[…]}`, with misleading characters escaped as
+`--json`, `{"sessions":[]}`). `--json` prints the server's items (with `intent` when the server sends
+one: the goal the session's agent recorded with `Entire-Session-Intent:`,
+which only a repo with `"session_intent": true` in `.entire/settings.json`
+has; an older server omits it, and everything falls back to the first
+prompt), less each one's `open`, as `{"sessions":[…]}`, with misleading characters escaped as
 `\uXXXX` and invalid UTF-8 as `\ufffd`. Every server value the table
 shows has the characters `MisleadingRune` names and invalid UTF-8 dropped.
 It writes nothing in the checkout.

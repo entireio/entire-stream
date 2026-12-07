@@ -29,7 +29,8 @@ its settings, and no hooks are installed: you start your agent through
   files changed in your working tree. Nothing has to be committed or pushed.
 - Experimental: an agent guide (`entire stream init-agents`) that has your
   agents check for teammates' live sessions at the start of a task and before
-  they edit, and stop to ask you when someone is already on it.
+  they edit, and stop to ask you when someone is already on it. The agents
+  compare a session's intent (else its first prompt) with their own task.
 - Redaction on your machine before anything is sent, with Entire's checkpoint
   rules. If redaction fails, the stream stops rather than send the line.
 - Interrupted streams resume from the last acknowledged event, with nothing
@@ -148,6 +149,12 @@ then check at the start of a task and before editing a file, and stop to ask
 you when a teammate is on the same thing. `--pi` also writes
 `.pi/extensions/entire-stream.ts`, which makes Pi ask before it edits a file
 a teammate's live session edited. `--remove` takes it all out.
+
+`list --live` shows each session's intent in its TASK column when its agent
+records one, else the session's first prompt, and the guide has agents
+compare the same. A session has an intent only if its repo sets
+`"session_intent": true` in `.entire/settings.json`; the agent then records
+the goal as it works.
 
 Once the guide is in place, you can ask in plain language:
 
