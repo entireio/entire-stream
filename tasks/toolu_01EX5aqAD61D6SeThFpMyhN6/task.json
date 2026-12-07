@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EX5aqAD61D6SeThFpMyhN6",
+  "agent_id": "a597bc57ae4fd675d",
+  "subagent_type": "general-purpose",
+  "task_description": "B2 stream: silenced host + attribution",
+  "token_usage": {
+    "input_tokens": 88,
+    "cache_creation_tokens": 126637,
+    "cache_read_tokens": 5253582,
+    "output_tokens": 22900,
+    "api_call_count": 44
+  },
+  "started_at": "2026-12-07T12:13:03.808949-08:00",
+  "completed_at": "2026-12-07T12:20:26.716475-08:00"
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01XoDpsASyterNzR7TDa8CRx",
+  "agent_id": "af96ec236239f4c87",
+  "task_description": "Assess stream trail score concerns",
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 127423,
+    "cache_read_tokens": 3446239,
+    "output_tokens": 20272,
+    "api_call_count": 32
+  },
+  "started_at": "2026-12-07T12:28:17.49458-08:00",
+  "completed_at": "2026-12-07T12:31:42.337215-08:00"
+}
