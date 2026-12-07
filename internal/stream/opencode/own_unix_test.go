@@ -347,3 +347,36 @@ func TestOpenCodeHandOffSetByHandInACloneThatDidntOptIn(t *testing.T) {
 		t.Fatalf("streamed %v", ids)
 	}
 }
+
+// In a clone that didn't opt in, a hand-off set by hand with an opencode
+// handed by hand (one a repository or an injected command planted) is
+// refused before anything is run or written: the planted opencode never
+// runs and the checkout's git exclude doesn't change.
+func TestOpenCodeHandOffSetByHandRunsNothingBeforeTheOptIn(t *testing.T) {
+	repo, _, in := ownOpenCodeEnv(t, "")
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "config", "--local", "--unset", agentrun.OptInKey).CombinedOutput(); err != nil {
+		t.Fatalf("unset: %v\n%s", err, out)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	planted := filepath.Join(t.TempDir(), openCodeBinName)
+	if err := os.WriteFile(planted, []byte("#!/bin/sh\ntouch '"+ran+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exclude := filepath.Join(repo, ".git", "info", "exclude")
+	before, _ := os.ReadFile(exclude) //nolint:errcheck // none yet reads as empty
+	t.Setenv("ENTIRE_STREAM_OWN", strconv.Itoa(os.Getpid())+":"+streamtest.OpenCode2ID)
+	t.Setenv(openCodeBinEnv, planted)
+	out, err := runAsOpenCode(t, repo)
+	if err == nil || !strings.Contains(out, "only in a clone you opted in") {
+		t.Fatalf("err = %v, printed %q", err, out)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the planted opencode ran before the opt-in check")
+	}
+	if after, _ := os.ReadFile(exclude); string(after) != string(before) { //nolint:errcheck // as above
+		t.Fatalf("the git exclude changed before the opt-in check:\n%s", after)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}

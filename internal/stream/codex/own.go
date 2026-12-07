@@ -35,6 +35,10 @@ func ownRun(ctx context.Context, o codexOptions, out, errout io.Writer) error {
 	if os.Getenv(codexSandboxEnv) != "" {
 		return errors.New("run `entire stream codex` outside Codex's sandbox (approve running it unsandboxed): streaming needs the network")
 	}
+	// The opt-in first: nothing is written or run in a clone that didn't.
+	if err := agentrun.RequireOptInHere(ctx, agent.AgentName, codexBinName, id); err != nil {
+		return err
+	}
 	project, cfg, _, err := codexSetup(ctx, io.Discard)
 	if err != nil {
 		return err
@@ -76,12 +80,13 @@ func runOwn(ctx context.Context, o codexOptions, own agentrun.Own, errout io.Wri
 		agentrun.OwnReady("", err)
 		return err
 	}
-	project, cfg, status, err := codexSetup(ctx, errout)
-	if err != nil {
+	// Again here, as anything can set ENTIRE_STREAM_OWN, and first: nothing
+	// is written or run in a clone that didn't opt in.
+	if err := agentrun.RequireOptInHere(ctx, agent.AgentName, codexBinName, own.SessionID); err != nil {
 		return fail(err)
 	}
-	// Again here, as anything can set ENTIRE_STREAM_OWN.
-	if err := agentrun.RequireOptIn(ctx, project.Repo, agent.AgentName, codexBinName, own.SessionID); err != nil {
+	project, cfg, status, err := codexSetup(ctx, errout)
+	if err != nil {
 		return fail(err)
 	}
 	session, err := agent.Resume(cfg, own.SessionID)
