@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01DzEosTemAXeuJUzJBiV2x8",
+  "agent_id": "a6ae8562e08f8b715",
+  "task_description": "Web: adopt new API contract A+B1",
+  "token_usage": {
+    "input_tokens": 98,
+    "cache_creation_tokens": 130731,
+    "cache_read_tokens": 5592099,
+    "output_tokens": 24185,
+    "api_call_count": 49
+  },
+  "started_at": "2026-12-07T13:24:49.68582-08:00",
+  "completed_at": "2026-12-07T13:32:18.049-08:00"
+}

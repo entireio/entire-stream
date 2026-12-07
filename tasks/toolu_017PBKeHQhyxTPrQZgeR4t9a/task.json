@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_017PBKeHQhyxTPrQZgeR4t9a",
+  "agent_id": "a80d13000e00a89f4",
+  "task_description": "Stream: adopt new API contract A+B1",
+  "token_usage": {
+    "input_tokens": 154,
+    "cache_creation_tokens": 190881,
+    "cache_read_tokens": 11432586,
+    "output_tokens": 35462,
+    "api_call_count": 76
+  },
+  "started_at": "2026-12-07T13:24:49.685815-08:00",
+  "completed_at": "2026-12-07T13:39:35.015928-08:00"
+}
