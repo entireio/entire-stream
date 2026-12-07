@@ -1412,6 +1412,14 @@ the agents' markers, so a run through them is a launch, not the agent's
 own run, until it forwards them (testers: `ENTIRE_PLUGIN_ENV` with the
 names).
 
+Through an Entire CLI that drops Claude's marker from a plugin's
+environment (before cli/1913), `entire stream claude` run by Claude would
+be a launch, a claude inside Claude's tool: the root refuses it instead
+(`refuseClaudeThroughAnOlderCLI`: the CLI's version set, no marker, stdin
+not a terminal and a claude above), saying to update the CLI or to quit and
+resume the session streaming (`entire stream claude:<id>`). A person
+typing it at a terminal, or a run with claude arguments, launches as ever.
+
 Anything that can make the agent run a command can make it start such a
 stream (a prompt injection in a file the agent reads): the session goes to
 the user's own Entire, as a launch's does; only in a clone its user opted
