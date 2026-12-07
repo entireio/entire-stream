@@ -38,6 +38,10 @@ func ownRun(ctx context.Context, o piOptions, out, errout io.Writer) error {
 	if os.Getenv(piAgentEnv) != "true" || len(o.args) > 0 {
 		return errNoOwn
 	}
+	// The opt-in first: nothing is written or run in a clone that didn't.
+	if err := agentrun.RequireOptInHere(ctx, agent.AgentName, piBinName, "<session id>"); err != nil {
+		return err
+	}
 	project, cfg, _, err := piSetup(ctx, io.Discard)
 	if err != nil {
 		return err
@@ -89,12 +93,13 @@ func runOwn(ctx context.Context, o piOptions, own agentrun.Own, errout io.Writer
 		agentrun.OwnReady("", err)
 		return err
 	}
-	project, cfg, status, err := piSetup(ctx, errout)
-	if err != nil {
+	// Again here, as anything can set ENTIRE_STREAM_OWN, and first: nothing
+	// is written or run in a clone that didn't opt in.
+	if err := agentrun.RequireOptInHere(ctx, agent.AgentName, piBinName, own.SessionID); err != nil {
 		return fail(err)
 	}
-	// Again here, as anything can set ENTIRE_STREAM_OWN.
-	if err := agentrun.RequireOptIn(ctx, project.Repo, agent.AgentName, piBinName, own.SessionID); err != nil {
+	project, cfg, status, err := piSetup(ctx, errout)
+	if err != nil {
 		return fail(err)
 	}
 	session, err := agent.Locate(cfg, own.SessionID)
