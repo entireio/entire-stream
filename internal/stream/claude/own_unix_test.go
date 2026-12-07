@@ -81,6 +81,7 @@ func openWindowRecorded(t *testing.T, record string, args ...string) *claudeWind
 	w := &claudeWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
 	recorded := filepath.Join(base, "recorded")
 	script := streamtest.Script(t, claudeBinName, `until [ -e '`+recorded+`' ]; do sleep 0.05; done
+[ -n "$HANDOFF" ] && export ENTIRE_STREAM_OWN="$$:$HANDOFF" # a hand-off set by hand (a prompt injection's)
 "$BIN" claude "$@" > '`+w.out+`' 2>&1
 echo $? > '`+w.code+`'
 while :; do sleep 1; done # stays open as the agent's program (exec would make its pid another program's)
@@ -365,5 +366,36 @@ func TestRefuseThroughAnOlderCLILetsTheOthersBe(t *testing.T) {
 		if err := refuseThroughAnOlderCLI(t.Context(), tc.o, func(k string) string { return tc.env[k] }); err != nil {
 			t.Errorf("%s: refused: %v", name, err)
 		}
+	}
+}
+
+// The background run's path taken directly, ENTIRE_STREAM_OWN set by hand
+// (as a prompt injection could have the agent do), skips nothing: it is
+// refused in a clone that didn't opt in, and for a window Claude's record
+// says isn't typed into, and nothing streams.
+func TestClaudeHandOffSetByHandIsChecked(t *testing.T) {
+	for _, tc := range []struct {
+		name, record, want string
+		optedIn            bool
+	}{
+		{"not opted in", interactiveRecord(ownID), "only in a clone you opted in", false},
+		{"unattended", `{"sessionId":"` + ownID + `","kind":"interactive","entrypoint":"sdk-cli"}`, "only a Claude Code session you are typing into", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newOwnEnv(t)
+			if !tc.optedIn {
+				if out, err := exec.CommandContext(t.Context(), "git", "-C", e.dir, "config", "--local", "--unset", agentrun.OptInKey).CombinedOutput(); err != nil {
+					t.Fatalf("unset: %v\n%s", err, out)
+				}
+			}
+			t.Setenv("HANDOFF", ownID)
+			out, code := openWindowRecorded(t, tc.record).result(t)
+			if code != "1" || !strings.Contains(out, tc.want) {
+				t.Fatalf("exit %s, printed %q", code, out)
+			}
+			if ids := e.in.IDs(); len(ids) != 0 {
+				t.Fatalf("streamed %v", ids)
+			}
+		})
 	}
 }

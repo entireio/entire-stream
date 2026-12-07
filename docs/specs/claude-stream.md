@@ -1387,7 +1387,10 @@ what it needs of the environment (`ownEnvOf`: `PATH`, `HOME` and the
 user's basics, locale, proxies, `ENTIRE_*`, `XDG_*` and the agent's home,
 `OwnConfig.Keep`; not the agent's markers nor anything else, credentials
 among it), and a pipe on fd 3. That background run (`HandedOff`, `FollowingOwn`, which
-unsets the variable and keeps the pipe from its children) locates the
+unsets the variable and keeps the pipe from its children) checks again what
+StreamOwn checked (the opt-in, `RequireOptIn`, and the agent's own checks:
+Claude's record of the window), as anything can set `ENTIRE_STREAM_OWN`
+(a prompt injection could have the agent do it by hand), then locates the
 session, claims it and checks the credentials (`StartStreaming`), then
 writes `ok <live link line>` or `error <why>` to the pipe. The agent's
 command prints `Streaming this <Agent> session (<id>) to Entire: <link>`
@@ -1407,7 +1410,7 @@ write-only: in any other process with `ENTIRE_STREAM_OWN` set, fd 3 can be
 the Go runtime's poller (macOS reports its kqueue as a FIFO), and an empty
 value is no hand-off.
 
-The Entire CLI filters a plugin's environment: CLIs before cli#3284 drop
+The Entire CLI filters a plugin's environment: CLIs before cli/1913 drop
 the agents' markers, so a run through them is a launch, not the agent's
 own run, until it forwards them (testers: `ENTIRE_PLUGIN_ENV` with the
 names).
