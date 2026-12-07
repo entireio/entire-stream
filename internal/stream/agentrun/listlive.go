@@ -97,7 +97,10 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 			}
 			row = append(row, strings.Join(cleaned, ", "))
 		}
-		t := task(s.FirstPrompt)
+		t := task(s.Intent)
+		if t == "-" {
+			t = task(s.FirstPrompt)
+		}
 		if m.isSelf(s) {
 			t = "(this session) " + t
 		}
@@ -194,14 +197,15 @@ func column(s string) string {
 	return "-"
 }
 
-// maxTaskRunes cuts the TASK column, the session's first prompt, in runes.
+// maxTaskRunes cuts the TASK column, the session's intent or else its
+// first prompt, in runes.
 const maxTaskRunes = 60
 
-// task is a session's first prompt as the TASK column: on one line (its
-// whitespace runs, newlines included, made single spaces), stripped, and
-// cut to maxTaskRunes with "…"; "-" when there is none.
-func task(prompt string) string {
-	s := strip(strings.Join(strings.Fields(prompt), " "))
+// task is a session's intent or first prompt as the TASK column: on one
+// line (its whitespace runs, newlines included, made single spaces),
+// stripped, and cut to maxTaskRunes with "…"; "-" when there is none.
+func task(text string) string {
+	s := strip(strings.Join(strings.Fields(text), " "))
 	if s == "" {
 		return "-"
 	}
