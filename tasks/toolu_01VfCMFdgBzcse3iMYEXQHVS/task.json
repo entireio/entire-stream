@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01VfCMFdgBzcse3iMYEXQHVS",
+  "agent_id": "af0637d5b6dd2a877",
+  "subagent_type": "general-purpose",
+  "task_description": "API: re-stamp migrations, merge main, fix flake",
+  "token_usage": {
+    "input_tokens": 80,
+    "cache_creation_tokens": 96736,
+    "cache_read_tokens": 3788298,
+    "output_tokens": 12666,
+    "api_call_count": 40
+  },
+  "started_at": "2026-12-07T10:15:34.781855-08:00",
+  "completed_at": "2026-12-07T10:26:10.516287-08:00"
+}

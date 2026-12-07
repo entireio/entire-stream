@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EUEd9t64YSQMoGdgJT5qma",
+  "agent_id": "a2cdab00d96f46fe8",
+  "subagent_type": "general-purpose",
+  "task_description": "B1+B2 entire-stream: decisions and fixes",
+  "token_usage": {
+    "input_tokens": 356,
+    "cache_creation_tokens": 371290,
+    "cache_read_tokens": 46018993,
+    "output_tokens": 115332,
+    "api_call_count": 177
+  },
+  "started_at": "2026-12-07T09:48:52.17663-08:00",
+  "completed_at": "2026-12-07T10:24:31.673524-08:00"
+}
