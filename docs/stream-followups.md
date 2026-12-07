@@ -1014,12 +1014,29 @@ Missing features, gaps for less common options, and robustness.
     --console`, Pi driven over its RPC mode. Why and where: as 116, in
     `internal/pi` and `internal/stream/pi`.
 
+- **119. Full takeover between machines.** _(Console)_ What: let a session
+    whose host runs on another machine be taken over from here (the old
+    host told to stop driving, Claude there ended or kept local). Why:
+    today the second machine is refused ("running on <machine>: reattach
+    there with `entire stream claude:<id> --console`"), and a host
+    replaced after a crash only stops reporting. Where: entire-api (a takeover request the current host honours) and
+    `stream/console` (`run.go`'s registration, the host's refusal
+    handling).
+
 - **120. A resumed console's conversation so far.** _(Console)_ What: show
     a session resumed with `--console` its earlier messages, read from its
-    transcript, before the new ones. Why: a host started on a resumed
-    session starts with no entries, so the terminal begins empty. Where: `internal/claude` (the
+    transcript, before the new ones. Why: a reattached terminal gets the
+    host's kept entries, but a host started on a resumed session starts
+    with none, so the terminal begins empty. Where: `internal/claude` (the
     transcript's messages) and the `Driver` (an optional history), seeding
     the message list in `stream/console`.
+
+- **122. A hung host holding its socket.** _(Console)_ What: when a host
+    of the session holds the socket's lock but doesn't answer within 2 s,
+    offer to stop it (its pid is in the registry) instead of refusing. Why:
+    a host stuck in a system call keeps its session unreachable until the
+    person finds and kills it. Where: `stream/console` (`run.go`,
+    `registry.go`).
 
 - **123. The headless contract tests' login in the nightly.** _(Console)_
     What: set `ANTHROPIC_API_KEY` for the Claude job of
@@ -1098,8 +1115,8 @@ Missing features, gaps for less common options, and robustness.
     paste after a bound (a pause in the input, or Enter typed alone), or
     let Ctrl-C end it. Why: until the end marker comes, the view's input
     filter and the line editor take Enter, Ctrl-C and Ctrl-D as pasted
-    text, so the terminal can neither send, interrupt nor end its input
-    until the view exits. Where: `console/view.go` (`ctrlWatch.filter`).
+    text, so the terminal can neither send, interrupt nor detach until the
+    view exits. Where: `console/view.go` (`ctrlWatch.filter`).
 
 - **139. A per-prompt acknowledgement for the end of piped input.**
     _(Console)_ What: end a session whose terminal's input ended once
@@ -1134,10 +1151,11 @@ Missing features, gaps for less common options, and robustness.
     `internal/claude/headless.go`, `stream/console` (`msglist.go`,
     `hostproc.go`).
 
-- **143. Small shared helpers.** _(Console)_ What: one `or` (first
-    non-empty) helper, and one set of UTF-8 cut helpers (the failure
-    values', the host's reports' and the view's). Why: copies of the same
-    small functions. Where: `stream/console`, `livestream`.
+- **143. Small shared helpers.** _(Console)_ What: share
+    `processRunning` with `agentrun`, one `or` (first non-empty) helper,
+    and one set of UTF-8 cut helpers (the failure values', the host's
+    reports' and the view's). Why: copies of the same small functions.
+    Where: `stream/console`, `stream/agentrun`, `livestream`.
 
 - **144. A watched folder costs a descriptor per entry on macOS.**
     _(Watching)_ What: watch a large session folder on macOS without
@@ -1171,6 +1189,18 @@ Missing features, gaps for less common options, and robustness.
     pattern dropped without a warning would let it start with fewer rules.
     Where: the CLI's `redact` (`pii.go`), then
     `internal/stream/console/redaction.go`.
+
+- **146. Machine names compared after redaction.** _(Console)_ What:
+    compare a session's host machine with this machine's by something
+    redaction can't change (or redact both sides with the rules of the
+    moment). Why: the console sends its machine's name redacted (the
+    repo's rules apply to it), and the crash takeover (`takeover.go`)
+    compares the `already_running` answer's machine with the one this
+    host registers: two machines whose names redact the same (a custom
+    rule matching both) take each other for this one, and a name whose
+    redaction changed between the crash and the resume (rules edited) is
+    taken for another machine's, refused instead of waited out. Where:
+    `internal/stream/console` (`takeover.go`, `run.go`).
 
 - **147. The page isn't told the events a long outage dropped.**
     _(Console)_ What: tell the session's page that the host dropped
@@ -1229,20 +1259,34 @@ Missing features, gaps for less common options, and robustness.
     is the test's, not the console's. Where: `internal/opencode`
     (`follow_test.go`: `waitFor`, the retry step).
 
-- **151. Detach and reattach, and the console on Windows.** _(Console)_
-    What: `/detach` (and Ctrl-D) leaving the session running in its host,
-    `entire stream claude:<id> --console` reattaching to it from any
-    folder, several terminals at once, `list` marking it a console's; a
-    killed host's Claude stopped at once (a watcher, Linux's Pdeathsig)
-    and its session taken over once entire-api marks it offline; the
-    machine kept from idle-sleeping while a turn runs; and `--console` on
-    Windows (an owner-only folder and socket, the peer's user, a job
-    object for Claude). Why: today the session ends with its terminal, a
-    crashed host's session is refused for 45 s, a long turn can be cut by
-    the machine's sleep, and Windows refuses `--console`. Where:
-    `stream/console` (a host registry, the takeover, the watcher, the
-    keep-awake, the Windows files), `stream/claude` (`runConsole`),
-    `internal/stream` (`list`).
+- **151. The console on Windows.** _(Console)_ What: `--console` on
+    Windows: an owner-only per-user folder and socket (a protected DACL
+    for this user and SYSTEM), a terminal accepted only when its process
+    runs as this user, Claude in a job object that ends with the host,
+    and the host started apart from the command's console and job. Why:
+    Windows refuses `--console` today. Where: `stream/console` (the
+    `_windows.go` files in place of `platform_windows.go`).
+
+- **133. Two terminals starting the same session at once.** _(Console)_
+    What: when a second `--console` of a session gets `already_running`
+    naming this machine from its own host's registration (the first
+    terminal's host won the socket's lock a moment before), attach to that
+    host instead of refusing or, if the lock was still free, waiting as for
+    a crash. Why: the second command refuses a session that is running fine
+    here. Where: `stream/console` (`run.go`'s registration, `registry.go`).
+
+- **134. The takeover notice says "(crashed)" on a guess.** _(Console)_
+    What: reword "waiting for the previous host (crashed) to time out". Why:
+    the host is only known to hold no lock and still be online on entire-api
+    (killed, or its machine slept); the notice states a cause. Where:
+    `console/takeover.go` (`noticeTakeover`), the spec and the e2e test.
+
+- **135. A gap before the watcher on macOS.** _(Console)_ What: close the
+    window between the agent's `cmd.Start` and `startWatcher` on non-Linux
+    unix, where a host killed in between leaves the agent to its own end
+    (stdin's EOF, after its current turn). Why: Linux has Pdeathsig from the
+    start; macOS has only the watcher. Where: `console/agentproc_start_unix.go`
+    (start the watcher first, handing it the group once it exists).
 
 ## Low
 

@@ -441,30 +441,6 @@ func TestHostQuietStartsNoHeartbeat(t *testing.T) {
 	}
 }
 
-// The session's only terminal leaving ends the session (no terminal can
-// attach to it again), mid-turn too; a host that doesn't end when alone
-// keeps running.
-func TestHostEndsWhenItsTerminalLeaves(t *testing.T) {
-	t.Parallel()
-	r := newHostRig(t, true)
-	r.h.cfg.EndWhenAlone = true
-	r.do(evTerminals{1}, evReport{Report{Kind: ReportTurnStart}})
-	if r.h.ending {
-		t.Fatal("ending with its terminal attached")
-	}
-	r.do(evTerminals{-1})
-	if !r.h.ending {
-		t.Fatal("its terminal left, but not ending")
-	}
-	<-r.drv.Done() // End ran
-
-	stays := newHostRig(t, true)
-	stays.do(evTerminals{1}, evTerminals{-1})
-	if stays.h.ending {
-		t.Fatal("ending when alone, not asked to")
-	}
-}
-
 // A terminal's ended input ends the session once it is idle: after the
 // turn its last prompt starts (sent, not yet started, then running, a
 // permission open in it), once an open request is answered, at once when

@@ -49,9 +49,9 @@ type hostConfig struct {
 	// accepted; else the queue registers first, retrying until the
 	// session's transcript stream opened it.
 	Registered bool
-	// EndWhenAlone ends the session when its last terminal leaves: no
-	// terminal can attach to it again.
-	EndWhenAlone bool
+	// OnTurn, when set, is told a turn started (true) or ended (false):
+	// the keep-awake.
+	OnTurn func(active bool)
 }
 
 // The host's timing.
@@ -478,9 +478,6 @@ func (h *host) terminalsChanged(delta int) {
 	}
 	h.event(kind, map[string]string{})
 	h.dirty = true
-	if h.cfg.EndWhenAlone && h.terminals == 0 && delta < 0 {
-		h.end()
-	}
 }
 
 // refused is a call refused for good.

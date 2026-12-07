@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -188,34 +187,6 @@ func TestConsoleExitRunsNoQueuedPrompt(t *testing.T) {
 	}
 }
 
-// The terminal closing (its command told to end: SIGTERM, as a closed
-// terminal's SIGHUP) ends the session: no terminal can attach to it again,
-// so its host hears the terminal leave and ends Claude, and the command
-// says how to resume it.
-func TestConsoleEndsWhenItsTerminalCloses(t *testing.T) {
-	r := newRig(t, streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{"*": {{Text: "a reply"}}}})
-	x := r.start("claude", "--console")
-	x.see(startNotice)
-	x.send("hello")
-	x.see("a reply")
-	id := r.sessionID()
-	r.waitKind(id, "host.online") // registered once the transcript opened the session
-	if err := x.cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	if code := x.exit(); code != 1 {
-		t.Fatalf("exit %d; printed:\n%s", code, x.out)
-	}
-	x.see("its session ends, and `entire stream claude:" + id + " --console` resumes it")
-	r.waitKind(id, "terminal.detached")
-	streamtest.WaitFor(t, "the host to end the session, once Claude exited", func() bool {
-		var st struct {
-			Phase string `json:"phase"`
-		}
-		return json.Unmarshal(r.model.State(id), &st) == nil && st.Phase == "ended"
-	})
-}
-
 // The login expires mid-session: Claude keeps running, the terminal says
 // so; after `entire login` the host and the transcript stream resume by
 // themselves, the stream on the same stream with the same seqs.
@@ -266,7 +237,7 @@ func TestConsoleRefusedWhileRunningElsewhere(t *testing.T) {
 	if code := x.exit(); code != 1 {
 		t.Fatalf("exit %d; printed:\n%s", code, x.out)
 	}
-	if want := "running on other-machine: end it there with /exit, then try again"; !strings.Contains(x.out.String(), want) {
+	if want := "running on other-machine: reattach there with `entire stream claude:" + id + " --console`"; !strings.Contains(x.out.String(), want) {
 		t.Fatalf("printed:\n%s\nwant %s", x.out, want)
 	}
 	if args := r.claude.Args(t); args != nil {
@@ -401,8 +372,8 @@ func TestConsolePipedPromptRunsToItsEnd(t *testing.T) {
 
 // runToItsEnd runs entire stream claude --console with stdin as its input
 // (nil: the null device) until it returns (bounded), and checks it left no
-// host: its summary was printed once the host exited, and no socket is
-// left. It returns what the command printed.
+// host: its summary was printed once the host exited, and no socket or
+// registry entry is left. It returns what the command printed.
 func runToItsEnd(t *testing.T, stdin io.Reader) string {
 	t.Helper()
 	cmd := exec.Command(streamBin, "claude", "--console") //nolint:noctx // bounded below
@@ -429,8 +400,12 @@ func runToItsEnd(t *testing.T, stdin io.Reader) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(left) > 0 {
-		t.Fatalf("left behind: %q", left)
+	hosts, err := filepath.Glob(filepath.Join(os.TempDir(), "entire-stream*", "hosts", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left)+len(hosts) > 0 {
+		t.Fatalf("left behind: %q %q", left, hosts)
 	}
 	return out.String()
 }

@@ -61,7 +61,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"-h":             {run("-h"), top, topFlags},
 		"help":           {run("help"), top, topFlags},
 		"help pi":        {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
-		"claude -h":      {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "claude:<session-id> --console", "/exit ends", "Ctrl-C stops the running", "/exit ends the session, as Ctrl-D on an empty line does once no", "y/n permissions and Ctrl-C (interrupt) in this terminal, /exit ends it", "Log: .entire/tmp/logs/claude-"}, []string{"console", contextFlag}},
+		"claude -h":      {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "claude:<session-id> --console", "/exit ends", "Ctrl-C stops the running", "/detach, or Ctrl-D on an empty line, detaches: the session keeps", "Ctrl-C (interrupt) and /detach or Ctrl-D (detach; the session keeps running, and claude:<session-id> --console reattaches)", "Log: .entire/tmp/logs/claude-"}, []string{"console", contextFlag}},
 		"pi -h":          {run("pi", "-h"), []string{piUsage, "--continue", logs}, streaming},
 		"codex -h":       {run("codex", "-h"), []string{codexUsage, "resume <session-id>", "resume --last", "saves in its home", logs}, streaming},
 		"opencode -h":    {run("opencode", "-h"), []string{openCodeUsage, "-- --session <session-id>", "-- --continue", ".entire/tmp/opencode/", "Log: .entire/tmp/logs/opencode-"}, streaming},

@@ -143,10 +143,12 @@ func or(s, fallback string) string {
 }
 
 // runConsole is entire stream claude --console: a new session, or the one
-// --resume names (claude:<id> --console), which a new host resumes. In the
-// session host this command starts, it is the host. Where the console
-// can't check who connects to its socket (consoleSupported), it is refused
-// before anything starts.
+// --resume names (claude:<id> --console): when that session's host runs on
+// this machine, this terminal reattaches to it, from any folder; else a new
+// host resumes it. In the session host this command starts, it is the host.
+// Only --console looks for a host: the plain stream never does. Where the
+// console can't check who connects to its socket (consoleSupported), it is
+// refused before anything starts.
 func runConsole(ctx context.Context, o claudeOptions, raw []string, in io.Reader, out, errout io.Writer) error {
 	if err := consoleSupported(); err != nil {
 		return err
@@ -154,9 +156,17 @@ func runConsole(ctx context.Context, o claudeOptions, raw []string, in io.Reader
 	if id, resume, ok := console.IsHost(); ok {
 		return runHost(ctx, o, id, resume)
 	}
-	resume, _, err := consoleArgs(o.args)
+	resume, rest, err := consoleArgs(o.args)
 	if err != nil {
 		return err
+	}
+	if err := refuseExtraArgs(resume, rest, console.HostRunsHere); err != nil {
+		return err
+	}
+	if resume != "" { // its host runs here: reattach, from any folder
+		if attached, err := console.Reattach(ctx, consoleNames, resume, in, out); attached {
+			return err
+		}
 	}
 	if _, _, f := checkClaude(ctx); f != nil {
 		console.PrintFailure(errout, *f, consoleNames)
@@ -185,8 +195,20 @@ func runConsole(ctx context.Context, o claudeOptions, raw []string, in io.Reader
 	return started.Attach(in, out)
 }
 
+// refuseExtraArgs refuses arguments beside a session whose console host
+// runs here (claude:<id> --console --model x): a reattach has nobody to pass
+// them to, and they would be dropped, or start a second Claude on the
+// session.
+func refuseExtraArgs(resume string, rest []string, runsHere func(string) bool) error {
+	if resume == "" || len(rest) == 0 || !runsHere(resume) {
+		return nil
+	}
+	return fmt.Errorf("session %s's console host runs here: reattach with `entire stream claude:%s --console` alone (not with %s)",
+		resume, resume, strings.Join(rest, " "))
+}
+
 // runHost is the session host process of session id: it runs Claude
-// headless and serves the terminal that attaches.
+// headless and serves the terminals that attach.
 func runHost(ctx context.Context, o claudeOptions, id string, resume bool) error {
 	_, rest, err := consoleArgs(o.args)
 	if err != nil {

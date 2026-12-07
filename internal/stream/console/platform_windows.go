@@ -37,3 +37,11 @@ func terminateHost(*os.Process) error                   { return errors.ErrUnsup
 func StartAgent(*exec.Cmd) (<-chan error, error)        { return nil, errNoWindows }
 func StopAgent(p *os.Process) error                     { return p.Kill() } //nolint:wrapcheck // the driver says what failed
 func KillAgent(p *os.Process) error                     { return p.Kill() } //nolint:wrapcheck // as above
+
+func existingRunDir() (string, error) { return "", errNoWindows }
+func socketHeld(string) bool          { return false }
+func nobodyListens(error) bool        { return false }
+func processRunning(int) bool         { return false }
+
+// runWatcher does nothing here: no host runs on Windows yet.
+func runWatcher(string) {}

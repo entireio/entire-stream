@@ -1,9 +1,6 @@
 package console
 
 import (
-	"errors"
-	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,7 +115,7 @@ func TestHandshakeIsEscaped(t *testing.T) {
 	}
 	var out strings.Builder
 	PrintFailure(&out, *f, claudeNames)
-	if want := "running on evil\\u202e^G: end it there with /exit, then try again\n"; out.String() != want {
+	if want := "running on evil\\u202e^G: reattach there with `entire stream claude: --console`\n"; out.String() != want {
 		t.Fatalf("printed %q, want %q", out.String(), want)
 	}
 	if socket, f, end, err := handshakeLine(hsReady+"/run/s.sock", nil); socket != "/run/s.sock" || f != nil || !end || err != nil {
@@ -151,40 +148,5 @@ func TestPrintDeliveryIsEscaped(t *testing.T) {
 	printDelivery(&out, finishExited, path)
 	if want := `claude: \u202eevil \u200b^[[2K` + "\n"; out.String() != want {
 		t.Fatalf("printed %q, want %q", out.String(), want)
-	}
-}
-
-// A host gone without a word (it crashed) leaves the terminal with how to
-// resume the session.
-func TestHostGoneSaysHowToResume(t *testing.T) {
-	t.Parallel()
-	conn, host := net.Pipe()
-	_ = host.Close()
-	in, typed := io.Pipe()
-	defer typed.Close()
-	sig := &terminalSignals{interrupts: make(chan os.Signal), terminated: make(chan os.Signal)}
-	ended, err := runView("claude", testSession, conn, in, io.Discard, sig)
-	if ended || !errors.Is(err, errHostGone) || !strings.Contains(err.Error(), "resume it with `entire stream claude:"+testSession+" --console`") {
-		t.Fatalf("ended %v, %v", ended, err)
-	}
-}
-
-// The delivery line is the log's summary once the host exited, else where
-// to look.
-func TestPrintDelivery(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "run.log")
-	if err := os.WriteFile(path, []byte("older\nstreamed claude:x: 3 events\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var out strings.Builder
-	printDelivery(&out, finishExited, path)
-	if out.String() != "streamed claude:x: 3 events\n" {
-		t.Fatalf("exited: %q", out.String())
-	}
-	out.Reset()
-	printDelivery(&out, finishTimedOut, path)
-	if want := "still sending the session's last events to Entire; see " + path + "\n"; out.String() != want {
-		t.Fatalf("timed out: %q", out.String())
 	}
 }

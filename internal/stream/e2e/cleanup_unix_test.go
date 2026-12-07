@@ -9,8 +9,8 @@ import (
 )
 
 // A test that ends with its command still running leaves no host and no
-// fake claude behind: the rig's cleanup ends the command, and its host,
-// its only terminal gone, ends the session and the fake claude.
+// fake claude behind: the rig's cleanup ends the command, and the per-user
+// folder's cleanup its host (its watcher then stops the fake claude).
 func TestRigCleanupLeavesNoProcess(t *testing.T) {
 	var pid int
 	t.Run("a test that never ends its command", func(t *testing.T) {

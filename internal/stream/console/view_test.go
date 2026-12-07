@@ -183,8 +183,8 @@ func TestViewStatusNamesModesAsThePage(t *testing.T) {
 }
 
 // A prompt of several lines (a paste) shows as the line editor showed it
-// typed, each break a ⏎, live and in the history a terminal that fell
-// behind is shown; never an escaped \n.
+// typed, each break a ⏎, live and in the history a reattached terminal is
+// shown; never an escaped \n.
 func TestViewShowsAPastedPromptAsTyped(t *testing.T) {
 	t.Parallel()
 	r := newViewRig(t)

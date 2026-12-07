@@ -76,9 +76,9 @@ func (r *rig) start(args ...string) *run {
 			return
 		default:
 		}
-		// End it as a person would (SIGTERM: the command leaves, and its
-		// session's host, its terminal gone, ends Claude), then, if it
-		// doesn't end, kill it.
+		// End it as a person would (SIGTERM: the command leaves; its
+		// session's host runs on, and the per-user folder's cleanup stops
+		// it), then, if it doesn't end, kill it.
 		_ = cmd.Process.Signal(syscall.SIGTERM) //nolint:errcheck // it may have just ended
 		select {
 		case err := <-x.done:

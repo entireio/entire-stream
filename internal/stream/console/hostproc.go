@@ -33,9 +33,9 @@ const (
 	hostResumeEnv = "ENTIRE_STREAM_CONSOLE_RESUME"
 )
 
-// The command's waits on its host: for the handshake (its redaction
-// settings, its registration and the agent's start), and for a host it
-// ends to exit.
+// The command's waits on its host: for the handshake (a crash takeover
+// waits up to 45 s for entire-api to mark the old host offline), and for a
+// host it ends to exit.
 const (
 	hostStartWait = 90 * time.Second
 	hostEndWait   = 5 * time.Second
@@ -251,7 +251,7 @@ func (h *StartedHost) Attach(in io.Reader, out io.Writer) error {
 	}
 	h.attached()
 	defer conn.Close()
-	ended, err := runView(h.program, h.session, conn, in, out, sig)
+	ended, err := runView(h.program, h.session, conn, in, out, sig, false)
 	if ended { // Claude, the console and the stream end together
 		printDelivery(out, awaitHost(h.exited, sig.interrupts, hostFinishWait), h.logPath)
 	}
@@ -292,11 +292,13 @@ func notifyTerminal() (sig *terminalSignals, stop func()) {
 }
 
 // runView runs a terminal on conn until the session ends (ended, and the
-// agent's exit status as an *agentrun.ExitCodeError when it failed), its
-// process is told to end (an error naming the signal: the host ends the
-// session, its only terminal gone) or the host is gone (an error saying
-// how to resume the session).
-func runView(program, session string, conn net.Conn, in io.Reader, out io.Writer, sig *terminalSignals) (ended bool, err error) {
+// agent's exit status as an *agentrun.ExitCodeError when it failed), the
+// terminal detaches (nil: the session keeps running), its process is told
+// to end (an error naming the signal: the session keeps running) or the
+// host is gone (an error saying how to resume the session). A reattached
+// terminal whose input (no terminal) ends detaches; the first ends the
+// session.
+func runView(program, session string, conn net.Conn, in io.Reader, out io.Writer, sig *terminalSignals, reattached bool) (ended bool, err error) {
 	var killed atomic.Value // the signal that ended the attach
 	attached := make(chan struct{})
 	defer close(attached)
@@ -308,9 +310,13 @@ func runView(program, session string, conn net.Conn, in io.Reader, out io.Writer
 		case <-attached:
 		}
 	}()
-	code, err := (&view{conn: conn, in: in, out: out, interrupts: sig.interrupts}).run()
+	code, err := (&view{conn: conn, in: in, out: out, interrupts: sig.interrupts, detachAtEOF: reattached}).run()
 	if s, ok := killed.Load().(string); ok {
-		return false, fmt.Errorf("the terminal was ended (%s); its session ends, and `entire stream %s:%s --console` resumes it", s, program, session)
+		return false, fmt.Errorf("the terminal was ended (%s); the session keeps running, and `entire stream %s:%s --console` reattaches", s, program, session)
+	}
+	if errors.Is(err, errDetached) {
+		fmt.Fprintf(out, "Detached: the session keeps running; `entire stream %s:%s --console` reattaches.\n", program, session)
+		return false, nil
 	}
 	if errors.Is(err, errHostGone) {
 		return false, fmt.Errorf("%w; resume it with `entire stream %s:%s --console`", err, program, session)
@@ -508,6 +514,7 @@ func (hs *handshake) write(kind, text string, last bool) {
 
 func (hs *handshake) ready(socket string) { hs.write(hsReady, socket, true) }
 func (hs *handshake) fail(err error)      { hs.write(hsError, err.Error(), true) }
+func (hs *handshake) notice(text string)  { hs.write(hsNotice, text, false) }
 
 func (hs *handshake) refuse(f Failure) {
 	data, err := json.Marshal(f)

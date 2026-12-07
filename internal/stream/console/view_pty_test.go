@@ -126,10 +126,9 @@ func TestViewLongLines(t *testing.T) {
 	}
 }
 
-// Ctrl-D on an empty line ends the input, after a Ctrl-C too: the session
-// ends once no turn runs. On a line being typed it deletes the key under
-// the cursor.
-func TestViewCtrlDEndsTheInput(t *testing.T) {
+// Ctrl-D on an empty line detaches, after a Ctrl-C too; on a line being
+// typed it deletes the key under the cursor.
+func TestViewCtrlDDetaches(t *testing.T) {
 	r, master := newPtyViewRig(t)
 	typeKeys(t, master, "\x03")
 	if m := r.next(); m.Type != msgInterrupt {
@@ -140,13 +139,12 @@ func TestViewCtrlDEndsTheInput(t *testing.T) {
 		t.Fatalf("Ctrl-D on a line, then Enter, sent %+v", m)
 	}
 	typeKeys(t, master, "\x04")
-	if m := r.next(); m.Type != msgEndWhenIdle {
+	if m := r.next(); m.Type != msgDetach {
 		t.Fatalf("Ctrl-D on an empty line sent %+v", m)
 	}
-	r.out.waitFor(t, noticeInputEnded)
 }
 
-// As the view ends (the session ended here), the editor's "> " and the line left
+// As the view ends (detached here), the editor's "> " and the line left
 // typed go, every row of it, even one wider than the terminal with the
 // cursor moved back to its first row: what the command prints next
 // starts on a clean line, at its first column.
@@ -173,7 +171,7 @@ func TestViewEndsOnACleanLine(t *testing.T) {
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
-			r.say(wireMsg{Type: msgEnded}, "")
+			r.say(wireMsg{Type: msgDetached}, "")
 			<-r.done
 			s, row, col := screenOf(r.out.String(), ptyWidth)
 			if col != 0 {

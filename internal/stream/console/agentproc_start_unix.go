@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix && !linux
 
 package console
 
@@ -7,9 +7,9 @@ import (
 	"syscall"
 )
 
-// StartAgent starts the console's agent in a process group of its own and
-// returns its Wait's result once it exits; what it left in its group
-// (background shells) is stopped then.
+// StartAgent starts the console's agent in a process group of its own, with
+// its watcher, and returns its Wait's result once it exits; what it left in
+// its group (background shells) is stopped then.
 func StartAgent(cmd *exec.Cmd) (<-chan error, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -18,6 +18,7 @@ func StartAgent(cmd *exec.Cmd) (<-chan error, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err //nolint:wrapcheck // the driver says what failed to start
 	}
+	startWatcher(cmd.Process.Pid)
 	exited := make(chan error, 1)
 	go func() {
 		err := cmd.Wait()

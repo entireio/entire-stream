@@ -54,6 +54,9 @@ func (h *host) turnStarted() {
 		body["permission_mode"] = h.mode
 	}
 	h.event("turn.start", body)
+	if h.cfg.OnTurn != nil {
+		h.cfg.OnTurn(true)
+	}
 }
 
 func (h *host) turnEnded(reason TurnReason) {
@@ -66,6 +69,9 @@ func (h *host) turnEnded(reason TurnReason) {
 		h.event("turn.end", body)
 		if reason == TurnInterrupted {
 			h.notice(noticeInterrupted)
+		}
+		if h.cfg.OnTurn != nil {
+			h.cfg.OnTurn(false)
 		}
 	}
 	h.phase, h.turnID, h.interruptBy = phaseIdle, "", ""

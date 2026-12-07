@@ -49,7 +49,7 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, `stream/console` (a console host's watcher), the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra`; Claude's also `stream/console` (`--console`, its `Driver`: the console knows no agent and is no agent's command, so this is not one agent's command importing another's) | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
@@ -698,14 +698,17 @@ session is ended only when `end` is closed, after a last export.
 **Does:** `entire stream claude --console`, the one exception to passive
 observation: the agent runs headless under a session host, a process of
 its own (this binary again) that drives it (prompts, permission answers,
-interrupts), shows it on the terminal attached to its per-user socket,
+interrupts), shows it on every terminal attached to its per-user socket,
 streams its transcript as the passive command does, and reports it to
 entire-api's host routes for the session's page (read-only in trail A).
 
 **Interface:** `Driver` (`Start`, `Prompt`, `Interrupt`, `Answer`, `End`,
 `Done`, `Exit`) and its `Report`s, which an agent's command implements
 over its agent package (`internal/stream/claude` over `internal/claude`'s
-`Headless`); `IsHost`, `StartHost` (+ `StartedHost.Attach`), `RunHost`,
+`Headless`); `IsHost`, `StartHost` (+ `StartedHost.Attach`), `RunHost`, `Reattach`
+(`claude:<id> --console` when the session's host runs on this machine;
+only `--console` calls it, the plain stream never looks for a host),
+`HostRunsHere` (`list`'s STREAMER `console`, read only),
 `StartAgent`/`StopAgent`/`KillAgent` (the agent's process), `Failure` and
 `PrintFailure` (the catalogue's six kinds), `StartNotice`.
 

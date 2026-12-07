@@ -171,13 +171,16 @@ and you drive it from this terminal. The session streams live as usual.
 ```sh
 entire stream claude --console                    # start a session; arguments after -- go to Claude
 entire stream claude --console -- --model haiku
-entire stream claude:<session-id> --console       # resume it under a new host
+entire stream claude:<session-id> --console       # reattach, or resume it under a new host
 ```
 
 - Type prompts and slash commands as in Claude Code. Ctrl-C stops the
   running turn; `/exit` ends Claude, the host and the stream together.
-  Ctrl-D on an empty line ends the session once no turn runs, and closing
-  the terminal ends it at once; `claude:<session-id> --console` resumes it.
+- `/detach`, or Ctrl-D on an empty line, detaches: the session keeps
+  running. `claude:<session-id> --console` reattaches when its host runs on
+  this machine, and otherwise starts a new host that resumes the session.
+  Several terminals may attach; `list` shows the session's `STREAMER` as
+  `console`.
 - Permissions are Claude's own: its permission mode and settings (and flags
   after `--`) decide what it asks. Answer `y` or `n` in the terminal (`y 2`
   names one of several); the first answer wins.
@@ -193,6 +196,7 @@ entire stream claude:<session-id> --console       # resume it under a new host
   `$XDG_RUNTIME_DIR/entire-stream` when set, else `entire-stream-<uid>` in
   the temp folder), and only processes running as you are let in: any
   program running as you can reach it, as it could run Claude itself.
+  While a turn runs it keeps the machine from idle-sleeping.
 - `/clear`, `/new` and `/reset` are refused: the console doesn't follow a
   new conversation yet. Exit and start a new console.
 

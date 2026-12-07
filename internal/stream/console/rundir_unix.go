@@ -18,13 +18,21 @@ import (
 // <temp>/entire-stream-<uid>, created 0700 if missing. One that is a link,
 // another user's, or open to others is refused (someone else may have made
 // it in a shared /tmp).
-func runDir() (string, error) {
+func runDir() (string, error) { return openRunDir(true) }
+
+// existingRunDir is runDir without creating it (an fs.ErrNotExist when it
+// is missing): a lookup writes nothing.
+func existingRunDir() (string, error) { return openRunDir(false) }
+
+func openRunDir(create bool) (string, error) {
 	dir := filepath.Join(os.TempDir(), fmt.Sprintf("entire-stream-%d", os.Getuid()))
 	if x := os.Getenv("XDG_RUNTIME_DIR"); runtime.GOOS == "linux" && x != "" {
 		dir = filepath.Join(x, "entire-stream")
 	}
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) { //nolint:gosec // the user's own temp or runtime folder, checked below
-		return "", fmt.Errorf("create %s: %w", dir, err)
+	if create {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) { //nolint:gosec // the user's own temp or runtime folder, checked below
+			return "", fmt.Errorf("create %s: %w", dir, err)
+		}
 	}
 	info, err := os.Lstat(dir) //nolint:gosec // as above
 	if err != nil {

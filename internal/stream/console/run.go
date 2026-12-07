@@ -42,6 +42,17 @@ type RunConfig struct {
 	StartPipe io.Reader
 }
 
+// How often a host retries the socket of a session whose previous host is
+// finishing, and what it tells the terminal meanwhile.
+const (
+	socketRetryEvery   = 250 * time.Millisecond
+	noticePreviousHost = "waiting for the session's previous host to finish"
+)
+
+// startMargin is what a host leaves of the command's hostStartWait for
+// starting the agent after a takeover.
+const startMargin = 10 * time.Second
+
 // firstRegisterWait bounds the registration before the agent starts.
 const firstRegisterWait = 20 * time.Second
 
@@ -60,6 +71,7 @@ func RunHost(ctx context.Context, c RunConfig) error {
 		go watchStartPipe(c.StartPipe, signals)
 	}
 	hs := &handshake{w: c.Handshake}
+	logPath, _ := agentrun.RunLog(c.Project.Repo, c.Program, c.SessionID) //nolint:errcheck // only for the registry's entry; the host's stderr already goes there
 	defer hs.fail(errors.New("the session host ended before it was ready"))
 	machine := machineName()
 	fail := func(f Failure) error {
@@ -77,9 +89,21 @@ func RunHost(ctx context.Context, c RunConfig) error {
 		hs.fail(err)
 		return err
 	}
+	started := time.Now()
+	ranHere := hostRanHere(c.SessionID) // read before listen removes a stale socket
 	ln, socket, release, err := listen(ctx, c.SessionID)
-	if errors.Is(err, errSocketHeld) { // its host runs here
-		return fail(Failure{Kind: FailAlreadyRunning, Machine: machine})
+	if errors.Is(err, errSocketHeld) {
+		if answers(ctx, socket) { // its host runs here
+			return fail(Failure{Kind: FailAlreadyRunning, Machine: machine})
+		}
+		ranHere = true
+		// Not answering: a host whose session just ended still holds its
+		// lock until its last calls went out (resuming right after /exit).
+		ln, socket, release, err = listenWhenFree(ctx, c.SessionID, hostFinishWait, socketRetryEvery,
+			func() { hs.notice(noticePreviousHost) })
+		if errors.Is(err, errSocketHeld) {
+			err = fmt.Errorf("%w, but doesn't answer: stop that host, then try again", err)
+		}
 	}
 	if err != nil {
 		hs.fail(err)
@@ -87,6 +111,13 @@ func RunHost(ctx context.Context, c RunConfig) error {
 	}
 	defer release()
 	defer ln.Close()
+	if err := registerHost(hostEntry{Session: c.SessionID, Program: c.Program, Checkout: c.Project.Repo, Socket: socket,
+		PID: os.Getpid(), Machine: machine, Started: started, Log: logPath}); err != nil {
+		hs.fail(err)
+		return err
+	}
+	claimed := false
+	defer func() { leaveRegistry(c.SessionID, ranHere && !claimed) }()
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -133,7 +164,9 @@ func RunHost(ctx context.Context, c RunConfig) error {
 	defer client.Close()
 
 	reg := livestream.HostRegister{HostID: hostID, Machine: sentMachine(machine), Agent: &livestream.HostAgent{Name: c.AgentName, Version: redactCut(c.AgentVersion, 128)}}
-	registered, f, err := firstRegister(ctx, client, c.SessionID, reg)
+	registered, f, err := claimSession(ctx, client, realClock{}, func(n int) time.Duration { return client.RetryDelay(n, 0) },
+		started.Add(hostStartWait-startMargin), c.SessionID, reg, ranHere, hs.notice)
+	claimed = f == nil && err == nil
 	switch {
 	case f != nil:
 		return fail(*f)
@@ -148,9 +181,11 @@ func RunHost(ctx context.Context, c RunConfig) error {
 		hs.fail(err)
 		return err
 	}
+	awake := newKeepAwake(c.Agent, c.Status.Line)
+	defer awake.close()
 	h := newHost(ctx, hostConfig{Names: c.Names, AgentName: c.AgentName, AgentVersion: c.AgentVersion, SessionID: c.SessionID, HostID: hostID, Machine: machine,
 		Driver: c.Driver, API: client, Clock: realClock{}, Delay: client.RetryDelay, Refuse: c.Refuse, Log: c.Status.Line,
-		Registered: registered, EndWhenAlone: true, Checkout: c.Project.Repo})
+		Registered: registered, OnTurn: awake.set, Checkout: c.Project.Repo})
 	running.Store(h)
 	queueCtx, stopQueue := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopQueue()
