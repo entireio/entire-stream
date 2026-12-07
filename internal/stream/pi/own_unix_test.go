@@ -179,3 +179,21 @@ func TestPiRunByPiNamingASessionOfAnotherFolderIsRefused(t *testing.T) {
 		t.Fatalf("streamed %v", ids)
 	}
 }
+
+// The background run's path taken directly, ENTIRE_STREAM_OWN set by hand
+// (as a prompt injection could have the agent do), is refused in a clone
+// that didn't opt in, and nothing streams.
+func TestPiHandOffSetByHandInACloneThatDidntOptIn(t *testing.T) {
+	repo, _, in := ownPiEnv(t)
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "config", "--local", "--unset", agentrun.OptInKey).CombinedOutput(); err != nil {
+		t.Fatalf("unset: %v\n%s", err, out)
+	}
+	t.Setenv("ENTIRE_STREAM_OWN", "1:"+streamtest.FakePiID)
+	out, code := openPiWindow(t).result(t)
+	if code != "1" || !strings.Contains(out, "only in a clone you opted in") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}

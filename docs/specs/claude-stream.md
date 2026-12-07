@@ -1371,7 +1371,7 @@ count; the command's own marker wins. Every agent command checks, Droid's
 and Cursor's too, and StreamOwn's background run is never refused.
 
 Run through an Entire CLI that drops the agents' markers from a plugin's
-environment (before cli#3284, which forwards them), no marker arrives:
+environment (before cli/1913, which forwards them), no marker arrives:
 with `ENTIRE_CLI_VERSION` set, stdin not a terminal (an agent's tool, not a
 person typing) and an agent the nearest ancestor, the command is refused
 the same way, saying to update the CLI or to quit and resume the session
@@ -1413,7 +1413,10 @@ what it needs of the environment (`ownEnvOf`: `PATH`, `HOME` and the
 user's basics, locale, proxies, `ENTIRE_*`, `XDG_*` and the agent's home,
 `OwnConfig.Keep`; not the agent's markers nor anything else, credentials
 among it), and a pipe on fd 3. That background run (`HandedOff`, `FollowingOwn`, which
-unsets the variable and keeps the pipe from its children) locates the
+unsets the variable and keeps the pipe from its children) checks again what
+StreamOwn checked (the opt-in, `RequireOptIn`, and the agent's own checks:
+Claude's record of the window), as anything can set `ENTIRE_STREAM_OWN`
+(a prompt injection could have the agent do it by hand), then locates the
 session, claims it and checks the credentials (`StartStreaming`), then
 writes `ok <live link line>` or `error <why>` to the pipe. The agent's
 command prints `Streaming this <Agent> session (<id>) to Entire: <link>`

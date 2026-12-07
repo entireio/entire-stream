@@ -51,7 +51,7 @@ func TestAnotherAgentsRunIsRefused(t *testing.T) {
 }
 
 // Claude runs `entire stream claude` through an Entire CLI that drops its
-// markers (before cli#3284): refused, saying to update the CLI, and no
+// markers (before cli/1913): refused, saying to update the CLI, and no
 // claude is launched in Claude's tool.
 func TestAnAgentsRunThroughAnOlderCLIIsRefused(t *testing.T) {
 	out, code := agentRun(t, "claude", map[string]string{"ENTIRE_CLI_VERSION": "0.13.6"}, "claude")

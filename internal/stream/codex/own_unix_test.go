@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -197,4 +198,22 @@ func TestCodexRunByCodexTwiceSignalledAndResumed(t *testing.T) {
 		_, streamed := agentrun.StreamedBy(repo, ownCodexID)
 		return !streamed
 	})
+}
+
+// The background run's path taken directly, ENTIRE_STREAM_OWN set by hand
+// (as a prompt injection could have the agent do), is refused in a clone
+// that didn't opt in, and nothing streams.
+func TestCodexHandOffSetByHandInACloneThatDidntOptIn(t *testing.T) {
+	repo, in := ownCodexEnv(t)
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "config", "--local", "--unset", agentrun.OptInKey).CombinedOutput(); err != nil {
+		t.Fatalf("unset: %v\n%s", err, out)
+	}
+	t.Setenv("ENTIRE_STREAM_OWN", strconv.Itoa(os.Getpid())+":"+ownCodexID)
+	out, err := runAsCodex(t, repo)
+	if err == nil || !strings.Contains(out, "only in a clone you opted in") {
+		t.Fatalf("err = %v, printed %q", err, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
 }

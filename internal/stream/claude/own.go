@@ -88,6 +88,14 @@ func runOwn(ctx context.Context, o claudeOptions, own agentrun.Own, errout io.Wr
 	if err != nil {
 		return fail(err)
 	}
+	// Again here, as anything can set ENTIRE_STREAM_OWN: the opt-in, and
+	// Claude's record of the window it names.
+	if err := agentrun.RequireOptIn(ctx, project.Repo, "Claude", claudeBinName, own.SessionID); err != nil {
+		return fail(err)
+	}
+	if err := checkWindow(home, own); err != nil {
+		return fail(err)
+	}
 	status := agentrun.NewStatus(errout, "Claude", claudeBinName, "")
 	cfg := agent.Config{Repo: project.Repo, ClaudeHome: home, Report: status.Line}
 	session, err := agent.Locate(cfg, own.SessionID)

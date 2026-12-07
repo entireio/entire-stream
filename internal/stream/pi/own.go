@@ -93,6 +93,10 @@ func runOwn(ctx context.Context, o piOptions, own agentrun.Own, errout io.Writer
 	if err != nil {
 		return fail(err)
 	}
+	// Again here, as anything can set ENTIRE_STREAM_OWN.
+	if err := agentrun.RequireOptIn(ctx, project.Repo, agent.AgentName, piBinName, own.SessionID); err != nil {
+		return fail(err)
+	}
 	session, err := agent.Locate(cfg, own.SessionID)
 	if err != nil {
 		return fail(fmt.Errorf("the Pi session to stream: %w", err))
