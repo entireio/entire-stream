@@ -1,0 +1,23 @@
+can you send me link?
+
+---
+
+the security and risk on this just worries me. https://entire.com/gh/entireio/-/trails/3074/changes/entire-stream/82 have you done testing with multiple agents ?
+
+---
+
+<task-notification>
+<task-id>b0e5rv0hz</task-id>
+<tool-use-id>toolu_01JxYfEayF28raNuWn6gYCZe</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream-fixes/c9db753e-f936-4056-9afe-90a5e29a508a/tasks/b0e5rv0hz.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for 1/3's CI and monitors" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+but that's not the feature
+
+---
+
+yes and then i want to test these cahnges too
