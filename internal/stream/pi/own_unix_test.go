@@ -100,6 +100,7 @@ func ownPiEnv(t *testing.T) (repo, file string, in *streamtest.Ingest) {
 	}
 	in, api := streamtest.NewIngest(t)
 	streamtest.LiveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home"))
+	streamtest.ViaLogin(t) // an agent's own session takes no target override
 	streamtest.OptIn(t, dir)
 	home := filepath.Join(t.TempDir(), "pi-home")
 	t.Setenv(streamtest.PiHomeEnv, home)
