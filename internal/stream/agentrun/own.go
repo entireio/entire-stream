@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -231,6 +230,9 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 	if err := RequireOptIn(ctx, c.Repo, c.Agent, c.Program, c.SessionID); err != nil {
 		return err
 	}
+	if targetOverridden(os.Environ()) {
+		return errTargetOverridden
+	}
 	if h, ok := StreamedBy(c.Repo, c.SessionID); ok {
 		fmt.Fprintf(c.Out, "This %s session (%s) is already streaming to Entire (%s, pid %d).\n", c.Agent, c.SessionID, h.Command, h.PID)
 		return nil
@@ -315,12 +317,11 @@ func readLine(r *os.File, timeout time.Duration) (string, error) {
 
 // ownEnvOf is the background run's environment from env: ownEnvNames,
 // ownEnvPrefixes and keep, without ownEnv, nor the stream target's
-// overrides unless they target this machine (remoteTarget).
+// overrides (targetOverridden).
 func ownEnvOf(env, keep []string) []string {
-	remote := remoteTarget(env)
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		if name == ownEnv || (remote && (name == APIEnv || name == repoIDEnv)) {
+		if name == ownEnv || name == APIEnv || name == repoIDEnv {
 			return true
 		}
 		if slices.Contains(ownEnvNames, name) || slices.Contains(keep, name) {
@@ -335,37 +336,21 @@ func ownEnvOf(env, keep []string) []string {
 	})
 }
 
-// remoteTarget reports whether env overrides the stream's target
-// (ENTIRE_STREAM_API, ENTIRE_STREAM_REPO_ID: for local development) other
-// than to this machine: a server override that isn't local, or a repo
-// override without a local server override (it would send the session to
-// another repository on the server the CLI is logged in to). An agent's own
-// session never streams there: anything that can have the agent run a
-// command could otherwise send the session, and the token, where it
-// chooses. It streams to the server and repository the CLI resolves, or to
-// a local server under development.
-func remoteTarget(env []string) bool {
-	var api, repo string
-	for _, kv := range env {
-		switch name, value, _ := strings.Cut(kv, "="); name {
-		case APIEnv:
-			api = value
-		case repoIDEnv:
-			repo = value
-		}
-	}
-	if api == "" {
-		return repo != ""
-	}
-	u, err := url.Parse(api)
-	if err != nil {
-		return true
-	}
-	switch u.Hostname() {
-	case "localhost", "127.0.0.1", "::1":
-		return false
-	}
-	return true
+// errTargetOverridden refuses an agent's own session a target override.
+var errTargetOverridden = fmt.Errorf("an agent's own session streams only to the server and repository the Entire CLI resolves (your login), not %s's or %s's: unset them, or log in to the server you want (entire login)", APIEnv, repoIDEnv)
+
+// targetOverridden reports whether env overrides the stream's target
+// (ENTIRE_STREAM_API, ENTIRE_STREAM_REPO_ID: for developing stream
+// itself). An agent's own session never takes them, not even a local
+// server: anything that can have the agent run a command could otherwise
+// send the session, and the token, where it chooses, a listener on this
+// machine included. It streams to the server and repository the CLI
+// resolves, as the user's login says.
+func targetOverridden(env []string) bool {
+	return slices.ContainsFunc(env, func(kv string) bool {
+		name, value, _ := strings.Cut(kv, "=")
+		return (name == APIEnv || name == repoIDEnv) && value != ""
+	})
 }
 
 // FollowingOwn is the session StreamOwn handed to this run: ok is false for
@@ -394,7 +379,7 @@ func FollowingOwn() (own Own, ok bool, err error) {
 // HandedOff runs run for the session StreamOwn handed to this run, and
 // reports whether there was one. Anything can set ENTIRE_STREAM_OWN, so it
 // checks again what StreamOwn did that the hand-off carries: the window is
-// still the same process, and the target no other machine's (the agent's
+// still the same process, and the target not overridden (the agent's
 // own checks, the opt-in among them, are run's). A hand-off that can't be
 // read, or a check that fails, goes back to StreamOwn (OwnReady) and is
 // returned.
@@ -406,8 +391,8 @@ func HandedOff(ctx context.Context, run func(Own) error) (bool, error) {
 	if err == nil && !sameStart(ctx, own) {
 		err = fmt.Errorf("the agent's window (pid %d) is no longer the process that asked", own.AgentPID)
 	}
-	if err == nil && remoteTarget(os.Environ()) {
-		err = fmt.Errorf("an agent's own session streams only to the server and repository the Entire CLI resolves, not %s's or %s's", APIEnv, repoIDEnv)
+	if err == nil && targetOverridden(os.Environ()) {
+		err = errTargetOverridden
 	}
 	if err != nil {
 		OwnReady("", err)
