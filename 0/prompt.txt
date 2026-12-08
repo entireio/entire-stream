@@ -1,0 +1,27 @@
+have you already done this test yourself?
+
+---
+
+do a live pass on these exact builds against the local ingest first
+
+---
+
+<task-notification>
+<task-id>bulgq6gm8</task-id>
+<tool-use-id>toolu_01BFYeRFPvAqKV4P3YAQXHDz</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream-fixes/c9db753e-f936-4056-9afe-90a5e29a508a/tasks/bulgq6gm8.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI on the three PRs" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+how about pi?
+
+---
+
+I still need your answer on the CLAUDE.md/AGENTS.md line that would let agents find entire stream <agent> when you ask in plain words. - yes do this
+
+---
+
+sure, try the opencode and pi fix then we'll test
