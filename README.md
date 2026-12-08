@@ -153,8 +153,9 @@ a teammate's live session edited. `--remove` takes it all out.
 `list --live` shows each session's intent in its TASK column when its agent
 records one, else the session's first prompt, and the guide has agents
 compare the same. A session has an intent only if its repo sets
-`"session_intent": true` in `.entire/settings.json`; the agent then records
-the goal as it works.
+`"session_intent": true` in `.entire/settings.json`; Claude Code, Codex and
+Pi then record the goal as they work. OpenCode, Cursor and Droid sessions
+don't record one yet and show their first prompt.
 
 Once the guide is in place, you can ask in plain language:
 
