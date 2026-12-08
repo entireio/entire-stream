@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -125,5 +126,37 @@ func TestExportConvertsAsTheAdapterFolds(t *testing.T) {
 	plain := []byte(userLine("/repo", "s-plain"))
 	if got := Export(plain); !bytes.Equal(got, plain) {
 		t.Errorf("Export changed a transcript without queued prompts: %s", got)
+	}
+}
+
+// TestQueuedArrayPromptKeepsOnlyTextAndImages: a prompt of content blocks
+// (seen for pasted text) becomes a user message of those blocks; a block
+// a typed prompt can't hold, like a tool_result naming another tool call,
+// is dropped, and a prompt left with none stays an attachment.
+func TestQueuedArrayPromptKeepsOnlyTextAndImages(t *testing.T) {
+	t.Parallel()
+	attach := func(prompt string) []byte {
+		return []byte(`{"type":"attachment","uuid":"q-a","timestamp":"2026-01-02T10:00:03.000Z","attachment":{"type":"queued_command","commandMode":"prompt","prompt":` + prompt + `}}` + "\n")
+	}
+	got := queuedAsUser(attach(`[{"type":"text","text":"pasted"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}},{"type":"tool_result","tool_use_id":"t2","content":"FAKE"}]`))
+	var e userEntry
+	if err := json.Unmarshal(got, &e); err != nil || e.Type != transcript.TypeUser {
+		t.Fatalf("not a user entry: %s (%v)", got, err)
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(e.Message.Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Type != "text" || blocks[1].Type != "image" {
+		t.Fatalf("blocks = %s, want text then image only", e.Message.Content)
+	}
+	if bytes.Contains(got, []byte("FAKE")) {
+		t.Fatalf("a tool_result block came through: %s", got)
+	}
+	only := attach(`[{"type":"tool_result","tool_use_id":"t2","content":"FAKE"}]`)
+	if got := queuedAsUser(only); !bytes.Equal(got, only) {
+		t.Fatalf("a prompt of no text or image became %s", got)
 	}
 }

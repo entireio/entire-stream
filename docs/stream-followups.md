@@ -1290,9 +1290,11 @@ Edge cases, checks and tidying.
     `!` bash mode, if it is queued as a `queued_command` too) are prompts.
     Why: `Convert` drops these prompts for checkpoints as well, so a
     checkpoint's transcript shows the answer without its prompt; the
-    stream reads them only because its adapter wraps the CLI's. Only the
-    2.1.337 shape is known (one live sample); an agent contract test that
-    types mid-turn into the real `claude` would catch a change of shape.
+    stream reads them only because its adapter wraps the CLI's. The shape
+    has held from 2.1.295 to 2.1.339 (a review scan of 174 such prompts
+    across 18 versions, string and text-block prompts, none in subagent
+    files); an agent contract test that types mid-turn into the real
+    `claude` would catch a change of shape.
     Where: the CLI's `transcript/jsonl_records.go` and `compact.go`; here
     `internal/claude/queued.go`, `tools/stream-replay` (`agents`), and
     `internal/agentcontract`.

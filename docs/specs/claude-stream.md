@@ -820,7 +820,7 @@ so a session is found and checked without hooks.
   stops every stream: it stays open for a resume. A nil `end` never closes.
 - Adapter: `claude.NewAdapter()`, the CLI's `transcript.NewClaudeAdapter()`
   with one change (`queued.go`): a prompt the user typed while Claude was
-  mid-turn is a user message where Claude took it. Claude Code (2.1.337)
+  mid-turn is a user message where Claude took it. Claude Code (2.1.295 on)
   absorbs such a prompt into the running turn and writes no user entry for
   it, only an attachment line after the tool result it reached Claude with:
   `{"type":"attachment","uuid":…,"timestamp":…,"attachment":{"type":
@@ -830,7 +830,10 @@ so a session is found and checked without hooks.
   no prompt before it. The adapter reads that line as the user entry
   `{"type":"user","uuid":…,"timestamp":…,"message":{"role":"user",
   "content":<prompt>}}` (still one line, so the line-derived keys after it
-  don't change; the time is when the prompt was typed). A `queued_command`
+  don't change; the time is when the prompt was typed). A prompt of
+  content blocks (pasted text) keeps only its text and image blocks, so it
+  can't add, say, a tool result to another tool call; one with none left
+  is dropped as before. A `queued_command`
   of another `commandMode` (a task notification, which no one typed) is
   still dropped; a prompt Claude takes as its own turn is a user entry
   already. `claude.Export` makes the same change to a whole transcript, so

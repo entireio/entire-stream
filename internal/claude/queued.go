@@ -95,7 +95,7 @@ type userEntry struct {
 // queuedAsUser returns line, or, when it is a prompt the user typed while
 // Claude was mid-turn, a user entry holding that prompt, on one line.
 //
-// Claude Code (2.1.337) absorbs such a prompt into the running turn: it
+// Claude Code (2.1.295 to at least 2.1.339) absorbs such a prompt into the running turn: it
 // writes no user entry for it, only an attachment
 // {"type":"attachment","attachment":{"type":"queued_command","prompt":…,
 // "commandMode":"prompt",…}} after the tool result it reached Claude with
@@ -107,7 +107,8 @@ type userEntry struct {
 // no such attachment.
 //
 // The entry keeps the line's uuid and timestamp (when the prompt was
-// typed); the prompt, a string or content blocks, is its content. A
+// typed); the prompt, a string or text and image blocks (others are
+// dropped), is its content. A
 // prompt's line is still one line, so the line-derived keys of the lines
 // after it don't change.
 func queuedAsUser(line []byte) []byte {
@@ -123,6 +124,11 @@ func queuedAsUser(line []byte) []byte {
 	if len(p) == 0 || (p[0] != '"' && p[0] != '[') {
 		return line
 	}
+	if p[0] == '[' {
+		if p = typedBlocks(p); p == nil {
+			return line
+		}
+	}
 	u := userEntry{Type: transcript.TypeUser, UUID: e.UUID, Timestamp: e.Timestamp}
 	u.Message.Role = transcript.TypeUser
 	u.Message.Content = p
@@ -134,4 +140,31 @@ func queuedAsUser(line []byte) []byte {
 		b = append(b, '\n')
 	}
 	return b
+}
+
+// typedBlocks keeps the blocks a typed prompt can hold, text and images,
+// so a queued prompt can't add, say, a tool_result to another tool call.
+// It returns nil when none are left or the blocks don't parse.
+func typedBlocks(p []byte) []byte {
+	var blocks []json.RawMessage
+	if json.Unmarshal(p, &blocks) != nil {
+		return nil
+	}
+	kept := blocks[:0]
+	for _, b := range blocks {
+		var k struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(b, &k) == nil && (k.Type == "text" || k.Type == "image") {
+			kept = append(kept, b)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(kept)
+	if err != nil {
+		return nil
+	}
+	return out
 }
