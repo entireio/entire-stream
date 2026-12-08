@@ -1389,14 +1389,16 @@ and the user's basics, locale, proxies and TLS certificates, `ENTIRE_*`,
 That background run (`HandedOff`) checks again, as anything can set
 `ENTIRE_STREAM_OWN` (a prompt injection could have the agent do it by
 hand): the window is still the process that asked (its start), the
-stream's target isn't overridden to another machine, the opt-in, and the
-agent's own checks (Claude's record). An agent's own session streams only
-to the server and repository the Entire CLI resolves: `ENTIRE_STREAM_API`
-and `ENTIRE_STREAM_REPO_ID` (local development overrides) reach the
-background run only with a server override to this machine, and a hand-off
-with any other (a remote server, or a repository on the CLI's own server)
-is refused, so nothing an agent runs can send the session, and the token,
-to another server or repository. It then locates the session, claims it and checks the
+stream's target isn't overridden, the opt-in, and the agent's own checks
+(Claude's record). An agent's own session streams only to the server and
+repository the Entire CLI's login resolves: `ENTIRE_STREAM_API` and
+`ENTIRE_STREAM_REPO_ID` (overrides for developing stream itself) are
+refused when the agent asks, never reach the background run, and refuse a
+hand-off that carries them, a server on this machine included, so nothing
+an agent runs can send the session, and the token, to another server or
+repository, or to a listener of its own. To stream an asked-for session to
+a local entire-api, log in to it (`entire login`, `--context`). It then
+locates the session, claims it and checks the
 credentials (`StartStreaming`), and writes `ok <live link line>` or `error
 <why>` to the pipe. The agent's command prints `Streaming this <Agent>
 session (<id>) to Entire: <link>` and `It closes when <program> quits. To
@@ -1435,7 +1437,8 @@ Entire, as a launch's does. Such a session can't carry downstream messages
 What these checks guard against, and what they don't. They stop an agent
 talked into running `entire stream claude` (a prompt injection in a file
 it reads) from streaming where its user didn't opt in, from an unattended
-session, to another server, or past the window that asked; the guide tells
+session, to another server or a listener on this machine, or past the
+window that asked; the guide tells
 the agent to do it only when the user asks, and the agent's permission
 prompt for shell commands applies as for any command. In a clone that opted
 in, an injected ask in an attended session does stream (to the user's own

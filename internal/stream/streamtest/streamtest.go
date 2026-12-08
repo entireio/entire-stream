@@ -82,19 +82,25 @@ func Script(t *testing.T, name, body string) string {
 }
 
 // fakeEntire prints a token for `entire [--context X] auth token`.
-func fakeEntire(t *testing.T) string {
+func fakeEntire(t *testing.T, api string) string {
 	t.Helper()
-	return Script(t, "entire", `for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2`+"\n")
+	return Script(t, "entire", `for a in "$@"; do
+	[ "$a" = token ] && { echo tok-SECRET-123; exit 0; }
+	[ "$a" = view ] && { echo '{"repoId":"`+repoID+`","apiUrl":"`+api+`"}'; exit 0; }
+done
+echo "unexpected $*" >&2; exit 2
+`)
 }
 
 // LiveEnv is the environment `entire stream` runs in: the current folder is
 // dir, a fake entire and fakeClaude (unless "") are first on PATH, Claude's
 // home is home (and Droid's, Codex's and OpenCode's data folder are inside it), Cursor's environment is cleared,
 // and the stream goes to api, as ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID
-// say. Tests using it don't run in parallel.
+// say and the fake entire's login resolves too (ViaLogin). Tests using it
+// don't run in parallel.
 func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Helper()
-	path := filepath.Dir(fakeEntire(t))
+	path := filepath.Dir(fakeEntire(t, api))
 	if fakeClaude != "" {
 		path = filepath.Dir(fakeClaude) + string(os.PathListSeparator) + path
 	}
@@ -115,6 +121,15 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, repoID)
 	t.Chdir(dir)
+}
+
+// ViaLogin clears LiveEnv's target overrides: the stream goes to api as the
+// fake entire's login resolves it (entire repo view), the one target an
+// agent's own session streams to.
+func ViaLogin(t *testing.T) {
+	t.Helper()
+	t.Setenv(apiEnv, "")
+	t.Setenv(repoIDEnv, "")
 }
 
 // SyncBuffer is one buffer shared by stdout and stderr, so their order is
