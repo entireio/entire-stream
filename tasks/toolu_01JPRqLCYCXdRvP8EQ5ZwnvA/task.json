@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01JPRqLCYCXdRvP8EQ5ZwnvA",
+  "agent_id": "aad8c54eabc0660f4",
+  "task_description": "Droid contract test: show error, adapt",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 281667,
+    "cache_read_tokens": 2140736,
+    "output_tokens": 11338,
+    "api_call_count": 24
+  },
+  "started_at": "2026-12-07T19:57:44.497001-08:00",
+  "completed_at": "2026-12-07T22:23:05.04327-08:00"
+}
