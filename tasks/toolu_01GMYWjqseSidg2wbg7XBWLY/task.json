@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01GMYWjqseSidg2wbg7XBWLY",
+  "agent_id": "a7e4b4d28abe6a9b5",
+  "task_description": "Stream stack: merge main, lows, evidence",
+  "token_usage": {
+    "input_tokens": 160,
+    "cache_creation_tokens": 150877,
+    "cache_read_tokens": 9592462,
+    "output_tokens": 38465,
+    "api_call_count": 79
+  },
+  "started_at": "2026-12-07T22:30:48.528745-08:00",
+  "completed_at": "2026-12-07T22:54:51.323742-08:00"
+}
