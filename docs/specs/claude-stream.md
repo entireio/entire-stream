@@ -728,7 +728,8 @@ Shell out to the `entire` binary on `PATH`, with `entire stream`'s `--context`
   which entire-api refuses there with `400 repo_group_id_required`). `repo
   view --json` doesn't name the group, so the host reads it once per
   client, at its first host call, from the repo's metadata on the same cell
-  with the same token: `GET {apiUrl}/api/v0/repos/{repoId}`, whose `id` is
+  with the same token: `GET {apiUrl}/api/v1/repos/{repoId}` (entire-api's
+  v1 `repoMeta`; it isn't on v0 with the stream's routes), whose `id` is
   used when it is already the `repo_` form, else `repo_` and its
   `repo_group_id`. The ingest and the list keep `repoId`. The read follows
   the host calls' rules (a 401 refreshes the token, a `409 wrong_cell` or a

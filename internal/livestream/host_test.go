@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,8 +21,11 @@ import (
 
 // hostModel answers the console's host routes from a script: each request
 // gets the next answer for its route (the last one repeats), and every
-// request is recorded. A GET is the repo's metadata read (route "meta"),
-// recorded apart: by default it names testGroup.
+// request is recorded. It serves only the routes entire-api serves: the
+// repo's metadata read (route "meta", GET /api/v1/repos/{repo_id}, its v1
+// repoMeta), recorded apart and by default naming testGroup, and the host
+// routes (POST /api/v0/repos/{repo_group_id}/stream/sessions/{session_id}/
+// host/{route}); any other method or path is a 404, as entire-api's.
 type hostModel struct {
 	mu       sync.Mutex
 	answers  map[string][]hostAnswer // by route
@@ -45,12 +49,20 @@ const testGroup = "01JG0000000000000000000GRP"
 
 func (m *hostModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data, _ := io.ReadAll(r.Body) //nolint:errcheck // a test model
-	route := r.URL.Path[strings.LastIndex(r.URL.Path, "/host/")+len("/host/"):]
+	var route string
+	switch path := r.URL.EscapedPath(); {
+	case r.Method == http.MethodGet && metaRoute.MatchString(path):
+		route = "meta"
+	case r.Method == http.MethodPost && hostRoute.MatchString(path):
+		route = hostRoute.FindStringSubmatch(path)[1]
+	default:
+		http.NotFound(w, r)
+		return
+	}
 	m.mu.Lock()
 	req := hostRequest{route, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), string(data), r.URL.EscapedPath()}
 	a := hostAnswer{status: http.StatusNotFound}
-	if r.Method == http.MethodGet {
-		route, req.route = "meta", "meta"
+	if route == "meta" {
 		m.metas = append(m.metas, req)
 		a = hostAnswer{status: http.StatusOK, body: `{"id":"` + testRepo + `","repo_group_id":"` + testGroup + `","full_name":"o/r"}`}
 	} else {
@@ -70,6 +82,14 @@ func (m *hostModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(a.status)
 	writeString(w, a.body)
 }
+
+// The routes the model serves, as entire-api registers them: the repo's
+// metadata on v1 (repos.go's repoMeta, GET /repos/{repo_id} on the v1 API),
+// the console's host routes on v0 (live_session_console.go).
+var (
+	metaRoute = regexp.MustCompile(`^/api/v1/repos/[^/]+$`)
+	hostRoute = regexp.MustCompile(`^/api/v0/repos/[^/]+/stream/sessions/[^/]+/host/([a-z_-]+)$`)
+)
 
 func (m *hostModel) sent() []hostRequest {
 	m.mu.Lock()
@@ -390,7 +410,7 @@ func TestOversizeAnswerIsNotRetried(t *testing.T) {
 }
 
 // The console's routes are addressed by the repo's repo_ group id, which
-// the host reads once from the repo's metadata (GET /api/v0/repos/<the
+// the host reads once from the repo's metadata (GET /api/v1/repos/<the
 // placement>), with the client's token: the target names the placement
 // only.
 func TestHostRoutesUseTheRepoGroupID(t *testing.T) {
@@ -404,13 +424,58 @@ func TestHostRoutesUseTheRepoGroupID(t *testing.T) {
 		t.Fatal(err)
 	}
 	metas := m.metaReads()
-	if len(metas) != 1 || metas[0].path != "/api/v0/repos/"+testRepo || metas[0].token != goodToken {
-		t.Fatalf("metadata reads %+v, want one of /api/v0/repos/%s with the token", metas, testRepo)
+	if len(metas) != 1 || metas[0].path != "/api/v1/repos/"+testRepo || metas[0].token != goodToken {
+		t.Fatalf("metadata reads %+v, want one of /api/v1/repos/%s with the token", metas, testRepo)
 	}
 	for _, req := range m.sent() {
 		if want := "/api/v0/repos/repo_" + testGroup + "/stream/sessions/s1/host/" + req.route; req.path != want {
 			t.Fatalf("path %s, want %s", req.path, want)
 		}
+	}
+}
+
+// The metadata read is entire-api's repoMeta as it registers it (repos.go:
+// GET /repos/{repo_id} on the v1 API, mounted at /api/v1, taking a
+// placement ULID): a GET of /api/v1/repos/<placement> with no query or
+// body, the bearer token and JSON accepted. The route isn't on v0 with the
+// stream's: a read there is a 404, which failed every --console start.
+func TestRepoMetadataReadIsEntireAPIsRoute(t *testing.T) {
+	t.Parallel()
+	type seen struct {
+		method, path, query string
+		header              http.Header
+		body                []byte
+	}
+	var mu sync.Mutex
+	var reqs []seen
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body) //nolint:errcheck // a test model
+		mu.Lock()
+		reqs = append(reqs, seen{r.Method, r.URL.EscapedPath(), r.URL.RawQuery, r.Header.Clone(), body})
+		mu.Unlock()
+		if r.Method == http.MethodGet {
+			writeString(w, `{"id":"`+testRepo+`","repo_group_id":"`+testGroup+`"}`)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	c := livestream.NewClient(livestream.Config{Credentials: &fakeCreds{token: goodToken, apiURL: srv.URL + "/", repoID: testRepo}})
+	t.Cleanup(c.Close)
+	if err := c.Heartbeat(t.Context(), "s1", hostA); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reqs) != 2 {
+		t.Fatalf("%d requests, want the metadata read and the heartbeat", len(reqs))
+	}
+	got := reqs[0]
+	if got.method != http.MethodGet || got.path != "/api/v1/repos/"+testRepo || got.query != "" || len(got.body) != 0 {
+		t.Fatalf("metadata read %s %s?%s (body %q), want GET /api/v1/repos/%s", got.method, got.path, got.query, got.body, testRepo)
+	}
+	if a, acc, ct := got.header.Get("Authorization"), got.header.Get("Accept"), got.header.Get("Content-Type"); a != "Bearer "+goodToken || acc != "application/json" || ct != "" {
+		t.Fatalf("metadata read headers %v", got.header)
 	}
 }
 

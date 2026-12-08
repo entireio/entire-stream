@@ -28,8 +28,9 @@ import (
 // refuses anything else with 400 repo_group_id_required. The target names
 // the repo's placement (`entire repo view --json`'s repoId), which the
 // ingest keeps using; the group comes from the repo's metadata, read once
-// per client with the same token (GET /api/v0/repos/<placement>: its id
-// when that is already the repo_ form, else its repo_group_id).
+// per client with the same token (GET /api/v1/repos/<placement>, the one
+// route entire-api serves it on, its v1 repoMeta: its id when that is
+// already the repo_ form, else its repo_group_id).
 
 // The host routes' error codes the console acts on. entire-api answers
 // their refusals as application/problem+json ({type, title, status,
@@ -459,9 +460,11 @@ func (c *Client) keepGroup(data []byte) (string, error) {
 // repoGroupPrefix starts a repo's public id: repo_ and its group's ULID.
 const repoGroupPrefix = "repo_"
 
-// metaDo reads the metadata of repo repoID (a placement) with token.
+// metaDo reads the metadata of repo repoID (a placement) with token, from
+// entire-api's v1 surface: the repo's metadata isn't on v0 with the
+// stream's routes.
 func (c *Client) metaDo(ctx context.Context, apiURL, repoID, token string) (int, []byte, time.Duration, error) {
-	return c.doRequest(ctx, http.MethodGet, strings.TrimRight(apiURL, "/")+"/api/v0/repos/"+url.PathEscape(repoID), token, nil)
+	return c.doRequest(ctx, http.MethodGet, strings.TrimRight(apiURL, "/")+"/api/v1/repos/"+url.PathEscape(repoID), token, nil)
 }
 
 // hostCall sends one call with send, given the target and a token, and
