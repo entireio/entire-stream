@@ -72,19 +72,19 @@ adds, so the agent names the session itself: `Latest` must pick it.
 |---|---|---|
 | Claude | `claude -p --session-id <id>`, then `claude -p` | none: it writes the transcript, then fails "Not logged in" |
 | Pi | `pi -p --session <file>`, then `pi -p` | a dummy `ANTHROPIC_API_KEY` |
-| Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a dummy `FACTORY_API_KEY` |
+| Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a real `FACTORY_API_KEY`: since 1.28 droid checks the key before writing the session (a dummy one fails "Authentication failed", issue #89); skipped without |
 | Codex | `codex exec` (the stream command refuses it, but it saves its rollout where an interactive codex does); only where the rollout is saved and the `cwd` its first line names are checked, not the terminal TUI's `originator`/`source`, which `Expect` checks | none: it saves the rollout, then the request fails 401 |
 | Cursor | interactive, in a pseudo-terminal (`script`): `--print` ignores `--new-session-id` | a real login: `CURSOR_API_KEY`, or a `cursor-agent login` the agent sees with the test's empty folders (macOS's keychain, not Linux's config folder); skipped without |
 | OpenCode | `opencode run` (OpenCode 2: `run --standalone`, so no background service is started or used; the stream command doesn't stream `run`, follow-up 107, but it writes the session to the same database) | none: its configuration (in the test's `XDG_CONFIG_HOME`) enables only a provider of the test's own, an `httptest` server that refuses every request 401, after the session is written |
 
-Claude, Pi, Droid and Codex run with no login or a dummy key, even when a real
+Claude, Pi and Codex run with no login or a dummy key, even when a real
 one is in the environment: Claude's `ANTHROPIC_API_KEY`, OAuth token and
 Bedrock/Vertex switches are removed, and its separate config folder hides
 the login a `claude` made (the macOS keychain one included). Not covered:
 a key supplied by an organisation's managed settings (an `apiKeyHelper`),
 which Claude would still use, for one small call per run. Otherwise no
-model is called and nothing is spent. Cursor makes one real model call per
-case. OpenCode runs with `HOME` and every XDG folder (data, config, state,
+model is called and nothing is spent. Cursor and Droid make one real model
+call per case. OpenCode runs with `HOME` and every XDG folder (data, config, state,
 cache, runtime) in the test's temporary home, so neither the developer's
 sessions, configuration and logins nor a running OpenCode 2 service are
 seen; without its `OPENCODE_` variables (`OPENCODE_DB`,
@@ -120,7 +120,8 @@ Windows, and on pushes that change the agent packages
 (not on pull requests from forks, which get no secrets). A scheduled
 failure opens (or comments on) an issue "Agent contract tests failing"; the
 next green scheduled run closes it. The Cursor job needs the
-`CURSOR_API_KEY` secret; without it the test skips with a warning.
+`CURSOR_API_KEY` secret and the Droid jobs the `FACTORY_API_KEY` secret;
+without it the test skips with a warning.
 
 They are not part of `mise run check`: they need the agents installed and
 reach their APIs.

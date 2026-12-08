@@ -16,8 +16,9 @@ import (
 )
 
 // Run runs an agent once in c.Cwd and waits for it to exit. The agent's
-// exit status is ignored: with a dummy API key the request fails, after
-// the session is written. Its output is logged.
+// exit status is ignored: an agent run with no login or a dummy key fails
+// after writing the session, one with a real key (Cursor, Droid)
+// succeeds. Its output is logged.
 //
 // The agent runs in its own process group, which the run timeout kills
 // whole, and which is killed once the agent exits: a helper it started
