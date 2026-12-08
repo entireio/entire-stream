@@ -7,7 +7,8 @@ package droid
 // watches and with where Locate, Latest and List look. It needs a real
 // FACTORY_API_KEY and makes a model call per case: since 1.28 droid checks
 // the key before writing the session (a dummy one fails "Authentication
-// failed"), so without one the test skips. It runs droid exec, which the
+// failed"), so without one the test skips. Each call uses Factory's
+// cheapest model (droidModel), not droid's default. It runs droid exec, which the
 // stream command refuses (it isn't interactive) but which writes its
 // session where an interactive droid does.
 
@@ -20,6 +21,11 @@ import (
 
 	"github.com/entireio/entire-stream/internal/agentcontract"
 )
+
+// droidModel is the model each case asks: Factory's cheapest (Claude
+// Haiku 5.5, a 0.04x multiplier in Factory's model list); droid's default
+// is an Opus, and "reply with just OK" needs nothing more.
+const droidModel = "claude-haiku-5-5"
 
 func TestContractSessionPlace(t *testing.T) {
 	t.Parallel()
@@ -48,7 +54,7 @@ func TestContractSessionPlace(t *testing.T) {
 			}
 			sessions := filepath.Join(home, factoryFolder, sessionsFolder)
 			before := agentcontract.Snapshot(t, sessions)
-			agentcontract.Run(t, c, env, "droid", "exec", "reply with just OK")
+			agentcontract.Run(t, c, env, "droid", "exec", "-m", droidModel, "reply with just OK")
 			got := agentcontract.Added(sessions, before, agentcontract.Snapshot(t, sessions), ".jsonl")
 			if len(got) != 1 || filepath.Dir(got[0]) != predicted.store.dir {
 				t.Fatalf("%s: predicted a new file in %s, droid wrote %v", version, predicted.store.dir, got)
