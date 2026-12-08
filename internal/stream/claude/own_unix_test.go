@@ -429,3 +429,24 @@ func TestClaudeClearClosesTheStream(t *testing.T) {
 		t.Errorf("status log:\n%s", streamtest.StatusLogs(t, e.dir))
 	}
 }
+
+// A stale marker (CLAUDECODE=1 left in a terminal's environment, no claude
+// above the command) is a person's launch: claude is launched as ever, not
+// refused.
+func TestClaudeStaleMarkerLaunches(t *testing.T) {
+	newOwnEnv(t) // CLAUDECODE=1 and a session ID set, a fake claude first on PATH
+	// Run apart from this test's own ancestors (a developer's Claude may be
+	// one): the shell exits at once, so the command's parent is init.
+	out := filepath.Join(t.TempDir(), "out")
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `"$1" claude > "$2" 2>&1 &`, "sh", os.Args[0], out)
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "the command to finish", func() bool {
+		data, _ := os.ReadFile(out) //nolint:errcheck // not yet
+		return strings.Contains(string(data), "fake claude launched") || strings.Contains(string(data), "error:")
+	})
+	if data, _ := os.ReadFile(out); !strings.Contains(string(data), "fake claude launched") { //nolint:errcheck // read above
+		t.Fatalf("not launched; printed %q", data)
+	}
+}

@@ -1344,8 +1344,10 @@ which turns that run into one for the agent's own session
 | --- | --- | --- | --- |
 | Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` | the nearest ancestor running `claude` |
 
-Refused, with what to do instead (quit and resume): no session ID, a
-window not found, and Windows (no ancestor walk yet). Claude Code records
+Refused, with what to do instead (quit and resume): no session ID, and
+Windows (no ancestor walk yet). With the marker set but no claude above the
+command, the marker is a stale one (left in a terminal's environment: tmux
+or a shell started from Claude) and a person typed it: a launch, as ever. Claude Code records
 each of its processes (`sessions/<pid>.json` under its home, read by
 `claude.ReadWindowRecord`): the window must have a record, naming the
 session the command was given, of a session someone types into
