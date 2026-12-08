@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01G3yD2MJDgADjpo52Seijor",
+  "agent_id": "aff8e5ef865e576d5",
+  "subagent_type": "general-purpose",
+  "task_description": "Independent review of queued prompt change",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 71942,
+    "cache_read_tokens": 797239,
+    "output_tokens": 12215,
+    "api_call_count": 15
+  },
+  "started_at": "2026-12-08T16:15:02.146555+05:30",
+  "completed_at": "2026-12-08T16:17:12.118054+05:30"
+}
