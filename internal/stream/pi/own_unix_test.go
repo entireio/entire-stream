@@ -34,13 +34,19 @@ func openPiWindow(t *testing.T) *piWindow {
 // openPiWindowIn is openPiWindow working in dir ("": this test's folder).
 func openPiWindowIn(t *testing.T, dir string) *piWindow {
 	t.Helper()
+	return openPiWindowWith(t, dir)
+}
+
+// openPiWindowWith is openPiWindowIn with pi given args.
+func openPiWindowWith(t *testing.T, dir string, args ...string) *piWindow {
+	t.Helper()
 	base := t.TempDir()
 	w := &piWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
 	script := streamtest.Script(t, piBinName, `"$BIN" pi > '`+w.out+`' 2>&1
 echo $? > '`+w.code+`'
 while :; do sleep 1; done # stays open as the agent's program (exec would make its pid another program's)
 `)
-	w.cmd = exec.CommandContext(t.Context(), script)
+	w.cmd = exec.CommandContext(t.Context(), script, args...)
 	w.cmd.Dir = dir
 	w.cmd.Env = append(os.Environ(), "BIN="+os.Args[0])
 	if err := w.cmd.Start(); err != nil {
@@ -197,6 +203,51 @@ func TestPiHandOffSetByHandInACloneThatDidntOptIn(t *testing.T) {
 	out, code := openPiWindow(t).result(t)
 	if code != "1" || !strings.Contains(out, "only in a clone you opted in") {
 		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
+
+// A pi nobody types into (print mode, or a mode a program drives) asked to
+// stream its session is refused, and nothing streams: an injected ask would
+// otherwise stream with nobody there to see the link.
+func TestPiRunUnattendedIsRefused(t *testing.T) {
+	for _, args := range [][]string{{"-p", "stream this session"}, {"--mode", "rpc"}, {"--mode=json", "-c"}} {
+		_, _, in := ownPiEnv(t)
+		out, code := openPiWindowWith(t, "", args...).result(t)
+		if code != "1" || !strings.Contains(out, "this one runs unattended") {
+			t.Fatalf("pi %q: exit %s, printed %q", args, code, out)
+		}
+		if ids := in.IDs(); len(ids) != 0 {
+			t.Fatalf("pi %q: streamed %v", args, ids)
+		}
+	}
+}
+
+// A hand-off set by hand in a clone that opted in is checked again by the
+// background run: one naming a pi in print mode, or a process that isn't pi
+// at all, is refused, and nothing streams.
+func TestPiHandOffSetByHandNamingNoWindowIsRefused(t *testing.T) {
+	_, _, in := ownPiEnv(t)
+	printing := exec.CommandContext(t.Context(), streamtest.Script(t, piBinName, "while :; do sleep 1; done\n"), "-p", "hi")
+	if err := printing.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = printing.Process.Kill(); _ = printing.Wait() }) //nolint:errcheck // killed
+	for _, c := range []struct {
+		pid  int
+		want string
+	}{{printing.Process.Pid, "this one runs unattended"}, {os.Getpid(), "isn't pi"}} {
+		started, err := agentrun.ProcessStart(t.Context(), c.pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ENTIRE_STREAM_OWN", strconv.Itoa(c.pid)+":"+strconv.FormatInt(started, 10)+":"+streamtest.FakePiID)
+		out, code := openPiWindow(t).result(t)
+		if code != "1" || !strings.Contains(out, c.want) {
+			t.Fatalf("%s: exit %s, printed %q", c.want, code, out)
+		}
 	}
 	if ids := in.IDs(); len(ids) != 0 {
 		t.Fatalf("streamed %v", ids)
