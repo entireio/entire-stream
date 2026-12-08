@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_013UEmtxbJht6w88VmNKsBMj",
+  "agent_id": "a07f89d5fb35151ad",
+  "task_description": "Web: compact dock, F3, two mediums",
+  "token_usage": {
+    "input_tokens": 244,
+    "cache_creation_tokens": 272611,
+    "cache_read_tokens": 22726268,
+    "output_tokens": 81101,
+    "api_call_count": 120
+  },
+  "started_at": "2026-12-07T19:15:31.349315-08:00",
+  "completed_at": "2026-12-07T19:41:46.693021-08:00"
+}

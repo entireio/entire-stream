@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01CLwJ1bQr4jxaDoZcFKVTdq",
+  "agent_id": "ac85c80edc8e9dd7b",
+  "task_description": "Live recheck: F1 start + F2 queued",
+  "token_usage": {
+    "input_tokens": 144,
+    "cache_creation_tokens": 189574,
+    "cache_read_tokens": 8998539,
+    "output_tokens": 35249,
+    "api_call_count": 69
+  },
+  "started_at": "2026-12-07T19:15:31.349518-08:00",
+  "completed_at": "2026-12-07T19:36:13.616078-08:00"
+}

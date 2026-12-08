@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01M8qv5UDsJpdGBer2CZL5nB",
+  "agent_id": "afcbaa679bb1b3eff",
+  "task_description": "Write try-console and restore scripts",
+  "token_usage": {
+    "input_tokens": 78,
+    "cache_creation_tokens": 171163,
+    "cache_read_tokens": 5289408,
+    "output_tokens": 59786,
+    "api_call_count": 39
+  },
+  "started_at": "2026-12-07T19:40:04.492097-08:00",
+  "completed_at": "2026-12-07T19:48:55.438939-08:00"
+}
