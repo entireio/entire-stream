@@ -1038,6 +1038,23 @@ Edge cases, checks and tidying.
     not in the live stream. Where: `internal/sessionsource/source.go`
     (`redact`), with the CLI's redaction settings (entireio/cli).
 
+- **120. Intent for Cursor and Droid sessions.** _(Agent guide)_ What: ask
+    Cursor and Droid agents to record a session intent, so TASK and the
+    guide compare what those sessions are doing now. Why: the CLI injects
+    the `session_intent` instruction only for agents with a context
+    injector (Claude Code, Codex, OpenCode, Pi); Cursor and Droid sessions
+    stream but never record an intent, so they fall back to the first
+    prompt. Where: the CLI's agent integrations
+    (`cmd/entire/cli/agent/cursor`, `factoryaidroid`, entireio/cli).
+
+- **121. Codex hooks run with its daemon's environment.** _(Agent guide)_
+    What: say so where intent and checkpoints are set up for Codex. Why:
+    Codex runs its hooks from a long-lived app-server daemon, so they use
+    the `entire` on the daemon's PATH and ignore the pane's environment
+    (a PATH override, `ENTIRE_CONTEXT`). A live test only got Codex intents
+    after the installed `entire` included intent support. Where: README
+    (Codex), and the CLI's Codex docs (entireio/cli).
+
 - **62. Agent arguments read without the agents' option tables.** _(Command shape)_ What:
     watch for the cases the session options are misread in, now that each
     agent command reads only those options (`--resume`, `--session-id`,
