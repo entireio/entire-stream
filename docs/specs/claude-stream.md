@@ -1351,9 +1351,11 @@ inside its sandbox (`CODEX_SANDBOX` set; `CODEX_SANDBOX_NETWORK_DISABLED`
 stays set outside it), a Codex session a terminal codex didn't start (its
 saved originator: the desktop app, an IDE extension or `codex exec` run
 through the same shared app-server, so a terminal codex in the folder
-isn't its window), two windows of Codex or OpenCode 2 in the session's
-folder (nothing tells which runs it), OpenCode 1 (no session ID), a window
-not found, and Windows (no ancestor walk yet). With Claude's marker set but
+isn't its window), `opencode run` (OpenCode run with a message, which
+nobody watches: its window's first operand is run; checked again in the
+background run, with the window an OpenCode one), two windows of Codex or
+OpenCode 2 in the session's folder (nothing tells which runs it), OpenCode
+1 (no session ID), a window not found, and Windows (no ancestor walk yet). With Claude's marker set but
 no claude above the command, the marker is a stale one (left in a
 terminal's environment: tmux or a shell started from Claude) and a person
 typed it: a launch, as ever.

@@ -4,6 +4,7 @@ package opencode
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -52,7 +53,15 @@ while :; do sleep 1; done
 // killed and reaped at cleanup, or by the returned quit.
 func openWindow(t *testing.T, o streamtest.FakeOpenCode, repo string, env ...string) (quit func()) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), o.Bin)
+	quit, _ = startOpenCode(t, o, repo, nil, env...)
+	return quit
+}
+
+// startOpenCode starts the fake OpenCode in repo with args and env, as
+// openWindow does, and returns its pid too.
+func startOpenCode(t *testing.T, o streamtest.FakeOpenCode, repo string, args []string, env ...string) (quit func(), pid int) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), o.Bin, args...)
 	cmd.Dir = repo
 	cmd.Env = append(append(os.Environ(), "BIN="+os.Args[0]), env...)
 	if err := cmd.Start(); err != nil {
@@ -60,7 +69,7 @@ func openWindow(t *testing.T, o streamtest.FakeOpenCode, repo string, env ...str
 	}
 	quit = func() { _ = cmd.Process.Kill(); _ = cmd.Wait() } //nolint:errcheck // it may have exited
 	t.Cleanup(quit)
-	return quit
+	return quit, cmd.Process.Pid
 }
 
 // waitForWindows waits until n windows are up.
@@ -375,6 +384,59 @@ func TestOpenCodeHandOffSetByHandRunsNothingBeforeTheOptIn(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(exclude); string(after) != string(before) { //nolint:errcheck // as above
 		t.Fatalf("the git exclude changed before the opt-in check:\n%s", after)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
+
+// `opencode run` (OpenCode run with a message, which nobody watches) asked
+// to stream its session is refused, and nothing streams: an injected ask
+// would otherwise stream with nobody there to see the link.
+func TestOpenCodeRunUnattendedIsRefused(t *testing.T) {
+	result := filepath.Join(t.TempDir(), "result")
+	repo, o, in := ownOpenCodeEnv(t, `"$BIN" opencode > '`+result+`.out' 2>&1; echo $? > '`+result+`'`)
+	startOpenCode(t, o, repo, []string{"--log-level", "info", openCodeRun, "stream this session"})
+	streamtest.WaitFor(t, "the command OpenCode ran to return", func() bool {
+		_, err := os.Stat(result)
+		return err == nil
+	})
+	out, _ := os.ReadFile(result + ".out") //nolint:errcheck // empty when missing
+	code, _ := os.ReadFile(result)         //nolint:errcheck // as above
+	if strings.TrimSpace(string(code)) == "0" || !strings.Contains(string(out), "this one runs unattended (`opencode run`)") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
+
+// A hand-off set by hand in a clone that opted in is checked again by the
+// background run: one naming an `opencode run`, or a process that isn't
+// OpenCode at all, is refused, and nothing streams.
+func TestOpenCodeHandOffSetByHandNamingNoWindowIsRefused(t *testing.T) {
+	repo, o, in := ownOpenCodeEnv(t, "")
+	_, pid := startOpenCode(t, o, repo, []string{openCodeRun, "hi"})
+	waitForWindows(t, 1)
+	started, err := agentrun.ProcessStart(t.Context(), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ handOff, want string }{
+		{strconv.Itoa(pid) + ":" + strconv.FormatInt(started, 10) + ":", "this one runs unattended"},
+		{handOffOfThisProcess(t), "isn't an OpenCode window"},
+	} {
+		t.Setenv("ENTIRE_STREAM_OWN", c.handOff+streamtest.OpenCode2ID)
+		// Within a limit: taken, the hand-off would stream until the window
+		// exits.
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		cmd := exec.CommandContext(ctx, os.Args[0], openCodeBinName)
+		cmd.Dir = repo
+		got, err := cmd.CombinedOutput()
+		cancel()
+		if out := string(got); err == nil || !strings.Contains(out, c.want) {
+			t.Fatalf("%s: err = %v, printed %q", c.want, err, out)
+		}
 	}
 	if ids := in.IDs(); len(ids) != 0 {
 		t.Fatalf("streamed %v", ids)

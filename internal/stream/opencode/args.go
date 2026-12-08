@@ -86,6 +86,22 @@ var openCode2Args = openCodeArgs{
 	},
 }
 
+// valued is a's options that take a value, long and short.
+func (a openCodeArgs) valued() []string {
+	var valued []string
+	for name, kind := range a.options {
+		if kind == openCodeValue {
+			valued = append(valued, name)
+		}
+	}
+	for short, long := range a.shorts {
+		if a.options[long] == openCodeValue {
+			valued = append(valued, short)
+		}
+	}
+	return valued
+}
+
 // openCodeResolver answers what chooseOpenCodeSession can't decide from the
 // arguments.
 type openCodeResolver struct {

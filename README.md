@@ -217,7 +217,7 @@ haven't opted in. It is redacted on your machine like every stream
 | --- | --- | --- |
 | Claude Code | `CLAUDE_CODE_SESSION_ID`; only an interactive session (not `claude -p` or a background agent) | the `claude` it runs under exits |
 | Codex | `CODEX_THREAD_ID`; only a terminal codex's session (approve running it outside the sandbox: it needs the network) | the Codex window in the session's folder exits |
-| OpenCode 2 | `OPENCODE_SESSION_ID` | the OpenCode window exits |
+| OpenCode 2 | `OPENCODE_SESSION_ID`; only a window you type into (not `opencode run`) | the OpenCode window exits |
 
 Codex and OpenCode run their commands under a shared service, not the
 window, so with two of their windows open in the session's folder it can't
