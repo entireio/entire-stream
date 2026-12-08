@@ -414,7 +414,8 @@ func (h *Headless) answer(id string, response map[string]any) error {
 // Claude still runs after EndWait or starts a turn all the same; then Kill
 // after EndWait more. Each step is bounded: a write that blocks (Claude
 // stopped reading) delays it by EndWait at most, and closing stdin fails
-// that write. ctx cuts the waits short (straight to Stop).
+// that write. ctx cuts the waits short (straight to Stop). A Stop that
+// fails goes straight to Kill; End then returns Stop's error with Kill's.
 func (h *Headless) End(ctx context.Context) error {
 	h.turnMu.Lock() // with track: a turn started from here on is a restart
 	h.endOnce.Do(func() { close(h.ending) })
@@ -446,21 +447,21 @@ func (h *Headless) End(ctx context.Context) error {
 		case <-ctx.Done():
 		}
 	}
-	if err := h.Stop(); err != nil {
-		return err
-	}
-	t.Reset(wait)
-	select {
-	case <-h.done:
-		return nil
-	case <-t.C: // it ignored the stop: kill it
-	}
+	stopErr := h.Stop()
+	if stopErr == nil {
+		t.Reset(wait)
+		select {
+		case <-h.done:
+			return nil
+		case <-t.C: // it ignored the stop: kill it
+		}
+	} // a stop that failed may have reached nothing: kill it at once
 	select { // it may have exited just now: never signal a reaped process or group
 	case <-h.done:
-		return nil
+		return stopErr
 	default:
 	}
-	return h.kill(h.cfg.Kill)
+	return errors.Join(stopErr, h.kill(h.cfg.Kill))
 }
 
 // Stop stops Claude now (HeadlessConfig.Stop).

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -350,6 +351,27 @@ func TestHeadlessEndStopsADeafClaude(t *testing.T) {
 	defer mu.Unlock()
 	if stops != 1 || !h.Stopped() {
 		t.Fatalf("stops %d, stopped %v", stops, h.Stopped())
+	}
+}
+
+// A Stop that fails (its signal reached nothing) never leaves Claude
+// running: End kills it at once, and says Stop failed.
+func TestHeadlessEndKillsWhenStopFails(t *testing.T) {
+	stopErr := errors.New("no such process group")
+	var kills atomic.Int32
+	h, o := startHelper(t, "deaf", HeadlessConfig{EndWait: 100 * time.Millisecond,
+		Stop: func(*os.Process) error { return stopErr },
+		Kill: func(p *os.Process) error { kills.Add(1); return p.Kill() }})
+	if err := h.Send("work"); err != nil {
+		t.Fatal(err)
+	}
+	o.waitFor(t, OutInit)
+	if err := h.End(t.Context()); !errors.Is(err, stopErr) {
+		t.Fatalf("End: %v, want Stop's error", err)
+	}
+	<-h.Done()
+	if kills.Load() != 1 {
+		t.Fatalf("kills %d, want 1", kills.Load())
 	}
 }
 
