@@ -724,7 +724,14 @@ streams a session whose agent it launches, on the terminal it passes down
 (one day to carry messages to the agent, follow-up 114), or, run by the
 agent itself, the agent's own session (`agentrun.StreamOwn` hands it to a
 detached run, `FollowOwn`, which closes it when the agent's window exits;
-the spec's "Run by the agent itself").
+the spec's "Run by the agent itself"). For this path the worker holds the
+local session lock while waiting for a browser decision. The credential resolver
+creates the approval request and polls for the exact cell, repository and
+session shown in the browser. Production cells use the Entire web origin.
+The HTTP client refuses redirects. The worker checks the agent window while
+waiting and again on approval, before following the transcript. Approval
+expires after five minutes. A user launching Claude through the CLI starts
+streaming directly.
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
