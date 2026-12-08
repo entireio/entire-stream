@@ -1376,9 +1376,13 @@ The opt-in. A clone that didn't opt in is refused: the opt-in is
 (`agentrun.OptInKey`), which no commit or clone carries, so a repository
 can't opt its cloners in, whatever its files (the agents' guide among
 them) say. `entire stream init-agents` sets it when a person runs it
-(stdin a terminal, no agent's marker set); run by an agent, it installs the
-guide but doesn't opt in, and says so. `--remove` unsets it. Every agent
-command checks the opt-in first, in its own run and its background run
+(stdin a terminal, no agent's marker set: each agent command's
+`RunByAgent`); run by an agent, it installs the guide but doesn't opt in,
+and says so. `--remove` unsets it. That check is a heuristic: it stops an
+agent that runs `init-agents` as asked (an injected ask), not one that
+also unsets its marker and fakes a terminal, which only something already
+running arbitrary commands as the user does (below). Every agent command
+checks the opt-in first, in its own run and its background run
 (`agentrun.RequireOptInHere`), before its setup writes to the checkout or
 runs the agent's CLI (OpenCode's, possibly one handed by hand).
 
@@ -1398,11 +1402,12 @@ That background run (`HandedOff`) checks again, as anything can set
 hand): the window is still the process that asked (its start), the
 stream's target isn't overridden to another machine, the opt-in, and the
 agent's own checks (Claude's record). An agent's own session streams only
-to the server the Entire CLI is logged in to: `ENTIRE_STREAM_API` and
-`ENTIRE_STREAM_REPO_ID` (local development overrides) reach the background
-run only when they target this machine, and a hand-off with a remote one is
-refused, so nothing an agent runs can send the session, and the token, to
-another server. It then locates the session, claims it and checks the
+to the server and repository the Entire CLI resolves: `ENTIRE_STREAM_API`
+and `ENTIRE_STREAM_REPO_ID` (local development overrides) reach the
+background run only with a server override to this machine, and a hand-off
+with any other (a remote server, or a repository on the CLI's own server)
+is refused, so nothing an agent runs can send the session, and the token,
+to another server or repository. It then locates the session, claims it and checks the
 credentials (`StartStreaming`), and writes `ok <live link line>` or `error
 <why>` to the pipe. The agent's command prints `Streaming this <Agent>
 session (<id>) to Entire: <link>` and `It closes when <program> quits. To
@@ -1449,8 +1454,9 @@ Entire, the agent showing the link and how to stop it): the opt-in is
 eligibility, not approval of each stream; a per-stream approval outside
 the agent's reach was considered and left out (an extra step on every
 ask, for limited harm). They don't stop a process that already runs
-arbitrary commands as the user: it can set the git config, write a fake
-Claude record or read the transcript itself.
+arbitrary commands as the user: it can set the git config, run
+`init-agents` with its marker unset and a terminal faked, write a fake
+Claude record, or read the transcript itself.
 
 ### `entire stream list`
 

@@ -251,26 +251,36 @@ func ownEnvOf(env, keep []string) []string {
 }
 
 // remoteTarget reports whether env overrides the stream's target
-// (ENTIRE_STREAM_API, for local development) to anything but this machine.
-// An agent's own session never streams there: anything that can have the
-// agent run a command could otherwise send the session, and the token, to
-// a server of its choosing. It streams to the server the CLI is logged in
-// to, or to a local one under development.
+// (ENTIRE_STREAM_API, ENTIRE_STREAM_REPO_ID: for local development) other
+// than to this machine: a server override that isn't local, or a repo
+// override without a local server override (it would send the session to
+// another repository on the server the CLI is logged in to). An agent's own
+// session never streams there: anything that can have the agent run a
+// command could otherwise send the session, and the token, where it
+// chooses. It streams to the server and repository the CLI resolves, or to
+// a local server under development.
 func remoteTarget(env []string) bool {
+	var api, repo string
 	for _, kv := range env {
-		if name, value, _ := strings.Cut(kv, "="); name == APIEnv && value != "" {
-			u, err := url.Parse(value)
-			if err != nil {
-				return true
-			}
-			switch u.Hostname() {
-			case "localhost", "127.0.0.1", "::1":
-				return false
-			}
-			return true
+		switch name, value, _ := strings.Cut(kv, "="); name {
+		case APIEnv:
+			api = value
+		case repoIDEnv:
+			repo = value
 		}
 	}
-	return false
+	if api == "" {
+		return repo != ""
+	}
+	u, err := url.Parse(api)
+	if err != nil {
+		return true
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return false
+	}
+	return true
 }
 
 // FollowingOwn is the session StreamOwn handed to this run: ok is false for
@@ -312,7 +322,7 @@ func HandedOff(ctx context.Context, run func(Own) error) (bool, error) {
 		err = fmt.Errorf("the agent's window (pid %d) is no longer the process that asked", own.AgentPID)
 	}
 	if err == nil && remoteTarget(os.Environ()) {
-		err = fmt.Errorf("an agent's own session streams only to the server the Entire CLI is logged in to, not %s's", APIEnv)
+		err = fmt.Errorf("an agent's own session streams only to the server and repository the Entire CLI resolves, not %s's or %s's", APIEnv, repoIDEnv)
 	}
 	if err != nil {
 		OwnReady("", err)
