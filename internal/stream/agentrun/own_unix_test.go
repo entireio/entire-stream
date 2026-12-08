@@ -330,7 +330,7 @@ func TestStreamOwnSaysASessionIsAlreadyStreaming(t *testing.T) {
 	}
 	var out strings.Builder
 	err := StreamOwn(t.Context(), OwnConfig{Own: Own{SessionID: "s1", AgentPID: 1}, Agent: testAgent, Program: claudeProgram, Repo: repo, Out: &out})
-	if err != nil || !strings.HasPrefix(out.String(), "This Claude session (s1) is already streaming to Entire (entire stream claude (from Claude), pid "+strconv.Itoa(os.Getpid())) {
+	if err != nil || !strings.HasPrefix(out.String(), "A stream worker already holds this Claude session (s1) (entire stream claude (from Claude), pid "+strconv.Itoa(os.Getpid())) {
 		t.Fatalf("err = %v, printed %q", err, out.String())
 	}
 }

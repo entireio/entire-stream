@@ -206,10 +206,11 @@ Started Claude Code without `entire stream`? In a clone where you've run
 no commit or clone carries), ask Claude to stream the
 session ("stream this session to Entire"), or run the command from its
 shell yourself (`!entire stream claude`). Claude runs `entire stream
-claude` with nothing after it, which streams the session you are in
-(`CLAUDE_CODE_SESSION_ID`), from its start, then live, and returns at once
-with the link and how to stop it; you keep working in the same session,
-and it closes when the `claude` it runs under exits. Elsewhere it is
+claude` with nothing after it, which returns a five-minute approval link. Open it in your
+signed-in browser to review the session and destination. Approving shares
+the existing history and future messages. Declining or letting the
+request expire sends no transcript. You can keep working in the same
+session; the stream closes when Claude exits. Elsewhere it is
 refused, so nothing an agent reads, and no file a repository ships, can
 start an upload where you haven't opted in. It is redacted on your
 machine like every stream (below). Only an interactive Claude session streams itself (not `claude

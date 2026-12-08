@@ -57,13 +57,16 @@ func (s *Streaming) Link(id string) string { return s.link(id) }
 // *SessionStreamedError, before the credentials are checked, its detail in
 // the session's log.
 func StartStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command string) (*Streaming, error) {
+	return startStreaming(ctx, newCredentials(o, project.Repo), project, id, status, command)
+}
+
+func startStreaming(ctx context.Context, creds *entireapi.Resolver, project *Checkout, id string, status *Status, command string) (*Streaming, error) {
 	if err := ensureStateDir(project.Repo); err != nil {
 		return nil, err
 	}
 	if err := project.ExcludeState(ctx); err != nil {
 		return nil, err
 	}
-	creds := newCredentials(o, project.Repo)
 	client := livestream.NewClient(livestream.Config{
 		Credentials: creds,
 		StateDir:    filepath.Join(project.Repo, StreamsDir),

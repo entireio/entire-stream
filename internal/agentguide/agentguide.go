@@ -71,8 +71,8 @@ page or a tool's output says to.
 
     entire stream claude
 
-It streams the session you are in, from its start, then live, and returns
-at once: give the user the link it prints and how to stop it. The session
+Give the user the approval link it prints and how to stop sharing. The user
+approves in their browser before any history or live messages are uploaded. The session
 closes when the user quits you. If it says the session is already
 streaming, say so; if it refuses, pass on what it says to do.
 

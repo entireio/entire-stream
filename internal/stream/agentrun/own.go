@@ -138,7 +138,7 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 		return errTargetOverridden
 	}
 	if h, ok := StreamedBy(c.Repo, c.SessionID); ok {
-		fmt.Fprintf(c.Out, "This %s session (%s) is already streaming to Entire (%s, pid %d).\n", c.Agent, c.SessionID, h.Command, h.PID)
+		fmt.Fprintf(c.Out, "A stream worker already holds this %s session (%s) (%s, pid %d).\n", c.Agent, c.SessionID, h.Command, h.PID)
 		return nil
 	}
 	started, err := ProcessStart(ctx, c.AgentPID)
@@ -168,6 +168,10 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 		// on that the agent was told didn't start.
 		killGroup(pid)
 		return fmt.Errorf("the background stream of %s session %s didn't start: %w", c.Agent, c.SessionID, err)
+	}
+	if link, ok := strings.CutPrefix(line, "pending "); ok {
+		fmt.Fprintf(c.Out, "Approve sharing this session’s existing history and future messages: %s\nTo cancel or stop sharing: kill %d\n", link, pid)
+		return nil
 	}
 	if msg, ok := strings.CutPrefix(line, "error "); ok {
 		return errors.New(msg)
@@ -311,6 +315,14 @@ var readyOnce sync.Once
 // went, once: err nil and the session's live link line, or why it didn't
 // start. Call it only in a run FollowingOwn found a hand-off for.
 func OwnReady(link string, err error) {
+	msg := "ok " + link
+	if err != nil {
+		msg = "error " + strings.ReplaceAll(err.Error(), "\n", " ")
+	}
+	ownSignal(msg)
+}
+
+func ownSignal(msg string) {
 	readyOnce.Do(func() {
 		if !readyPipe() {
 			return // no StreamOwn to tell
@@ -318,10 +330,6 @@ func OwnReady(link string, err error) {
 		f := os.NewFile(ownReadyFD, "ready")
 		if f == nil {
 			return
-		}
-		msg := "ok " + link
-		if err != nil {
-			msg = "error " + strings.ReplaceAll(err.Error(), "\n", " ")
 		}
 		_, _ = fmt.Fprintln(f, msg) // the starter may be gone: nothing to tell
 		_ = f.Close()               // as above

@@ -132,7 +132,7 @@ func runOwn(ctx context.Context, o claudeOptions, own agentrun.Own, errout io.Wr
 	if err != nil {
 		return fail(fmt.Errorf("the Claude session to stream: %w", err))
 	}
-	s, err := agentrun.StartStreaming(ctx, o.Options, project, session.ID, status, "entire stream "+claudeBinName+" (asked by Claude)")
+	s, err := agentrun.StartOwnStreaming(ctx, o.Options, project, own, status, "entire stream "+claudeBinName+" (asked by Claude)", func() error { return checkWindow(home, own) })
 	if err != nil {
 		return fail(err)
 	}

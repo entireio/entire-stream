@@ -140,7 +140,7 @@ func TestClaudeRunByClaudeStreamsItsOwnSession(t *testing.T) {
 	e := newOwnEnv(t)
 	w := openClaudeWindow(t)
 	out, code := w.result(t)
-	if code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+") to Entire: live: session "+ownID+" at ") || !strings.Contains(out, "It closes when claude quits. To stop streaming sooner: kill ") {
+	if code != "0" || !strings.Contains(out, "/stream-approvals/") {
 		t.Fatalf("exit %s, printed %q", code, out)
 	}
 	streamtest.WaitFor(t, "the transcript so far", func() bool { return len(e.in.Events(ownID)) >= 4 }) // open + 3 lines
@@ -165,6 +165,31 @@ func TestClaudeRunByClaudeStreamsItsOwnSession(t *testing.T) {
 }
 
 // Asked again while the session streams, it says so and starts nothing.
+func TestClaudeAttachWaitsForApproval(t *testing.T) {
+	for _, decision := range []string{"declined", "approved"} {
+		t.Run(decision, func(t *testing.T) {
+			e := newOwnEnv(t)
+			e.in.SetApproval("pending")
+			w := openClaudeWindow(t)
+			if out, code := w.result(t); code != "0" || !strings.Contains(out, "/stream-approvals/") {
+				t.Fatalf("%s: %s", code, out)
+			}
+			if len(e.in.IDs()) != 0 {
+				t.Fatal("uploaded while pending")
+			}
+			e.in.SetApproval(decision)
+			if decision == "approved" {
+				streamtest.WaitFor(t, "approved upload", func() bool { return len(e.in.Events(ownID)) >= 4 })
+				return
+			}
+			streamtest.WaitFor(t, "worker to release declined session", func() bool { _, held := agentrun.StreamedBy(e.dir, ownID); return !held })
+			if len(e.in.IDs()) != 0 {
+				t.Fatal("uploaded declined session")
+			}
+		})
+	}
+}
+
 func TestClaudeRunByClaudeTwiceSaysItIsStreaming(t *testing.T) {
 	e := newOwnEnv(t)
 	w := openClaudeWindow(t)
@@ -173,7 +198,7 @@ func TestClaudeRunByClaudeTwiceSaysItIsStreaming(t *testing.T) {
 	}
 	again := openClaudeWindow(t)
 	out, code := again.result(t)
-	if code != "0" || !strings.HasPrefix(out, "This Claude session ("+ownID+") is already streaming to Entire (entire stream claude (asked by Claude), pid ") {
+	if code != "0" || !strings.HasPrefix(out, "A stream worker already holds this Claude session ("+ownID+") (entire stream claude (asked by Claude), pid ") {
 		t.Fatalf("second: exit %s, printed %q", code, out)
 	}
 	time.Sleep(500 * time.Millisecond)
@@ -261,7 +286,7 @@ func TestClaudeRunByClaudeResumesAfterASignal(t *testing.T) {
 	streamtest.AppendTo(t, e.transcript, streamtest.ClaudeLine(e.dir, ownID, 4)) // written while nothing streams
 
 	again := openClaudeWindow(t)
-	if out, code := again.result(t); code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+")") {
+	if out, code := again.result(t); code != "0" || !strings.Contains(out, "/stream-approvals/") {
 		t.Fatalf("again: exit %s, printed %q", code, out)
 	}
 	streamtest.WaitFor(t, "the line written meanwhile", func() bool { return len(e.in.Events(ownID)) > before })
@@ -315,7 +340,7 @@ func TestClaudeRunByClaudeChecksClaudesRecordOfItsWindow(t *testing.T) {
 	t.Run("this session, typed into", func(t *testing.T) {
 		e := newOwnEnv(t)
 		out, code := openWindowRecorded(t, interactiveRecord(ownID)).result(t)
-		if code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+")") {
+		if code != "0" || !strings.Contains(out, "/stream-approvals/") {
 			t.Fatalf("exit %s, printed %q", code, out)
 		}
 		streamtest.WaitFor(t, "the stream", func() bool { return len(e.in.Events(ownID)) >= 4 })
