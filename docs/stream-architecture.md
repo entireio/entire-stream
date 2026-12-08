@@ -121,7 +121,12 @@ wrong_cell` and on entire-api's 404 "repo not in this region" without a
 console code (none, or the status's own `not_found`; `ErrRepoElsewhere`
 when it stands, not retryable), which `RegisterHost` never takes for a
 server without the console (`ErrConsoleUnsupported`: a missing route
-only).
+only). The host routes are addressed by the repo's `repo_` group id, which
+the client reads once from the repo's metadata (`GET
+/api/v0/repos/{placement}`: its `id` when already `repo_…`, else its
+`repo_group_id`) with the same rules and keeps; the ingest keeps the
+placement ID the credentials' `Target` gives. A `400
+repo_group_id_required` is `ErrRepoGroupIDRequired`, never retried.
 
 ### Trigger: `trigger`
 

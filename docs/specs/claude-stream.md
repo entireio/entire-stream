@@ -723,6 +723,19 @@ Shell out to the `entire` binary on `PATH`, with `entire stream`'s `--context`
   supplies the other. With both set, `repo view` is never run (a local core
   whose `repo view` can't resolve the checkout doesn't block streaming) and
   `RefreshTarget` keeps them.
+- The console's host routes (`livestream/host.go`) are addressed by the
+  repo's public id, `repo_<group ULID>`, not `repoId` (a placement ULID,
+  which entire-api refuses there with `400 repo_group_id_required`). `repo
+  view --json` doesn't name the group, so the host reads it once per
+  client, at its first host call, from the repo's metadata on the same cell
+  with the same token: `GET {apiUrl}/api/v0/repos/{repoId}`, whose `id` is
+  used when it is already the `repo_` form, else `repo_` and its
+  `repo_group_id`. The ingest and the list keep `repoId`. The read follows
+  the host calls' rules (a 401 refreshes the token, a `409 wrong_cell` or a
+  404 "not in this region" the target, once each); a failed read isn't
+  kept, and metadata naming no group is a refusal no retry changes. Before
+  the group is known, `ProbeToken` (the login wait's) reads it with the
+  token it probes, without refreshing.
 
 Details:
 

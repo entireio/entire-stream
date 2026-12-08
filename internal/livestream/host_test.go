@@ -1,3 +1,4 @@
+//nolint:goconst // the routes' and bodies' literal values, as sent
 package livestream_test
 
 import (
@@ -19,11 +20,13 @@ import (
 
 // hostModel answers the console's host routes from a script: each request
 // gets the next answer for its route (the last one repeats), and every
-// request is recorded.
+// request is recorded. A GET is the repo's metadata read (route "meta"),
+// recorded apart: by default it names testGroup.
 type hostModel struct {
 	mu       sync.Mutex
 	answers  map[string][]hostAnswer // by route
 	requests []hostRequest
+	metas    []hostRequest
 }
 
 type hostAnswer struct {
@@ -33,16 +36,27 @@ type hostAnswer struct {
 }
 
 type hostRequest struct {
-	route, token, body string
+	route, token, body, path string
 }
+
+// testGroup is the repo group the model's metadata names: the console's
+// routes go to repo_<testGroup>.
+const testGroup = "01JG0000000000000000000GRP"
 
 func (m *hostModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data, _ := io.ReadAll(r.Body) //nolint:errcheck // a test model
 	route := r.URL.Path[strings.LastIndex(r.URL.Path, "/host/")+len("/host/"):]
 	m.mu.Lock()
-	m.requests = append(m.requests, hostRequest{route, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), string(data)})
-	answers := m.answers[route]
+	req := hostRequest{route, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), string(data), r.URL.EscapedPath()}
 	a := hostAnswer{status: http.StatusNotFound}
+	if r.Method == http.MethodGet {
+		route, req.route = "meta", "meta"
+		m.metas = append(m.metas, req)
+		a = hostAnswer{status: http.StatusOK, body: `{"id":"` + testRepo + `","repo_group_id":"` + testGroup + `","full_name":"o/r"}`}
+	} else {
+		m.requests = append(m.requests, req)
+	}
+	answers := m.answers[route]
 	if len(answers) > 0 {
 		a = answers[0]
 		if len(answers) > 1 {
@@ -61,6 +75,12 @@ func (m *hostModel) sent() []hostRequest {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]hostRequest(nil), m.requests...)
+}
+
+func (m *hostModel) metaReads() []hostRequest {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]hostRequest(nil), m.metas...)
 }
 
 func newHostModel(t *testing.T, answers map[string][]hostAnswer) (*hostModel, *fakeCreds, *livestream.Client) {
@@ -366,5 +386,131 @@ func TestOversizeAnswerIsNotRetried(t *testing.T) {
 	err := c.PostHostState(t.Context(), "s1", livestream.HostState{HostID: hostA, Phase: "ended"})
 	if err == nil || livestream.Retryable(err) {
 		t.Fatalf("err = %v, retryable %v", err, livestream.Retryable(err))
+	}
+}
+
+// The console's routes are addressed by the repo's repo_ group id, which
+// the host reads once from the repo's metadata (GET /api/v0/repos/<the
+// placement>), with the client's token: the target names the placement
+// only.
+func TestHostRoutesUseTheRepoGroupID(t *testing.T) {
+	t.Parallel()
+	m, _, c := newHostModel(t, map[string][]hostAnswer{routeRegister: {{status: 200, body: `{"host_id":"` + hostA + `","web":false}`}},
+		routeHeartbeat: {{status: 204}}})
+	if _, err := c.RegisterHost(t.Context(), "s1", livestream.HostRegister{HostID: hostA, Machine: "mbp"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Heartbeat(t.Context(), "s1", hostA); err != nil {
+		t.Fatal(err)
+	}
+	metas := m.metaReads()
+	if len(metas) != 1 || metas[0].path != "/api/v0/repos/"+testRepo || metas[0].token != goodToken {
+		t.Fatalf("metadata reads %+v, want one of /api/v0/repos/%s with the token", metas, testRepo)
+	}
+	for _, req := range m.sent() {
+		if want := "/api/v0/repos/repo_" + testGroup + "/stream/sessions/s1/host/" + req.route; req.path != want {
+			t.Fatalf("path %s, want %s", req.path, want)
+		}
+	}
+}
+
+// The group comes from the metadata's id when that is already the repo_
+// form, else from its repo_group_id; an answer naming neither is a
+// refusal retrying won't change, and no host route is called.
+func TestRepoGroupFromTheMetadata(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"the public id", `{"id":"repo_01JG000000000000000000000Z","repo_group_id":"01JG0000000000000000000XXX"}`, "repo_01JG000000000000000000000Z"},
+		{"the group field", `{"id":"` + testRepo + `","repo_group_id":"01jg0000000000000000000grp"}`, "repo_" + testGroup},
+		{"neither", `{"id":"` + testRepo + `"}`, ""},
+		{"a group that isn't a ULID", `{"id":"` + testRepo + `","repo_group_id":"../x"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, _, c := newHostModel(t, map[string][]hostAnswer{"meta": {{status: 200, body: tc.body}}, routeHeartbeat: {{status: 204}}})
+			err := c.Heartbeat(t.Context(), "s1", hostA)
+			sent := m.sent()
+			if tc.want == "" {
+				if err == nil || livestream.Retryable(err) || len(sent) != 0 {
+					t.Fatalf("err = %v (retryable %v), sent %d", err, livestream.Retryable(err), len(sent))
+				}
+				return
+			}
+			if err != nil || len(sent) != 1 || !strings.HasPrefix(sent[0].path, "/api/v0/repos/"+tc.want+"/") {
+				t.Fatalf("err = %v, sent %+v, want the routes under %s", err, sent, tc.want)
+			}
+		})
+	}
+}
+
+// A failed metadata read is the host call's failure, retryable as its
+// status is, and never taken for a server without the console.
+func TestRepoGroupReadFails(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		answer    hostAnswer
+		retryable bool
+	}{
+		{hostAnswer{status: 503}, true},
+		{problem(404, "not_found", "repo not found"), false},
+		{problem(403, "forbidden", "no access"), false},
+	} {
+		t.Run(strconv.Itoa(tc.answer.status), func(t *testing.T) {
+			t.Parallel()
+			m, _, c := newHostModel(t, map[string][]hostAnswer{"meta": {tc.answer}, routeRegister: {{status: 200, body: `{"host_id":"` + hostA + `","web":false}`}}})
+			_, err := c.RegisterHost(t.Context(), "s1", livestream.HostRegister{HostID: hostA, Machine: "mbp"})
+			if err == nil || errors.Is(err, livestream.ErrConsoleUnsupported) || livestream.Retryable(err) != tc.retryable {
+				t.Fatalf("err = %v, retryable %v", err, livestream.Retryable(err))
+			}
+			if len(m.sent()) != 0 {
+				t.Fatalf("sent %+v before the group was known", m.sent())
+			}
+		})
+	}
+	// A later call reads it again: only a group read is kept.
+	m, _, c := newHostModel(t, map[string][]hostAnswer{"meta": {{status: 503}, {status: 200, body: `{"id":"` + testRepo + `","repo_group_id":"` + testGroup + `"}`}},
+		routeHeartbeat: {{status: 204}}})
+	if err := c.Heartbeat(t.Context(), "s1", hostA); err == nil {
+		t.Fatal("a 503 read: no error")
+	}
+	if err := c.Heartbeat(t.Context(), "s1", hostA); err != nil || len(m.metaReads()) != 2 {
+		t.Fatalf("err = %v, metadata reads %d", err, len(m.metaReads()))
+	}
+}
+
+// entire-api's 400 repo_group_id_required (a console route addressed by
+// anything but a repo_ group id) is a clear refusal, never retried.
+func TestRepoGroupIDRequired(t *testing.T) {
+	t.Parallel()
+	_, _, c := newHostModel(t, map[string][]hostAnswer{routeRegister: {problem(400, livestream.CodeRepoGroupIDRequired, "this route addresses a repo by its repo_ group id")}})
+	_, err := c.RegisterHost(t.Context(), "s1", livestream.HostRegister{HostID: hostA, Machine: "mbp"})
+	if !errors.Is(err, livestream.ErrRepoGroupIDRequired) || errors.Is(err, livestream.ErrConsoleUnsupported) || livestream.Retryable(err) {
+		t.Fatalf("err = %v", err)
+	}
+	if he, ok := errors.AsType[*livestream.HostError](err); !ok || he.Code != livestream.CodeRepoGroupIDRequired {
+		t.Fatalf("err = %#v", err)
+	}
+}
+
+// ProbeToken, the login wait's, reads the group with the token it is
+// given when none is known yet: a 401 there is the token refused, and
+// nothing refreshes.
+func TestProbeTokenReadsTheGroupWithItsToken(t *testing.T) {
+	t.Parallel()
+	m, creds, c := newHostModel(t, map[string][]hostAnswer{"meta": {{status: 401}}})
+	if err := c.ProbeToken(t.Context(), "s1", hostA, "candidate"); !errors.Is(err, livestream.ErrTokenRefused) {
+		t.Fatalf("err = %v", err)
+	}
+	if metas := m.metaReads(); len(metas) != 1 || metas[0].token != "candidate" || len(m.sent()) != 0 || creds.tokenRefreshes != 0 {
+		t.Fatalf("metadata reads %+v, sent %d, refreshes %d", metas, len(m.sent()), creds.tokenRefreshes)
+	}
+	m, _, c = newHostModel(t, map[string][]hostAnswer{routeHeartbeat: {{status: 204}}})
+	if err := c.ProbeToken(t.Context(), "s1", hostA, "candidate"); err != nil {
+		t.Fatal(err)
+	}
+	if sent := m.sent(); len(sent) != 1 || sent[0].token != "candidate" || !strings.Contains(sent[0].path, "/repo_"+testGroup+"/") {
+		t.Fatalf("sent %+v", sent)
 	}
 }

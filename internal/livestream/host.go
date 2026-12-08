@@ -22,6 +22,14 @@ import (
 // in this region" once each, and stop nothing: a failure is the caller's
 // to retry (Retryable) or act on.
 // The ingest doesn't use them.
+//
+// The console's routes are addressed by the repo's public id, its repo_
+// group id (/api/v0/repos/repo_<group ULID>/stream/sessions/…): entire-api
+// refuses anything else with 400 repo_group_id_required. The target names
+// the repo's placement (`entire repo view --json`'s repoId), which the
+// ingest keeps using; the group comes from the repo's metadata, read once
+// per client with the same token (GET /api/v0/repos/<placement>: its id
+// when that is already the repo_ form, else its repo_group_id).
 
 // The host routes' error codes the console acts on. entire-api answers
 // their refusals as application/problem+json ({type, title, status,
@@ -42,6 +50,9 @@ const (
 	// request: the session's control log is at its caps (50,000 events,
 	// 32 MiB), for good. Heartbeats and state still go.
 	CodeControlLogFull = "control_log_full"
+	// CodeRepoGroupIDRequired refuses a console route addressed by anything
+	// but the repo's repo_ group id (ErrRepoGroupIDRequired).
+	CodeRepoGroupIDRequired = "repo_group_id_required"
 
 	// codeNotFound is problem+json's code for a 404 without a more
 	// specific one: to the console, a 404 without a code.
@@ -64,6 +75,19 @@ var ErrConsoleUnsupported = errors.New("this Entire server doesn't support the c
 // hold the repo ("repo not in this region", no code), still so after the
 // target was refreshed: the route exists, the repo is served elsewhere.
 var ErrRepoElsewhere = errors.New("this Entire server doesn't hold the repo (not in this region)")
+
+// ErrRepoGroupIDRequired is a console route refused for its repo id (400
+// repo_group_id_required): the server wants the repo's repo_ group id and
+// took the one sent for something else. Sending it again won't change it.
+var ErrRepoGroupIDRequired = errors.New("this Entire server refused the repo id the console sent (it addresses the console by the repo's repo_ group id)")
+
+// errGroupLookup is a failed read of the repo's group id; its cause (a
+// *HostError, the network) says whether retrying may help.
+var errGroupLookup = errors.New("read the repo's group id")
+
+// errNoRepoGroup is repo metadata that names no group: an answer retrying
+// won't change.
+var errNoRepoGroup = errors.New("the server's repo metadata names no repo group (no repo_ id)")
 
 // errAnswerTooLarge is an answer over maxHostAnswer: sending again won't
 // shrink it.
@@ -100,7 +124,8 @@ func (e *HostError) Error() string {
 // this region" still standing after the call's target refresh), and a
 // cancelled context are not.
 func Retryable(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrConsoleUnsupported) || errors.Is(err, errAnswerTooLarge) {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrConsoleUnsupported) || errors.Is(err, errAnswerTooLarge) ||
+		errors.Is(err, errNoRepoGroup) {
 		return false
 	}
 	he, ok := errors.AsType[*HostError](err)
@@ -241,11 +266,12 @@ type PermissionResolve struct {
 // RegisterHost makes r.HostID session sessionID's host. A server without
 // the console routes is ErrConsoleUnsupported; one whose cell doesn't hold
 // the repo, after a target refresh, ErrRepoElsewhere; another host online
-// is a *HostError with CodeAlreadyRunning and its Machine.
+// is a *HostError with CodeAlreadyRunning and its Machine. A failed read of
+// the repo's group id is none of these.
 func (c *Client) RegisterHost(ctx context.Context, sessionID string, r HostRegister) (HostRegistration, error) {
 	var out HostRegistration
 	err := c.hostPost(ctx, sessionID, "register", r, &out)
-	if he, ok := errors.AsType[*HostError](err); ok && !errors.Is(err, ErrRepoElsewhere) &&
+	if he, ok := errors.AsType[*HostError](err); ok && !errors.Is(err, ErrRepoElsewhere) && !errors.Is(err, errGroupLookup) &&
 		(codeless404(he.StatusCode, response{code: he.Code}) || he.StatusCode == http.StatusMethodNotAllowed) {
 		return out, fmt.Errorf("register the console's host: %w (%w)", ErrConsoleUnsupported, err)
 	}
@@ -316,17 +342,36 @@ func (c *Client) permission(ctx context.Context, sessionID, requestID, what stri
 
 // ProbeToken sends one heartbeat of hostID with token, as given (no
 // refresh), to learn whether the server takes it: nil for any answer but a
-// 401 (ErrTokenRefused), a 429 or a 5xx (a *HostError), or no answer.
+// 401 (ErrTokenRefused), a 429 or a 5xx (a *HostError), or no answer. When
+// the repo's group id isn't known yet, the read of it, with token, is the
+// probe's first call, its answer read the same way.
 func (c *Client) ProbeToken(ctx context.Context, sessionID, hostID, token string) error {
 	apiURL, repoID, err := c.cfg.Credentials.Target(ctx)
 	if err != nil {
 		return fmt.Errorf("get repo target: %w", err)
 	}
+	group := c.knownGroup()
+	if group == "" {
+		status, data, after, err := c.metaDo(ctx, apiURL, repoID, token)
+		switch {
+		case err != nil:
+			return err
+		case status == http.StatusUnauthorized:
+			return ErrTokenRefused
+		case status == http.StatusTooManyRequests || status >= http.StatusInternalServerError:
+			return hostError(status, data, after)
+		case status < 200 || status >= 300:
+			return nil // the token is taken; the host's own calls meet the refusal
+		}
+		if group, err = c.keepGroup(data); err != nil {
+			return err
+		}
+	}
 	payload, err := json.Marshal(map[string]string{"host_id": hostID})
 	if err != nil {
 		return fmt.Errorf("encode the probe: %w", err)
 	}
-	status, data, after, err := c.hostDo(ctx, apiURL, repoID, token, sessionID, "heartbeat", payload)
+	status, data, after, err := c.hostDo(ctx, apiURL, group, token, sessionID, "heartbeat", payload)
 	switch {
 	case err != nil:
 		return err
@@ -338,78 +383,166 @@ func (c *Client) ProbeToken(ctx context.Context, sessionID, hostID, token string
 	return nil
 }
 
-// hostPost POSTs body to the host route of session sessionID and decodes a
-// 2xx answer into out (nil ignores it).
+// hostPost POSTs body to the host route of session sessionID, under the
+// repo's group id, and decodes a 2xx answer into out (nil ignores it).
 func (c *Client) hostPost(ctx context.Context, sessionID, route string, body, out any) error {
-	creds := c.cfg.Credentials
-	if creds == nil {
-		return errors.New("no credentials")
-	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("encode request: %w", err)
+	}
+	group, err := c.repoGroup(ctx)
+	if err != nil {
+		return err
+	}
+	data, err := c.hostCall(ctx, func(apiURL, _, token string) (int, []byte, time.Duration, error) {
+		return c.hostDo(ctx, apiURL, group, token, sessionID, route, payload)
+	})
+	if err != nil || out == nil || len(bytes.TrimSpace(data)) == 0 {
+		return err
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("an unreadable answer: %w", err)
+	}
+	return nil
+}
+
+// repoGroup is the repo's group id (repo_<ULID>), read from its metadata
+// at the first call and kept: a group is the repo's for good, whichever
+// cell serves it. A failed read isn't kept.
+func (c *Client) repoGroup(ctx context.Context) (string, error) {
+	if g := c.knownGroup(); g != "" {
+		return g, nil
+	}
+	data, err := c.hostCall(ctx, func(apiURL, repoID, token string) (int, []byte, time.Duration, error) {
+		return c.metaDo(ctx, apiURL, repoID, token)
+	})
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errGroupLookup, err)
+	}
+	g, err := c.keepGroup(data)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errGroupLookup, err)
+	}
+	return g, nil
+}
+
+func (c *Client) knownGroup() string {
+	c.groupMu.Lock()
+	defer c.groupMu.Unlock()
+	return c.group
+}
+
+// keepGroup reads the group id from repo metadata and keeps it: its id
+// when that is already the repo_ form, else repo_ and its repo_group_id.
+func (c *Client) keepGroup(data []byte) (string, error) {
+	var meta struct {
+		ID      string `json:"id"`
+		GroupID string `json:"repo_group_id"`
+	}
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return "", fmt.Errorf("unreadable repo metadata: %w", err)
+	}
+	group, public := strings.CutPrefix(meta.ID, repoGroupPrefix)
+	if !public {
+		group = meta.GroupID
+	}
+	group = strings.ToUpper(group)
+	if _, ok := ulidTime(group); !ok {
+		return "", errNoRepoGroup
+	}
+	c.groupMu.Lock()
+	defer c.groupMu.Unlock()
+	c.group = repoGroupPrefix + group
+	return c.group, nil
+}
+
+// repoGroupPrefix starts a repo's public id: repo_ and its group's ULID.
+const repoGroupPrefix = "repo_"
+
+// metaDo reads the metadata of repo repoID (a placement) with token.
+func (c *Client) metaDo(ctx context.Context, apiURL, repoID, token string) (int, []byte, time.Duration, error) {
+	return c.doRequest(ctx, http.MethodGet, strings.TrimRight(apiURL, "/")+"/api/v0/repos/"+url.PathEscape(repoID), token, nil)
+}
+
+// hostCall sends one call with send, given the target and a token, and
+// returns a 2xx answer's body. A 401 refreshes the token, a 409 wrong_cell
+// or a 404 "not in this region" the target, once each; a second "not in
+// this region" is ErrRepoElsewhere, a 400 repo_group_id_required
+// ErrRepoGroupIDRequired, any other refusal a *HostError.
+func (c *Client) hostCall(ctx context.Context, send func(apiURL, repoID, token string) (int, []byte, time.Duration, error)) ([]byte, error) {
+	creds := c.cfg.Credentials
+	if creds == nil {
+		return nil, errors.New("no credentials")
 	}
 	refreshedToken, refreshedTarget := false, false
 	for {
 		token, err := creds.Token(ctx)
 		if err != nil {
-			return fmt.Errorf("get token: %w", err)
+			return nil, fmt.Errorf("get token: %w", err)
 		}
 		apiURL, repoID, err := creds.Target(ctx)
 		if err != nil {
-			return fmt.Errorf("get repo target: %w", err)
+			return nil, fmt.Errorf("get repo target: %w", err)
 		}
-		status, data, after, err := c.hostDo(ctx, apiURL, repoID, token, sessionID, route, payload)
+		status, data, after, err := send(apiURL, repoID, token)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		switch {
 		case status >= 200 && status < 300:
-			if out == nil || len(bytes.TrimSpace(data)) == 0 {
-				return nil
-			}
-			if err := json.Unmarshal(data, out); err != nil {
-				return fmt.Errorf("an unreadable answer: %w", err)
-			}
-			return nil
+			return data, nil
 		case status == http.StatusUnauthorized && !refreshedToken:
 			refreshedToken = true
 			if err := creds.RefreshToken(ctx); err != nil {
-				return fmt.Errorf("refresh token after 401: %w", err)
+				return nil, fmt.Errorf("refresh token after 401: %w", err)
 			}
 		case status == http.StatusConflict && parseResponse(status, data).code == codeWrongCell && !refreshedTarget:
 			refreshedTarget = true
 			if err := creds.RefreshTarget(ctx); err != nil {
-				return fmt.Errorf("refresh target after wrong_cell: %w", err)
+				return nil, fmt.Errorf("refresh target after wrong_cell: %w", err)
 			}
 		case notInRegion(status, data) && !refreshedTarget:
 			// The target's cell doesn't hold the repo: like wrong_cell, the
 			// repo's cell may have changed since the target was cached.
 			refreshedTarget = true
 			if err := creds.RefreshTarget(ctx); err != nil {
-				return fmt.Errorf("refresh target after a 404 not in this region: %w", err)
+				return nil, fmt.Errorf("refresh target after a 404 not in this region: %w", err)
 			}
 		case notInRegion(status, data):
-			return fmt.Errorf("%w: %w", ErrRepoElsewhere, hostError(status, data, after))
+			return nil, fmt.Errorf("%w: %w", ErrRepoElsewhere, hostError(status, data, after))
+		case status == http.StatusBadRequest && parseResponse(status, data).code == CodeRepoGroupIDRequired:
+			return nil, fmt.Errorf("%w: %w", ErrRepoGroupIDRequired, hostError(status, data, after))
 		default:
-			return hostError(status, data, after)
+			return nil, hostError(status, data, after)
 		}
 	}
 }
 
-// hostDo sends one POST and returns its status, body (at most
-// maxHostAnswer bytes) and Retry-After.
-func (c *Client) hostDo(ctx context.Context, apiURL, repoID, token, sessionID, route string, payload []byte) (int, []byte, time.Duration, error) {
-	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(repoID) +
+// hostDo sends one POST to host route route of session sessionID, the repo
+// being group (its repo_ group id).
+func (c *Client) hostDo(ctx context.Context, apiURL, group, token, sessionID, route string, payload []byte) (int, []byte, time.Duration, error) {
+	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(group) +
 		"/stream/sessions/" + url.PathEscape(sessionID) + "/host/" + route
+	return c.doRequest(ctx, http.MethodPost, u, token, payload)
+}
+
+// doRequest sends one request of the host calls (payload nil: no body) and
+// returns its status, body (at most maxHostAnswer bytes) and Retry-After.
+func (c *Client) doRequest(ctx context.Context, method, u, token string, payload []byte) (int, []byte, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, hostCallBudget)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(payload))
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, body)
 	if err != nil {
 		return 0, nil, 0, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Accept", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
