@@ -26,16 +26,19 @@ func ownSession(ctx context.Context, o claudeOptions, getenv func(string) string
 	if getenv(claudeCodeEnv) != "1" || len(o.args) > 0 {
 		return agentrun.Own{}, false, nil
 	}
+	if runtime.GOOS == "windows" {
+		return agentrun.Own{}, true, errors.New("streaming the Claude session it runs in isn't supported on Windows yet: quit claude and run `entire stream claude:<session-id>`")
+	}
+	// No claude above this command: the marker is a stale one, left in a
+	// terminal's environment (tmux or a shell started from Claude), and a
+	// person typed it: a launch, as ever.
+	pid := agentrun.AncestorPID(ctx, func(args string) bool { return agentrun.RunsProgram(args, claudeBinName) })
+	if pid == 0 {
+		return agentrun.Own{}, false, nil
+	}
 	id := getenv(claudeIDEnv)
 	if id == "" {
 		return agentrun.Own{}, true, fmt.Errorf("claude didn't say which session this is (no %s): %s", claudeIDEnv, claudeOwnUsage)
-	}
-	if runtime.GOOS == "windows" {
-		return agentrun.Own{}, true, fmt.Errorf("streaming the Claude session it runs in isn't supported on Windows yet: quit claude and run `entire stream claude:%s`", id)
-	}
-	pid := agentrun.AncestorPID(ctx, func(args string) bool { return agentrun.RunsProgram(args, claudeBinName) })
-	if pid == 0 {
-		return agentrun.Own{}, true, fmt.Errorf("can't find the claude process this command runs under: %s", claudeOwnUsage)
 	}
 	return agentrun.Own{SessionID: id, AgentPID: pid}, true, nil
 }
