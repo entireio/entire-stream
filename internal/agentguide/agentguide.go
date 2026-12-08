@@ -28,9 +28,8 @@ same or a related issue, even in other files, stop: tell the user who (the
 owner's login), in which agent, and what they are working on (quote the
 intent or first prompt that matched briefly, and say which), and don't plan
 or edit further until the user answers. A session has an intent only when
-its agent records one, which the teammate's repo turns on with
-"session_intent": true in .entire/settings.json (entire stream init-agents
---intent sets it).
+its agent records one, which the CLI's session_intent setting controls in
+the teammate's repo.
 
 Before you edit files, run:
 

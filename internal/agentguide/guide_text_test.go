@@ -11,13 +11,12 @@ import (
 // either field (compare only one, ignore the other) fails.
 func TestGuideComparesIntent(t *testing.T) {
 	for name, tt := range map[string]struct{ text, want string }{
-		"guide order":       {Guide, "Compare both with your task: the intent first, since it is current, and the first prompt too, which may be broader than the intent."},
-		"guide table":       {Guide, "TASK: the session's intent, else its first prompt"},
-		"guide setting":     {Guide, `"session_intent": true`},
-		"guide self":        {Guide, "with this task as its intent or first prompt"},
-		"guide data":        {Guide, "intents, first prompts"},
-		"block order":       {block, "session's intent (what it does now) or firstPrompt looks like the same or a related issue"},
-		"guide setting cmd": {Guide, "entire stream init-agents --intent sets it"},
+		"guide order":   {Guide, "Compare both with your task: the intent first, since it is current, and the first prompt too, which may be broader than the intent."},
+		"guide table":   {Guide, "TASK: the session's intent, else its first prompt"},
+		"guide setting": {Guide, "the CLI's session_intent setting controls"},
+		"guide self":    {Guide, "with this task as its intent or first prompt"},
+		"guide data":    {Guide, "intents, first prompts"},
+		"block order":   {block, "session's intent (what it does now) or firstPrompt looks like the same or a related issue"},
 	} {
 		if !strings.Contains(oneLine(tt.text), tt.want) {
 			t.Errorf("%s: text lacks %q:\n%s", name, tt.want, tt.text)

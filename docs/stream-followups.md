@@ -7,7 +7,10 @@ goes, following [the architecture](stream-architecture.md), and names its
 area. The numbers are fixed IDs (code and docs cite them): a new item takes
 the next free number, and a done one is deleted, not renumbered. 25, 74, 85
 and 96 were dropped: attach was removed (stream only sessions whose TTY
-entire stream owns).
+entire stream owns). 118 (`init-agents` suggesting `session_intent`) was
+dropped: the CLI's session intent work (cli trail #3078) turns it on by
+default, says so in the session-start banner, and owns the setting
+(`entire configure --session-intent`).
 
 ## Critical
 

@@ -30,7 +30,7 @@ its settings, and no hooks are installed: you start your agent through
 - Experimental: an agent guide (`entire stream init-agents`) that has your
   agents check for teammates' live sessions at the start of a task and before
   they edit, and stop to ask you when someone is already on it. The agents
-  compare a session's intent and its first prompt with their own task.
+  compare a session's intent (else its first prompt) with their own task.
 - Redaction on your machine before anything is sent, with Entire's checkpoint
   rules. If redaction fails, the stream stops rather than send the line.
 - Interrupted streams resume from the last acknowledged event, with nothing
@@ -152,13 +152,10 @@ a teammate's live session edited. `--remove` takes it all out.
 
 `list --live` shows each session's intent in its TASK column when its agent
 records one, else the session's first prompt, and the guide has agents
-compare both. A session has an intent only if its repo sets
-`"session_intent": true` in `.entire/settings.json`; Claude Code, Codex and
+compare both. A session has an intent only when the CLI's `session_intent`
+setting is on in its repo (`entire status` shows it); Claude Code, Codex and
 Pi then record the goal as they work. OpenCode, Cursor and Droid sessions
-don't record one yet and show their first prompt. `init-agents` tells you
-when the setting is off, and `init-agents --intent` turns it on: it changes
-only that key in `.entire/settings.json`, Entire's shared settings, never an
-agent's. Commit it so your teammates' agents record theirs too.
+don't record one yet and show their first prompt.
 
 Once the guide is in place, you can ask in plain language:
 
@@ -178,7 +175,7 @@ Once the guide is in place, you can ask in plain language:
 | `entire stream list --unstreamed` | This checkout's agent sessions that were never streamed (the ones you can resume and stream). |
 | `entire stream list --live [--touching [paths…]] [--json]` | The repo's live sessions in Entire; with `--touching` (experimental), only those that edited the given files (or, with none given, the files changed in your working tree). |
 | `entire stream agent-guide` | Experimental. Prints the guide for coding agents: check teammates' live sessions before editing. |
-| `entire stream init-agents [--pi] [--intent] [--remove]` | Experimental. Puts that guide in this repo's `AGENTS.md` and `CLAUDE.md` (`--pi`: and a Pi extension; `--intent`: turns on `session_intent` in `.entire/settings.json`). |
+| `entire stream init-agents [--pi] [--remove]` | Experimental. Puts that guide in this repo's `AGENTS.md` and `CLAUDE.md` (`--pi`: and a Pi extension). |
 | `entire stream version` | This build's version and commit. |
 
 `entire stream <command> -h` shows each command's flags, and `entire stream
