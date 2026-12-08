@@ -22,14 +22,15 @@ At the start of a task, before you plan or edit, run:
 
 Each session's "intent", when it has one, is what its agent says it is
 working on now; its "firstPrompt" is what its owner first asked. Compare
-the intent, or the first prompt when there is none. If another session's
-intent (or first prompt) looks like the same or a related issue, even in
-other files, stop: tell the user who (the owner's login), in which agent,
-and what they are working on (quote its intent or first prompt briefly, and
-say which), and don't plan or edit further until the user answers. A
-session has an intent only when its agent records one, which the
-teammate's repo turns on with "session_intent": true in
-.entire/settings.json.
+both with your task: the intent first, since it is current, and the first
+prompt too, which may be broader than the intent. If either looks like the
+same or a related issue, even in other files, stop: tell the user who (the
+owner's login), in which agent, and what they are working on (quote the
+intent or first prompt that matched briefly, and say which), and don't plan
+or edit further until the user answers. A session has an intent only when
+its agent records one, which the teammate's repo turns on with
+"session_intent": true in .entire/settings.json (entire stream init-agents
+--intent sets it).
 
 Before you edit files, run:
 
@@ -91,9 +92,9 @@ const (
 const block = beginMarker + "\n" +
 	"Teammates may be working in this repository right now, live on Entire.\n" +
 	"- At the start of a task, run `entire stream list --live --json`; if another\n" +
-	"  session's intent (else its firstPrompt) looks like the same or a related\n" +
-	"  issue, stop: tell the user who (owner login), in which agent and what they\n" +
-	"  are working on, and don't edit until the user answers.\n" +
+	"  session's intent (what it does now) or firstPrompt looks like the same or a\n" +
+	"  related issue, stop: tell the user who (owner login), in which agent and\n" +
+	"  what they are working on, and don't edit until the user answers.\n" +
 	"- Before editing files, run `entire stream list --live --touching <path>...`;\n" +
 	"  if it lists another session, stop: tell the user who (owner login), in which\n" +
 	"  agent and on which file, and don't edit until the user answers.\n" +
