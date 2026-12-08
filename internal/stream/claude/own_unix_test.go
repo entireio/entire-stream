@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"crypto/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,7 @@ func newOwnEnv(t *testing.T) ownEnv {
 	// developer's own.
 	fake := streamtest.Script(t, claudeBinName, "echo fake claude launched\nexit 3\n")
 	streamtest.LiveEnv(t, dir, fake, api, home)
+	streamtest.ViaLogin(t) // an agent's own session takes no target override
 	streamtest.OptIn(t, dir)
 	store := filepath.Join(home, "projects", streamtest.ClaudeProjectDir(repo))
 	if err := os.MkdirAll(store, 0o700); err != nil {
@@ -212,8 +214,12 @@ func TestClaudeRunByClaudeWithoutSessionID(t *testing.T) {
 func TestClaudeRunByClaudeKeepsItsContext(t *testing.T) {
 	e := newOwnEnv(t)
 	asked := filepath.Join(t.TempDir(), "asked")
+	login, err := exec.LookPath("entire") // the fake entire newOwnEnv put on PATH
+	if err != nil {
+		t.Fatal(err)
+	}
 	entire := streamtest.Script(t, "entire", `echo "$*" >> '`+asked+`'
-for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; exit 2
+exec '`+login+`' "$@"
 `)
 	t.Setenv("PATH", filepath.Dir(entire)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	w := openClaudeWindow(t, "--context", "work")
@@ -448,5 +454,63 @@ func TestClaudeStaleMarkerLaunches(t *testing.T) {
 	})
 	if data, _ := os.ReadFile(out); !strings.Contains(string(data), "fake claude launched") { //nolint:errcheck // read above
 		t.Fatalf("not launched; printed %q", data)
+	}
+}
+
+// A session Claude streams itself is redacted like every stream: a token in
+// its history, and one written after the stream started, reach the server
+// as REDACTED, never as written.
+func TestClaudeRunByClaudeRedactsTheSession(t *testing.T) {
+	e := newOwnEnv(t)
+	before, after := fakeToken(t), fakeToken(t)
+	streamtest.AppendTo(t, e.transcript, strings.Replace(streamtest.ClaudeLine(e.dir, ownID, 4), "message 4", "message 4 token "+before, 1))
+	w := openClaudeWindow(t)
+	if out, code := w.result(t); code != "0" {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	streamtest.WaitFor(t, "the transcript so far", func() bool { return len(e.in.Events(ownID)) >= 5 })
+	streamtest.AppendTo(t, e.transcript, strings.Replace(streamtest.ClaudeLine(e.dir, ownID, 5), "message 5", "message 5 token "+after, 1))
+	streamtest.WaitFor(t, "the line written after", func() bool { return len(e.in.Events(ownID)) >= 6 })
+	var sent strings.Builder
+	for _, body := range e.in.Received() {
+		sent.Write(body)
+	}
+	for _, token := range []string{before, after} {
+		if strings.Contains(sent.String(), token) {
+			t.Fatalf("token %s reached the server unredacted", token)
+		}
+	}
+	if n := strings.Count(sent.String(), "REDACTED"); n < 2 {
+		t.Fatalf("%d REDACTED in what was sent, want both tokens' placeholders:\n%s", n, sent.String())
+	}
+}
+
+// fakeToken is a random GitHub-token-shaped string, which redaction's
+// built-in rules replace.
+func fakeToken(t *testing.T) string {
+	t.Helper()
+	const alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 36)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	for i := range b {
+		b[i] = alnum[int(b[i])%len(alnum)]
+	}
+	return "ghp_" + string(b)
+}
+
+// An agent's own session takes no target override, not even a local
+// server's (a listener on this machine would get the session and the
+// token): refused before anything starts, and nothing streams.
+func TestClaudeRunByClaudeRefusesATargetOverride(t *testing.T) {
+	e := newOwnEnv(t)
+	t.Setenv(agentrun.APIEnv, "http://127.0.0.1:9")
+	out, code := openClaudeWindow(t).result(t)
+	if code != "1" || !strings.Contains(out, "streams only to the server and repository the Entire CLI resolves") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := e.in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
 	}
 }

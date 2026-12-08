@@ -250,6 +250,15 @@ or relinked between runs changes those events; follow-up 75):
    event per launch follows its `records` event, in record order (below).
    Then a `config` event when they name a new model, then one or more
    `files.edited` events when they complete successful edits (below).
+   Records are sent as the adapter returns them, whatever their op. Since
+   entireio/cli#3278 the Claude, Pi and Codex adapters also return `anchor`
+   records (`transcript.OpAnchor`, `{op: "anchor", id, sourceId, ts,
+   anchor: {session: "<agent>:<agent session id>", turn: "<turn id>"}}`)
+   for the turn anchor the entire CLI injects into each turn's context; they
+   survive the line's redaction unchanged. entire-api stores them with the
+   other records but makes no message of them: no snapshot message, no
+   position, not counted in `messageCount`. Only the agent packages' hooks
+   look into records, and they read tool calls, which anchors don't carry.
 3. Last: `session.close` `{reason: "ended"}`, only when Claude's `SessionEnd`
    arrives. Stopping or crashing the observer never closes the stream.
 
@@ -1405,14 +1414,16 @@ and the user's basics, locale, proxies and TLS certificates, `ENTIRE_*`,
 That background run (`HandedOff`) checks again, as anything can set
 `ENTIRE_STREAM_OWN` (a prompt injection could have the agent do it by
 hand): the window is still the process that asked (its start), the
-stream's target isn't overridden to another machine, the opt-in, and the
-agent's own checks (Claude's record). An agent's own session streams only
-to the server and repository the Entire CLI resolves: `ENTIRE_STREAM_API`
-and `ENTIRE_STREAM_REPO_ID` (local development overrides) reach the
-background run only with a server override to this machine, and a hand-off
-with any other (a remote server, or a repository on the CLI's own server)
-is refused, so nothing an agent runs can send the session, and the token,
-to another server or repository. It then locates the session, claims it and checks the
+stream's target isn't overridden, the opt-in, and the agent's own checks
+(Claude's record). An agent's own session streams only to the server and
+repository the Entire CLI's login resolves: `ENTIRE_STREAM_API` and
+`ENTIRE_STREAM_REPO_ID` (overrides for developing stream itself) are
+refused when the agent asks, never reach the background run, and refuse a
+hand-off that carries them, a server on this machine included, so nothing
+an agent runs can send the session, and the token, to another server or
+repository, or to a listener of its own. To stream an asked-for session to
+a local entire-api, log in to it (`entire login`, `--context`). It then
+locates the session, claims it and checks the
 credentials (`StartStreaming`), and writes `ok <live link line>` or `error
 <why>` to the pipe. The agent's command prints `Streaming this <Agent>
 session (<id>) to Entire: <link>` and `It closes when <program> quits. To
@@ -1451,7 +1462,8 @@ Entire, as a launch's does. Such a session can't carry downstream messages
 What these checks guard against, and what they don't. They stop an agent
 talked into running `entire stream claude` (a prompt injection in a file
 it reads) from streaming where its user didn't opt in, from an unattended
-session, to another server, or past the window that asked; the guide tells
+session, to another server or a listener on this machine, or past the
+window that asked; the guide tells
 the agent to do it only when the user asks, and the agent's permission
 prompt for shell commands applies as for any command. In a clone that opted
 in, an injected ask in an attended session does stream (to the user's own
@@ -1791,7 +1803,10 @@ redacts them (`stream-replay --check`):
 2. Every snapshot message ID is a fold key (the record ID: the assistant's
    message ID, `@L<line>` for a user line) of a Convert line; no ID appears
    twice; and its `position` is that key's index in creation order, so order
-   and gaps are checked too. A Convert line may be missing only when the
+   and gaps are checked too. Anchor lines are Convert lines but no messages,
+   as entire-api folds with a CLI that knows no `anchor` op: a key only an
+   anchor record created (or that later records target) is left out of
+   creation order until a message record takes it. A Convert line may be missing only when the
    server renders it as nothing because it has no text and no tool calls (seen
    for a user line whose only text was a system reminder the adapter strips);
    any other missing line fails the check.
@@ -1800,8 +1815,8 @@ redacts them (`stream-replay --check`):
    equal the line's `tool_use` blocks in order: `id`, `name`, `input` (as JSON),
    and the result (`success` renders as type `text`, `error` as `error`, with
    the same output).
-4. `session.messageCount` equals the number of fold keys (it counts messages
-   created, rendered or not), and the session is `closed` with `ended`
+4. `session.messageCount` equals the number of fold keys in creation order
+   (it counts messages created, rendered or not; anchors are none), and the session is `closed` with `ended`
    (unless the session is expected to be open).
 
 ### Local runs against entire-api
@@ -1836,7 +1851,7 @@ For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned to the nightly tag `v0.13.5-nightly.202611160626.76f1b5129`, its `main` at the merge of entireio/cli#2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses; it contains the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results). Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
+- `github.com/entireio/cli` is pinned to the nightly tag `v0.13.7-nightly.202612040616.f95c480b1`, the first with entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi and Codex adapters and the compact transcript's `anchor` line). It contains #2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses), the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results. Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude

@@ -24,20 +24,23 @@ const testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
 
 // server models entire-api for one session: the ingest stores and acks
 // events, folds their records as the server does, and the viewer stream's
-// snapshot shows the folded lines as messages.
+// snapshot shows the folded lines as messages. Like entire-api, whose pinned
+// CLI knows no anchor op, it folds no anchor record, nor a record that
+// targets an id only an anchor introduced until a message record takes it.
 type server struct {
-	mu     sync.Mutex
-	seq    int
-	folder *transcript.Folder
-	order  []string // message IDs in creation order
-	seen   map[string]bool
-	closed bool
-	bodies [][]byte
+	mu      sync.Mutex
+	seq     int
+	folder  *transcript.Folder
+	order   []string // message IDs in creation order
+	seen    map[string]bool
+	skipped map[string]bool // ids only an anchor introduced
+	closed  bool
+	bodies  [][]byte
 }
 
 func newServer(t *testing.T, label string) (*server, string) {
 	t.Helper()
-	s := &server{folder: transcript.NewFolder(transcript.Options{Agent: label}), seen: map[string]bool{}}
+	s := &server{folder: transcript.NewFolder(transcript.Options{Agent: label}), seen: map[string]bool{}, skipped: map[string]bool{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", s.ingest)
 	mux.HandleFunc("GET /api/v0/repos/{repo}/stream/sessions/{session}/events", s.snapshot)
@@ -76,7 +79,24 @@ func (s *server) ingest(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			touched, err := s.folder.Apply(rb.Records)
+			// Fold no anchor, nor a record that targets an id only an
+			// anchor introduced; a message record takes such an id back.
+			var foldable []transcript.Record
+			for _, r := range rb.Records {
+				switch {
+				case r.Op == transcript.OpAnchor:
+					if !s.seen[r.ID] {
+						s.skipped[r.ID] = true
+					}
+					continue
+				case r.Op == transcript.OpMessage:
+					delete(s.skipped, r.ID)
+				case s.skipped[r.ID]:
+					continue
+				}
+				foldable = append(foldable, r)
+			}
+			touched, err := s.folder.Apply(foldable)
 			if err != nil {
 				w.WriteHeader(http.StatusBadRequest)
 				return

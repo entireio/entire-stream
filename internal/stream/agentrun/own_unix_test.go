@@ -420,20 +420,18 @@ func TestFollowOwnEndsWhenTheWindowMovesOn(t *testing.T) {
 	}
 }
 
-// An agent's own session streams only to the server the CLI is logged in
-// to, or a local one: a remote ENTIRE_STREAM_API (and its repo) never reaches
-// the background run, and a background run handed one by hand refuses.
-func TestOwnTargetIsNeverRemote(t *testing.T) {
+// An agent's own session streams only to the server and repository the
+// CLI's login resolves: no target override reaches the background run, not
+// even a local server's, and a background run handed one by hand refuses.
+func TestOwnTargetIsNeverOverridden(t *testing.T) {
 	for _, tc := range []struct {
-		api, repo string
-		remote    bool
+		api, repo  string
+		overridden bool
 	}{
 		{"", "", false},
-		{"http://127.0.0.1:18093", "01ABC", false},
-		{"http://localhost:8092", "", false},
+		{"http://127.0.0.1:18093", "01ABC", true}, // a listener on this machine
+		{"http://localhost:8092", "", true},
 		{"https://attacker.example", "01ABC", true},
-		{"https://evil.entire.io.x", "", true},
-		{"not a url\x7f", "", true},
 		{"", "01ATTACKERSREPO", true}, // the production server, another repository
 	} {
 		env := []string{pathBin}
@@ -443,38 +441,29 @@ func TestOwnTargetIsNeverRemote(t *testing.T) {
 		if tc.repo != "" {
 			env = append(env, repoIDEnv+"="+tc.repo)
 		}
-		if got := remoteTarget(env); got != tc.remote {
-			t.Errorf("remoteTarget(%q, %q) = %v, want %v", tc.api, tc.repo, got, tc.remote)
+		if got := targetOverridden(env); got != tc.overridden {
+			t.Errorf("targetOverridden(%q, %q) = %v, want %v", tc.api, tc.repo, got, tc.overridden)
 		}
-		kept := strings.Join(ownEnvOf(env, nil), " ")
-		if tc.remote && (strings.Contains(kept, APIEnv) || strings.Contains(kept, repoIDEnv)) {
+		if kept := strings.Join(ownEnvOf(env, nil), " "); strings.Contains(kept, APIEnv) || strings.Contains(kept, repoIDEnv) {
 			t.Errorf("%q, %q: the override reached the background run: %s", tc.api, tc.repo, kept)
 		}
-		if !tc.remote && tc.api != "" && !strings.Contains(kept, APIEnv+"="+tc.api) {
-			t.Errorf("%q: a local override was dropped: %s", tc.api, kept)
-		}
 	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRemoteHandOffHelper$")
 	started, err := ProcessStart(t.Context(), os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%d:%d:s1", ownEnv, os.Getpid(), started), APIEnv+"=https://attacker.example", "ENTIRE_TEST_REMOTE=1")
-	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "refused: an agent's own session streams only to the server and repository the Entire CLI resolves") {
-		t.Fatalf("helper: %v\n%s", err, out)
-	}
-	// A repository override alone (the production server, another repo) too.
-	cmd = exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRemoteHandOffHelper$")
-	cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%d:%d:s1", ownEnv, os.Getpid(), started), repoIDEnv+"=01ATTACKERSREPO", "ENTIRE_TEST_REMOTE=1")
-	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "refused: an agent's own session streams only to the server and repository") {
-		t.Fatalf("repo override: %v\n%s", err, out)
+	for _, override := range []string{APIEnv + "=https://attacker.example", APIEnv + "=http://127.0.0.1:9", repoIDEnv + "=01ATTACKERSREPO"} {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRemoteHandOffHelper$")
+		cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%d:%d:s1", ownEnv, os.Getpid(), started), override, "ENTIRE_TEST_REMOTE=1")
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "refused: an agent's own session streams only to the server and repository the Entire CLI resolves") {
+			t.Fatalf("%s: %v\n%s", override, err, out)
+		}
 	}
 }
 
 func TestRemoteHandOffHelper(t *testing.T) {
 	if os.Getenv("ENTIRE_TEST_REMOTE") != "1" {
-		t.Skip("run by TestOwnTargetIsNeverRemote")
+		t.Skip("run by TestOwnTargetIsNeverOverridden")
 	}
 	ran := false
 	_, err := HandedOff(context.Background(), func(Own) error { ran = true; return nil })
