@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01VCyMP2yeydnTQa3qECfbsG",
+  "agent_id": "a7e5c942c9d8e8708",
+  "task_description": "Stream: group IDs + new fixtures",
+  "token_usage": {
+    "input_tokens": 248,
+    "cache_creation_tokens": 285747,
+    "cache_read_tokens": 25565196,
+    "output_tokens": 80034,
+    "api_call_count": 121
+  },
+  "started_at": "2026-12-07T16:03:05.700589-08:00",
+  "completed_at": "2026-12-07T16:32:01.624559-08:00"
+}

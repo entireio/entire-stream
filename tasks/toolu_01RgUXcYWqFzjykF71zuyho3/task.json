@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01RgUXcYWqFzjykF71zuyho3",
+  "agent_id": "a00f8930fb064fba4",
+  "task_description": "Live end-to-end run of final stack",
+  "token_usage": {
+    "input_tokens": 356,
+    "cache_creation_tokens": 289380,
+    "cache_read_tokens": 34191950,
+    "output_tokens": 87938,
+    "api_call_count": 173
+  },
+  "started_at": "2026-12-07T17:44:08.341164-08:00",
+  "completed_at": "2026-12-07T18:38:07.529917-08:00"
+}

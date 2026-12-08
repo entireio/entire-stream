@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01FeshJ4PoeZYz3w2HyFtJax",
+  "agent_id": "a766a81d5fb4dfc7e",
+  "task_description": "API B2: SSE read race + six lows",
+  "token_usage": {
+    "input_tokens": 182,
+    "cache_creation_tokens": 411556,
+    "cache_read_tokens": 14025969,
+    "output_tokens": 65061,
+    "api_call_count": 87
+  },
+  "started_at": "2026-12-07T16:57:24.460483-08:00",
+  "completed_at": "2026-12-07T17:20:33.247396-08:00"
+}
