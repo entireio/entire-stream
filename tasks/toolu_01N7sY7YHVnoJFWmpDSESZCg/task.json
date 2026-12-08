@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01N7sY7YHVnoJFWmpDSESZCg",
+  "agent_id": "a0f8d7fdc3ce886fe",
+  "task_description": "Merge main into 94 and console stack",
+  "token_usage": {
+    "input_tokens": 78,
+    "cache_creation_tokens": 208570,
+    "cache_read_tokens": 2996641,
+    "output_tokens": 14231,
+    "api_call_count": 36
+  },
+  "started_at": "2026-12-08T12:49:01.067057-08:00",
+  "completed_at": "2026-12-08T13:09:22.103722-08:00"
+}
