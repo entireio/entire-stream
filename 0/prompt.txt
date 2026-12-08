@@ -1,0 +1,85 @@
+what else can we do for risk to confidence, since risk is higher than the confidence still
+
+---
+
+go ahead
+
+---
+
+but this doesn't change anything on trail evals
+
+---
+
+okay yes, then the user should approve
+
+---
+
+yes
+
+---
+
+well i think if the user runs entire stream <agent>, then they shouoldnt have to approve again right?
+
+---
+
+yes
+
+---
+
+web app already has browser-session authentication and CSRF protection for the approval action. - can we use this then?
+
+---
+
+okay why don't you do this then
+
+---
+
+i see the testing window, but i didn't see the approval. the testing window has also weirdly sized elements, like the Checkpoints on hte right i can't really see, idk why this would be
+
+---
+
+Checkpoints panel clipping - why would there be any window resizing from what's on main today?
+
+---
+
+look at differecne from main oplease
+
+---
+
+i just only want you to add approval and not regress anything on main's sizing
+
+---
+
+so can you verify
+
+---
+
+okay so have you pushed the changes for approval? or can i see what the approval looks like alos?
+
+---
+
+okay i see the sharing approved, but then i don't see the session and i assume that this approval is for the lvie session
+
+---
+
+why would there be two separate states? i thought the approval was for like just the session you asked your agent to stream, opens up that session, asks for additional approval
+
+---
+
+why does this have to be separate? and i guess when you approve once, does this mean it always approves? We have also an existing approval for like cli sign in, and maybe that design is better if you need the one time approval.
+
+---
+
+yes
+
+---
+
+yes this is good, but deisgn looks hte same
+
+---
+
+that's good
+
+---
+
+why don't you push?
