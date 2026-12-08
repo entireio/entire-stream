@@ -61,6 +61,9 @@ func ownRun(ctx context.Context, o openCodeOptions, out, errout io.Writer) error
 	if err != nil {
 		return fmt.Errorf("the OpenCode window of session %s: %w: %s", id, err, openCodeOwnHelp)
 	}
+	if err := checkWindow(ctx, pid); err != nil {
+		return err
+	}
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: agentrun.Own{SessionID: id, AgentPID: pid}, Agent: agent.AgentName, Program: openCodeBinName,
 		Args: append([]string{openCodeBinName}, o.Args()...),
@@ -122,6 +125,26 @@ func isOpenCodeWindow(args string) bool {
 	return agentrun.RunsProgram(args, openCodeBinName) && !slices.Contains(strings.Fields(args), "serve")
 }
 
+// openCodeRun is OpenCode's subcommand that runs it with a message, unattended.
+const openCodeRun = "run"
+
+// checkWindow refuses pid as the window of a session that streams itself
+// unless it is an OpenCode window someone types into: not `opencode run`
+// (OpenCode run with a message, which nobody watches).
+func checkWindow(ctx context.Context, pid int) error {
+	args, err := agentrun.ProcessArgs(ctx, pid)
+	if err != nil {
+		return fmt.Errorf("can't read the OpenCode window's command line (pid %d): %w", pid, err)
+	}
+	if !isOpenCodeWindow(args) {
+		return fmt.Errorf("process %d isn't an OpenCode window: %s", pid, openCodeOwnHelp)
+	}
+	if words, _ := agentrun.ProgramArgs(args, openCodeBinName); agentrun.FirstOperand(words, openCode2Args.valued()) == openCodeRun {
+		return errors.New("only an OpenCode session you are typing into can stream itself; this one runs unattended (`opencode run`): start it with `entire stream opencode` instead")
+	}
+	return nil
+}
+
 // runOwn is the background run ownRun starts: it streams OpenCode session
 // own.SessionID until the OpenCode window own.AgentPID exits, then closes
 // it. Every failure before the stream starts goes back to ownRun
@@ -133,8 +156,11 @@ func runOwn(ctx context.Context, o openCodeOptions, own agentrun.Own, errout io.
 	}
 	// Again here, as anything can set ENTIRE_STREAM_OWN, and first: the
 	// handed opencode is run, and the checkout written to, only in a clone
-	// that opted in.
+	// that opted in, for a window someone types into.
 	if err := agentrun.RequireOptInHere(ctx, agent.AgentName, openCodeBinName, own.SessionID); err != nil {
+		return fail(err)
+	}
+	if err := checkWindow(ctx, own.AgentPID); err != nil {
 		return fail(err)
 	}
 	bin := handedOpenCode(os.Getenv(openCodeBinEnv))

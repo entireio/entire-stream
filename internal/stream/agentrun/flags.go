@@ -52,9 +52,35 @@ func (o Options) Args() []string {
 // first word's base name, or, under a shell or a script runtime (sh, bash,
 // node, bun), its second word's; ".exe" aside (npm's opencode.exe).
 func RunsProgram(args, name string) bool {
+	_, ok := ProgramArgs(args, name)
+	return ok
+}
+
+// ProgramArgs is the arguments command line args gives program name, and
+// whether args runs it (RunsProgram).
+func ProgramArgs(args, name string) ([]string, bool) {
 	words := strings.Fields(args)
 	if len(words) > 1 && slices.Contains([]string{"sh", "bash", "zsh", "node", "bun"}, filepath.Base(words[0])) {
 		words = words[1:]
 	}
-	return len(words) > 0 && strings.TrimSuffix(filepath.Base(words[0]), ".exe") == name
+	if len(words) == 0 || strings.TrimSuffix(filepath.Base(words[0]), ".exe") != name {
+		return nil, false
+	}
+	return words[1:], true
+}
+
+// FirstOperand is args' first word that isn't an option or the value of
+// one of valued (options given as "--opt value"; "--opt=value" is one
+// word): a subcommand, if args has one; "" when there is none.
+func FirstOperand(args, valued []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			return a
+		}
+		if slices.Contains(valued, a) {
+			i++
+		}
+	}
+	return ""
 }
