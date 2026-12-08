@@ -1,0 +1,3 @@
+The `entire stream` command does not work in Dekstop applicatin (Claude Desktop, Codex App, and IDEs), this is avaible today in the terminal/CLI only. (note that you can resume a session with ``entire stream <agent>:<session-id>`
+
+can you put this in the limits section (in a new branch)
