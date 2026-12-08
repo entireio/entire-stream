@@ -40,6 +40,7 @@ func ownCodexEnvOf(t *testing.T, origin string) (string, *streamtest.Ingest) {
 	home := filepath.Join(t.TempDir(), "home")
 	streamtest.LiveEnv(t, dir, "", api, home)
 	streamtest.OptIn(t, dir)
+	streamtest.ViaLogin(t) // an agent's own session takes no target override
 	days := filepath.Join(home, "codex-home", "sessions", "2030", "01", "02")
 	if err := os.MkdirAll(days, 0o700); err != nil {
 		t.Fatal(err)
