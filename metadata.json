@@ -15,17 +15,17 @@
     }
   ],
   "token_usage": {
-    "input_tokens": 110,
-    "cache_creation_tokens": 1005064,
-    "cache_read_tokens": 14608035,
-    "output_tokens": 36716,
-    "api_call_count": 47,
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0,
     "subagent_tokens": {
-      "input_tokens": 536,
-      "cache_creation_tokens": 2830327,
-      "cache_read_tokens": 66017700,
-      "output_tokens": 161644,
-      "api_call_count": 262
+      "input_tokens": 224,
+      "cache_creation_tokens": 246805,
+      "cache_read_tokens": 15628103,
+      "output_tokens": 63380,
+      "api_call_count": 111
     }
   },
   "redaction": {
