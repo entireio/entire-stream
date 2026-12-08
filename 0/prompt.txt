@@ -1,0 +1,43 @@
+see this that im working on so users using stream can ask their agent to stream while in an agent session and not just at the beginning of sessions because usually someone has long session that might not already have been streamed. I have these trails, Trail: 1/3 Claude
+Link: entire-stream/82
+  (https://entire.com/gh/entireio/-/trails/3074/changes/entire-stream/82)
+PR: #83, ready for review
+────────────────────────────────────────
+Trail: 2/3 Codex and OpenCode
+Link: entire-stream/83
+  (https://entire.com/gh/entireio/-/trails/3075/changes/entire-stream/83)
+PR: #84, draft
+────────────────────────────────────────
+Trail: 3/3 Pi and refusals
+Link: entire-stream/84
+  (https://entire.com/gh/entireio/-/trails/3076/changes/entire-stream/84)
+PR: #85, draft, on hold
+────────────────────────────────────────
+Trail: CLI allowlist
+Link: cli/1913
+  (https://entire.com/gh/entireio/-/trails/3069/changes/cli/1913)
+PR: cli#3284, ready for review (the other session is working
+  on it) 
+
+
+The first one (1/3) confidence evals to risk are terrible and claude says its the feature itself, but i am doubtful. Can you look at this whole feature add and see why 1/3 is so high risk and not confident?
+
+---
+
+so would requiring the session id match help with the checkWindow?
+
+---
+
+okay can you try this?
+
+---
+
+can you run real cladue session to test?
+
+---
+
+okay tell me when you push the fix
+
+---
+
+does this fix also address the increase in drift and security risk?
