@@ -534,27 +534,34 @@ func TestFollowOwnEndsWhenTheWindowMovesOn(t *testing.T) {
 // to, or a local one: a remote ENTIRE_STREAM_API (and its repo) never reaches
 // the background run, and a background run handed one by hand refuses.
 func TestOwnTargetIsNeverRemote(t *testing.T) {
-	for api, remote := range map[string]bool{
-		"":                         false,
-		"http://127.0.0.1:18093":   false,
-		"http://localhost:8092":    false,
-		"https://attacker.example": true,
-		"https://evil.entire.io.x": true,
-		"not a url\x7f":            true,
+	for _, tc := range []struct {
+		api, repo string
+		remote    bool
+	}{
+		{"", "", false},
+		{"http://127.0.0.1:18093", "01ABC", false},
+		{"http://localhost:8092", "", false},
+		{"https://attacker.example", "01ABC", true},
+		{"https://evil.entire.io.x", "", true},
+		{"not a url\x7f", "", true},
+		{"", "01ATTACKERSREPO", true}, // the production server, another repository
 	} {
-		env := []string{pathBin, APIEnv + "=" + api, repoIDEnv + "=01ABC"}
-		if api == "" {
-			env = []string{pathBin}
+		env := []string{pathBin}
+		if tc.api != "" {
+			env = append(env, APIEnv+"="+tc.api)
 		}
-		if got := remoteTarget(env); got != remote {
-			t.Errorf("remoteTarget(%q) = %v, want %v", api, got, remote)
+		if tc.repo != "" {
+			env = append(env, repoIDEnv+"="+tc.repo)
+		}
+		if got := remoteTarget(env); got != tc.remote {
+			t.Errorf("remoteTarget(%q, %q) = %v, want %v", tc.api, tc.repo, got, tc.remote)
 		}
 		kept := strings.Join(ownEnvOf(env, nil), " ")
-		if remote && (strings.Contains(kept, APIEnv) || strings.Contains(kept, repoIDEnv)) {
-			t.Errorf("%q: the override reached the background run: %s", api, kept)
+		if tc.remote && (strings.Contains(kept, APIEnv) || strings.Contains(kept, repoIDEnv)) {
+			t.Errorf("%q, %q: the override reached the background run: %s", tc.api, tc.repo, kept)
 		}
-		if !remote && api != "" && !strings.Contains(kept, APIEnv+"="+api) {
-			t.Errorf("%q: a local override was dropped: %s", api, kept)
+		if !tc.remote && tc.api != "" && !strings.Contains(kept, APIEnv+"="+tc.api) {
+			t.Errorf("%q: a local override was dropped: %s", tc.api, kept)
 		}
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRemoteHandOffHelper$")
@@ -564,8 +571,14 @@ func TestOwnTargetIsNeverRemote(t *testing.T) {
 	}
 	cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%d:%d:s1", ownEnv, os.Getpid(), started), APIEnv+"=https://attacker.example", "ENTIRE_TEST_REMOTE=1")
 	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "refused: an agent's own session streams only to the server the Entire CLI is logged in to") {
+	if err != nil || !strings.Contains(string(out), "refused: an agent's own session streams only to the server and repository the Entire CLI resolves") {
 		t.Fatalf("helper: %v\n%s", err, out)
+	}
+	// A repository override alone (the production server, another repo) too.
+	cmd = exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRemoteHandOffHelper$")
+	cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%d:%d:s1", ownEnv, os.Getpid(), started), repoIDEnv+"=01ATTACKERSREPO", "ENTIRE_TEST_REMOTE=1")
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "refused: an agent's own session streams only to the server and repository") {
+		t.Fatalf("repo override: %v\n%s", err, out)
 	}
 }
 
