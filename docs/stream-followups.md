@@ -1038,14 +1038,22 @@ Edge cases, checks and tidying.
     not in the live stream. Where: `internal/sessionsource/source.go`
     (`redact`), with the CLI's redaction settings (entireio/cli).
 
-- **120. Intent for Cursor and Droid sessions.** _(Agent guide)_ What: ask
-    Cursor and Droid agents to record a session intent, so TASK and the
+- **120. Intent for Cursor, Droid and OpenCode sessions.** _(Agent guide)_ What: ask
+    Cursor and Droid agents to record a session intent, and let OpenCode's
+    agent see the request, so TASK and the
     guide compare what those sessions are doing now. Why: the CLI injects
     the `session_intent` instruction only for agents with a context
     injector (Claude Code, Codex, OpenCode, Pi); Cursor and Droid sessions
     stream but never record an intent, so they fall back to the first
-    prompt. Where: the CLI's agent integrations
-    (`cmd/entire/cli/agent/cursor`, `factoryaidroid`, entireio/cli).
+    prompt. OpenCode has an injector, but its agent doesn't see the text
+    yet: the plugin adds it to the system prompt, which reaches only the
+    first model call of a turn, the title generator in a new session. Seen
+    live on 2026-12-08 (OpenCode 1.19.6): a streamed OpenCode session with
+    `session_intent` on recorded no intent, while Claude Code, Codex and Pi
+    did. Trail #2963 (cli) stores the context in
+    the session instead and fixes it. Where: the CLI's agent integrations
+    (`cmd/entire/cli/agent/cursor`, `factoryaidroid`, and OpenCode's plugin
+    via trail #2963, entireio/cli).
 
 - **121. Codex hooks run with its daemon's environment.** _(Agent guide)_
     What: say so where intent and checkpoints are set up for Codex. Why:
