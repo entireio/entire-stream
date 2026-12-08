@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DB2uTV3MTji2s33hfv9uMV",
+  "agent_id": "a8c66e24152c33147",
+  "subagent_type": "general-purpose",
+  "task_description": "Review Change 96 diff",
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 33295,
+    "cache_read_tokens": 205578,
+    "output_tokens": 5156,
+    "api_call_count": 6
+  },
+  "started_at": "2026-12-08T16:15:58.916113+05:30",
+  "completed_at": "2026-12-08T16:17:19.639321+05:30"
+}
