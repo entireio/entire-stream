@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_018WRWRmtaGfhs6bNRZfHZ9x",
+  "agent_id": "afcfdba994b52d598",
+  "task_description": "cli/1913: fix five findings",
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 241634,
+    "cache_read_tokens": 3218555,
+    "output_tokens": 16903,
+    "api_call_count": 31
+  },
+  "started_at": "2026-12-08T11:05:18.607485-08:00",
+  "completed_at": "2026-12-08T11:07:05.482322-08:00"
+}

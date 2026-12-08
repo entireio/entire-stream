@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9BHPQGK1QN87YRXN5T4G5SQ",
+  "strategy": "manual-commit",
+  "branch": "peyton/runner-prompts-console",
+  "checkpoints_count": 11,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 679896,
+    "cache_read_tokens": 18588961,
+    "output_tokens": 18559,
+    "api_call_count": 28,
+    "subagent_tokens": {
+      "input_tokens": 66,
+      "cache_creation_tokens": 241634,
+      "cache_read_tokens": 3218555,
+      "output_tokens": 16903,
+      "api_call_count": 31
+    }
+  },
+  "redaction": {
+    "replacements": 65514,
+    "layers": {
+      "betterleaks": 224,
+      "connection_string": 4,
+      "credential_key": 0,
+      "credential_value": 319,
+      "credentialed_uri": 53,
+      "entropy": 65008,
+      "key_context": 0,
+      "provider_token": 3,
+      "shell_stdin": 0
+    }
+  }
+}
