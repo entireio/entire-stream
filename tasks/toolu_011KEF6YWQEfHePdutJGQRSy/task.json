@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011KEF6YWQEfHePdutJGQRSy",
+  "agent_id": "a12f3ef8cf4bf3790",
+  "subagent_type": "general-purpose",
+  "task_description": "Review stream intent and wording PRs",
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 109464,
+    "cache_read_tokens": 1494395,
+    "output_tokens": 7577,
+    "api_call_count": 17
+  },
+  "started_at": "2026-12-08T13:11:00.410971-08:00",
+  "completed_at": "2026-12-08T13:12:28.534831-08:00"
+}

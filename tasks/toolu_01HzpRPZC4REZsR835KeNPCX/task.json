@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01HzpRPZC4REZsR835KeNPCX",
+  "agent_id": "a8e763511f97e9792",
+  "subagent_type": "general-purpose",
+  "task_description": "Review CLI intent reader PR",
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 98062,
+    "cache_read_tokens": 618562,
+    "output_tokens": 8720,
+    "api_call_count": 8
+  },
+  "started_at": "2026-12-08T13:11:00.410923-08:00",
+  "completed_at": "2026-12-08T13:12:36.506015-08:00"
+}
