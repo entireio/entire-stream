@@ -116,3 +116,62 @@ func TestInitAgentsKeepsALinkCheckedOutAsAFile(t *testing.T) {
 		t.Errorf("AGENTS.md didn't get the block: init-agents printed %q", out.String())
 	}
 }
+
+// init-agents says when the repository's agents record no session intent,
+// and --intent turns it on in Entire's shared settings; --remove leaves the
+// setting alone (it is the team's, not init-agents').
+func TestInitAgentsSessionIntent(t *testing.T) {
+	repo := t.TempDir()
+	if out, err := exec.CommandContext(t.Context(), "git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	t.Chdir(repo)
+	run := func(args ...string) (string, string, error) {
+		t.Helper()
+		var out, errout bytes.Buffer
+		err := Run(t.Context(), args, strings.NewReader(""), &out, &errout)
+		return out.String(), errout.String(), err
+	}
+
+	// Without Entire's settings: a note, and --intent refuses to create them.
+	if _, errout, err := run(initAgentsCmd); err != nil || !strings.Contains(errout, "entire enable") {
+		t.Errorf("init-agents without settings: err %v, stderr %q, want a note naming entire enable", err, errout)
+	}
+	if _, _, err := run(initAgentsCmd, "--intent"); err == nil || !strings.Contains(err.Error(), "entire enable") {
+		t.Errorf("init-agents --intent without settings: err %v, want one naming entire enable", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, agentguide.SettingsFile)); !os.IsNotExist(err) {
+		t.Errorf("--intent created %s: %v", agentguide.SettingsFile, err)
+	}
+
+	// With settings but the intent off: a note naming --intent.
+	if err := os.WriteFile(filepath.Join(repo, agentguide.SettingsFile), []byte("{\n  \"enabled\": true\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, errout, err := run(initAgentsCmd); err != nil || !strings.Contains(errout, "--intent") {
+		t.Errorf("init-agents with intent off: err %v, stderr %q, want a note naming --intent", err, errout)
+	}
+
+	// --intent turns it on and says so; then no note, and a rerun changes nothing.
+	out, errout, err := run(initAgentsCmd, "--intent")
+	if err != nil || !strings.Contains(out, "turned on session_intent in "+agentguide.SettingsFile) || errout != "" {
+		t.Errorf("init-agents --intent: err %v, stdout %q, stderr %q", err, out, errout)
+	}
+	if state, err := agentguide.ReadIntent(repo); err != nil || state != agentguide.IntentOn {
+		t.Errorf("after --intent: %v, %v", state, err)
+	}
+	if out, errout, err := run(initAgentsCmd, "--intent"); err != nil || !strings.HasPrefix(out, "nothing to change") || errout != "" {
+		t.Errorf("second init-agents --intent: err %v, stdout %q, stderr %q", err, out, errout)
+	}
+
+	// --remove keeps the setting and refuses --intent alongside.
+	if _, _, err := run(initAgentsCmd, "--remove", "--intent"); err == nil {
+		t.Error("init-agents --remove --intent was accepted")
+	}
+	if _, _, err := run(initAgentsCmd, "--remove"); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := agentguide.ReadIntent(repo); err != nil || state != agentguide.IntentOn {
+		t.Errorf("--remove changed session_intent: %v, %v", state, err)
+	}
+}

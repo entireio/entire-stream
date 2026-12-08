@@ -44,6 +44,14 @@ teammate's live session edited it, asks you whether Pi goes ahead (Pi reads
 AGENTS.md but doesn't run the checks itself). This is the one agent file
 init-agents writes, and only when asked. It refuses to replace a file there
 that isn't its own. --remove deletes it too (with or without --pi).
+
+Teammates' agents compare what each live session is working on now (its
+session intent) only if their agents record one, which Entire's
+"session_intent" setting asks for. init-agents says when it is off here.
+With --intent it turns it on in ` + agentguide.SettingsFile + `, Entire's
+shared settings (not an agent's): it changes only that key, and never
+creates the file (run entire enable first). Commit it to share it.
+--remove leaves the setting as it is.
 `
 
 // runAgentGuide is `entire stream agent-guide`: the guide, as text.
@@ -66,9 +74,10 @@ func runAgentGuide(args []string, out, errout io.Writer) error {
 // runInitAgents is `entire stream init-agents [--pi] [--remove]`, in the checkout
 // containing the working directory.
 func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) error {
-	flags := agentrun.NewFlagSet(initAgentsCmd, "entire stream "+initAgentsCmd+" [--pi] [--remove]", initAgentsAbout, errout)
+	flags := agentrun.NewFlagSet(initAgentsCmd, "entire stream "+initAgentsCmd+" [--pi] [--intent] [--remove]", initAgentsAbout, errout)
 	remove := flags.Bool("remove", false, "take the guide, its blocks and the Pi extension out instead")
 	withPi := flags.Bool("pi", false, "also write the Pi extension that checks live sessions before Pi edits a file")
+	withIntent := flags.Bool("intent", false, "also turn on session_intent in "+agentguide.SettingsFile+", so agents record what they are working on")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
@@ -76,6 +85,9 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 	}
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments %q", flags.Args())
+	}
+	if *remove && *withIntent {
+		return errors.New("--intent and --remove don't go together: --remove leaves session_intent as it is")
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -94,6 +106,12 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 		apply = agentguide.Remove
 	}
 	changes, err := apply(checkout.Repo, agentguide.Options{GitLinks: links, Pi: *withPi})
+	if err == nil && *withIntent {
+		var c agentguide.Change
+		if c, err = agentguide.TurnOnIntent(checkout.Repo); c != (agentguide.Change{}) {
+			changes = append(changes, c)
+		}
+	}
 	for _, c := range changes {
 		fmt.Fprintf(out, "%s %s\n", c.What, c.Path)
 	}
@@ -103,7 +121,28 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 	if len(changes) == 0 {
 		fmt.Fprintln(out, "nothing to change: the guide is already", map[bool]string{false: "in place", true: "out"}[*remove])
 	}
+	if !*remove {
+		noteIntent(checkout.Repo, errout)
+	}
 	return nil
+}
+
+// noteIntent tells the user, on errout, when the repository's agents record
+// no session intent, so teammates see only how their sessions began. A
+// settings file it can't read is noted, never an error: the guide is in
+// place either way.
+func noteIntent(repo string, errout io.Writer) {
+	state, err := agentguide.ReadIntent(repo)
+	switch {
+	case err != nil:
+		fmt.Fprintf(errout, "note: couldn't tell whether session_intent is on: %v\n", err)
+	case state == agentguide.IntentNoSettings:
+		fmt.Fprintln(errout, "note: Entire isn't set up in this repository (no "+agentguide.SettingsFile+"), so its agents record no session intent and teammates see only their first prompts; run entire enable, then entire stream "+initAgentsCmd+" --intent")
+	case state == agentguide.IntentOff:
+		fmt.Fprintln(errout, "note: session_intent is off here, so teammates see your agents' first prompts, not what they are working on now; entire stream "+initAgentsCmd+" --intent turns it on in "+agentguide.SettingsFile+" (commit it to share)")
+	case state == agentguide.IntentOffLocally:
+		fmt.Fprintln(errout, "note: your .entire/settings.local.json turns session_intent off, so your agents record no session intent; remove \"session_intent\": false there")
+	}
 }
 
 // gitLinks are the instruction files git's index records as symbolic links

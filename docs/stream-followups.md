@@ -1022,14 +1022,6 @@ Edge cases, checks and tidying.
     the same session and the two disagree about what it is doing. Where:
     entire.io (the web app), reading the `intent` field of entire-api's
     live sessions.
-- **118. `init-agents` suggesting `session_intent`.** _(Agent guide)_ What:
-    have `init-agents` say that intent needs `"session_intent": true` in
-    `.entire/settings.json`, or offer to set it. Why: a session has an
-    intent only when its repo turns that on, so a team that runs
-    `init-agents` and nothing more gets first prompts in TASK and in the
-    guide's comparison, and never learns the setting exists. Where:
-    `internal/agentguide` and `internal/stream`'s `init-agents` (and the
-    README's `init-agents` section).
 - **119. Stream and checkpoint redaction parity.** _(Protocol and content)_
     What: apply the repo's custom redaction rules, rule packs and the
     privacy filter to the live stream. Why: the stream redacts each line

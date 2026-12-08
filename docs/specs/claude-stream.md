@@ -836,7 +836,7 @@ entire stream list [--unstreamed]                          sessions streamed fro
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
 entire stream agent-guide                                  the guide for coding agents
-entire stream init-agents [--pi] [--remove]                put it in the repo's AGENTS.md and CLAUDE.md (--pi: and a Pi extension)
+entire stream init-agents [--pi] [--intent] [--remove]     put it in the repo's AGENTS.md and CLAUDE.md (--pi: and a Pi extension; --intent: turn on session_intent)
 entire stream agent-help [command] [--json]
 ```
 
@@ -937,6 +937,23 @@ anything, and changes nothing when current; plain `init-agents` doesn't
 write it. `--remove`, with or without `--pi`, deletes its own file and then
 `.pi/extensions` and `.pi` when they are left empty, and leaves someone
 else's file alone.
+
+A teammate's session has an intent for the guide to compare only when its
+repo sets the CLI's `"session_intent": true`. After writing the guide,
+`init-agents` reads it as the CLI does (`.entire/settings.local.json`'s own
+value wins over `.entire/settings.json`'s, and either turns it on) and, on
+standard error, says when it is off: no `.entire/settings.json` (Entire
+isn't set up: run `entire enable`), off (run `init-agents --intent`), or
+turned off by the user's local file. `--intent`, the user's opt-in, sets it
+in `.entire/settings.json`, Entire's shared settings, never an agent's: it
+flips a `false` where it stands or adds the key last, keeping the file's
+other keys, order, indentation and line endings, and checks the result
+parses with the key on before replacing the file atomically. It never
+creates the file, and refuses a link, a non-boolean value, or a file naming
+the key more than once (it can't tell which to change); the guide's files
+are written first, so a refusal leaves them in place. `--remove` leaves the
+setting alone and refuses `--intent` alongside: the setting is the team's,
+not `init-agents`'.
 
 `--context NAME` is on each agent's command and `list --live`
 (`ENTIRE_CONTEXT` works too; the CLI's global `entire --context NAME stream

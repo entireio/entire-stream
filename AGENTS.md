@@ -9,8 +9,8 @@ streams.
   `entire stream codex`, `entire stream opencode`, `entire stream
   <agent>:<id>` (a shortcut for the agent's resume), `entire stream list
   [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
-  `entire stream init-agents [--pi]`). It installs no hooks; the one agent
-  extension, Pi's, is written only on `init-agents --pi`.
+  `entire stream init-agents [--pi] [--intent]`). It installs no hooks; the
+  one agent extension, Pi's, is written only on `init-agents --pi`.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
@@ -87,7 +87,9 @@ stream state and the tests the spec lists are in scope.
   guide to the repo's instruction files, `AGENTS.md` and `CLAUDE.md`, never
   to an agent's settings, and with `--pi`, the user's explicit opt-in, Pi's
   project extension `.pi/extensions/entire-stream.ts`, which asks the user
-  before Pi edits a file a teammate's live session edited), session isolation,
+  before Pi edits a file a teammate's live session edited; with `--intent`,
+  also an opt-in, it sets `session_intent` in Entire's own
+  `.entire/settings.json`, changing only that key), session isolation,
   no lost or duplicated events, and honest delivery status.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
