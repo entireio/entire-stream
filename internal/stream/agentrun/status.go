@@ -87,6 +87,9 @@ func (s *Status) Printf(format string, args ...any) { s.Line(fmt.Sprintf(format,
 func (s *Status) toLog(path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.log != nil && s.logPath == path {
+		return nil
+	}
 	dir := filepath.Dir(path)
 	info, err := os.Lstat(dir)
 	if err != nil {

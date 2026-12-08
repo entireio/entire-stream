@@ -170,7 +170,7 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 		return fmt.Errorf("the background stream of %s session %s didn't start: %w", c.Agent, c.SessionID, err)
 	}
 	if link, ok := strings.CutPrefix(line, "pending "); ok {
-		fmt.Fprintf(c.Out, "Approve sharing this session’s existing history and future messages: %s\nTo cancel or stop sharing: kill %d\n", link, pid)
+		fmt.Fprintf(c.Out, "Approve sharing this session’s existing history and future messages: %s\nSharing status: %s\nTo cancel or stop sharing: kill %d\n", link, filepath.Join(LogsDir, c.Program+"-"+c.SessionID+".log"), pid)
 		return nil
 	}
 	if msg, ok := strings.CutPrefix(line, "error "); ok {

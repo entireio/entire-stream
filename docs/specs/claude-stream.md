@@ -1400,7 +1400,7 @@ repository, or to a listener of its own. To stream an asked-for session to
 a local entire-api, log in to it (`entire login`, `--context`). It then
 locates the session, claims it and checks the
 credentials, then requests browser approval and writes `pending <approval URL>`
-or `error <why>` to the pipe. The command returns the approval link and the
+or `error <why>` to the pipe. The command returns the approval link, the session log path (including the reason if approval fails), and the
 worker PID immediately; with no word in 60 s (past `entire`'s worst case, two calls of
 15 s) it kills the background run's process group and fails.
 

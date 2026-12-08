@@ -22,6 +22,11 @@ func StartOwnStreaming(ctx context.Context, o Options, project *Checkout, own Ow
 	if err != nil {
 		return nil, err
 	}
+	if err := status.toSessionLog(project.Repo, id); err != nil {
+		s.Client.Close()
+		return nil, err
+	}
+	status.Line("waiting for browser approval before uploading session history")
 	err = pinned.WaitForApproval(ctx, entireapi.ApprovalScope{Cell: cell, Repo: repo, Session: id}, func(link string) { ownSignal("pending " + link) }, func() error {
 		if !sameStart(ctx, own) {
 			return errors.New("agent window closed before approval")
@@ -29,6 +34,8 @@ func StartOwnStreaming(ctx context.Context, o Options, project *Checkout, own Ow
 		return validate()
 	})
 	if err != nil {
+		status.Printf("sharing stopped before upload: %v", err)
+		status.Summary(nil, project.Repo)
 		s.Client.Close()
 		return nil, fmt.Errorf("approve stream: %w", err)
 	}

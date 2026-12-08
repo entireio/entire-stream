@@ -186,6 +186,15 @@ func TestClaudeAttachWaitsForApproval(t *testing.T) {
 			if len(e.in.IDs()) != 0 {
 				t.Fatal("uploaded declined session")
 			}
+			if logs := streamtest.StatusLogs(t, e.dir); !strings.Contains(logs, "stream sharing declined") {
+				t.Errorf("missing terminal approval decision in session log: %s", logs)
+			}
+			e.in.SetApproval("approved")
+			retry := openClaudeWindow(t)
+			if out, code := retry.result(t); code != "0" || !strings.Contains(out, "/stream-approvals/") {
+				t.Fatalf("retry: %s: %s", code, out)
+			}
+			streamtest.WaitFor(t, "fresh approval to upload after decline", func() bool { return len(e.in.Events(ownID)) >= 4 })
 		})
 	}
 }
