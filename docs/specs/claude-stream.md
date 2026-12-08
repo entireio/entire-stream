@@ -1353,7 +1353,10 @@ saved originator: the desktop app, an IDE extension or `codex exec` run
 through the same shared app-server, so a terminal codex in the folder
 isn't its window), two windows of Codex or OpenCode 2 in the session's
 folder (nothing tells which runs it), OpenCode 1 (no session ID), a window
-not found, and Windows (no ancestor walk yet).
+not found, and Windows (no ancestor walk yet). With Claude's marker set but
+no claude above the command, the marker is a stale one (left in a
+terminal's environment: tmux or a shell started from Claude) and a person
+typed it: a launch, as ever.
 
 OpenCode's runs use the opencode they run under (`ownOpenCode`: the
 executable of the nearest ancestor running opencode, its service or
