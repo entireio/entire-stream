@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/creack/pty v1.1.24
 	github.com/entireio/cli v0.13.5-nightly.202611160626.76f1b5129
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/spf13/cobra v1.10.2

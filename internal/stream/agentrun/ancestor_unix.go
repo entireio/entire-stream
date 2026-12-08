@@ -151,3 +151,15 @@ func ProcessStart(ctx context.Context, pid int) (int64, error) {
 	}
 	return t.Unix(), nil
 }
+
+// HasTerminal reports whether process pid has a controlling terminal (ps's
+// tty): an agent's window someone types into has one; a run a script, a
+// scheduler or another program started has none.
+func HasTerminal(ctx context.Context, pid int) (bool, error) {
+	out, err := exec.CommandContext(ctx, "ps", "-o", "tty=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a process ID, as a number
+	if err != nil {
+		return false, fmt.Errorf("ps %d: %w", pid, err)
+	}
+	tty := strings.TrimSpace(string(out))
+	return tty != "" && strings.Trim(tty, "?-") != "", nil
+}

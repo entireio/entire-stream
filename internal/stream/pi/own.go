@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	agent "github.com/entireio/entire-stream/internal/pi"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
@@ -90,37 +89,25 @@ func piOwnSession(cfg agent.Config) (agent.Session, error) {
 }
 
 // checkWindow refuses pid as the window of a session that streams itself
-// unless it is a pi someone types into: not print mode (-p, --print: it
-// answers its prompt and exits) or a mode a program drives (--mode json or
-// rpc).
+// unless it is a pi someone types into, which has a terminal: not pi run by
+// a script or another program (-p, --mode json or rpc). Its arguments don't
+// tell: pi sets its process title to "pi", which ps shows in their place.
 func checkWindow(ctx context.Context, pid int) error {
 	args, err := agentrun.ProcessArgs(ctx, pid)
 	if err != nil {
 		return fmt.Errorf("can't read the pi window's command line (pid %d): %w", pid, err)
 	}
-	words, ok := agentrun.ProgramArgs(args, piBinName)
-	if !ok {
+	if !agentrun.RunsProgram(args, piBinName) {
 		return fmt.Errorf("process %d isn't pi: %s", pid, piOwnUsage)
 	}
-	if piUnattended(words) {
-		return errors.New("only a Pi session you are typing into can stream itself; this one runs unattended (pi -p, or --mode json or rpc): start it with `entire stream pi` instead")
+	terminal, err := agentrun.HasTerminal(ctx, pid)
+	if err != nil {
+		return fmt.Errorf("can't tell whether pi (pid %d) has a terminal: %w", pid, err)
+	}
+	if !terminal {
+		return errors.New("only a Pi session you are typing into can stream itself; this one runs unattended, with no terminal (pi run by a script or another program): start it with `entire stream pi` instead")
 	}
 	return nil
-}
-
-// piUnattended reports whether pi's arguments args run it with nobody
-// typing into it: -p or --print, or --mode json or rpc.
-func piUnattended(args []string) bool {
-	for i, a := range args {
-		mode, isMode := strings.CutPrefix(a, "--mode=")
-		if a == "--mode" && i+1 < len(args) {
-			mode, isMode = args[i+1], true
-		}
-		if a == "-p" || a == "--print" || isMode && (mode == "json" || mode == "rpc") {
-			return true
-		}
-	}
-	return false
 }
 
 // runOwn is the background run ownRun starts: it streams Pi session

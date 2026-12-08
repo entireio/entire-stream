@@ -34,3 +34,8 @@ func ProcessDir(context.Context, int) (string, error) {
 func ProcessStart(context.Context, int) (int64, error) {
 	return 0, errors.New("reading a process's start is unix only")
 }
+
+// HasTerminal can't tell here: it takes ps.
+func HasTerminal(context.Context, int) (bool, error) {
+	return false, errors.New("reading a process's terminal is unix only")
+}

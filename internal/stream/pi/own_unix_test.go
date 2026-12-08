@@ -3,12 +3,16 @@
 package pi
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/creack/pty"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
@@ -34,11 +38,13 @@ func openPiWindow(t *testing.T) *piWindow {
 // openPiWindowIn is openPiWindow working in dir ("": this test's folder).
 func openPiWindowIn(t *testing.T, dir string) *piWindow {
 	t.Helper()
-	return openPiWindowWith(t, dir)
+	return openPiWindowAs(t, dir, true)
 }
 
-// openPiWindowWith is openPiWindowIn with pi given args.
-func openPiWindowWith(t *testing.T, dir string, args ...string) *piWindow {
+// openPiWindowAs is openPiWindowIn on a terminal of its own, as pi someone
+// types into runs, or, without terminal, with none (in a session of its
+// own), as a script or another program runs pi (-p, --mode rpc).
+func openPiWindowAs(t *testing.T, dir string, terminal bool) *piWindow {
 	t.Helper()
 	base := t.TempDir()
 	w := &piWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
@@ -46,11 +52,21 @@ func openPiWindowWith(t *testing.T, dir string, args ...string) *piWindow {
 echo $? > '`+w.code+`'
 while :; do sleep 1; done # stays open as the agent's program (exec would make its pid another program's)
 `)
-	w.cmd = exec.CommandContext(t.Context(), script, args...)
+	w.cmd = exec.CommandContext(t.Context(), script)
 	w.cmd.Dir = dir
 	w.cmd.Env = append(os.Environ(), "BIN="+os.Args[0])
-	if err := w.cmd.Start(); err != nil {
-		t.Fatal(err)
+	if terminal {
+		tty, err := pty.Start(w.cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _, _ = io.Copy(io.Discard, tty) }() //nolint:errcheck // until the window's end closes it
+		t.Cleanup(func() { _ = tty.Close() })
+	} else {
+		w.cmd.SysProcAttr = noTerminal
+		if err := w.cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Cleanup(w.quit)
 	return w
@@ -94,6 +110,11 @@ func ownPiEnv(t *testing.T) (repo, file string, in *streamtest.Ingest) {
 	t.Setenv(piAgentEnv, "true")
 	return repo, file, in
 }
+
+// noTerminal starts a process in a session of its own: no controlling
+// terminal, as a script or another program runs pi, even when the tests
+// run in one.
+var noTerminal = &syscall.SysProcAttr{Setsid: true}
 
 // Pi, asked to stream its session, runs `entire stream pi`: its session
 // (the one running that command) is streamed from its start, and quitting
@@ -209,28 +230,28 @@ func TestPiHandOffSetByHandInACloneThatDidntOptIn(t *testing.T) {
 	}
 }
 
-// A pi nobody types into (print mode, or a mode a program drives) asked to
-// stream its session is refused, and nothing streams: an injected ask would
-// otherwise stream with nobody there to see the link.
+// A pi nobody types into (no terminal: run by a script or another program,
+// as pi -p or --mode rpc are) asked to stream its session is refused, and
+// nothing streams: an injected ask would otherwise stream with nobody there
+// to see the link.
 func TestPiRunUnattendedIsRefused(t *testing.T) {
-	for _, args := range [][]string{{"-p", "stream this session"}, {"--mode", "rpc"}, {"--mode=json", "-c"}} {
-		_, _, in := ownPiEnv(t)
-		out, code := openPiWindowWith(t, "", args...).result(t)
-		if code != "1" || !strings.Contains(out, "this one runs unattended") {
-			t.Fatalf("pi %q: exit %s, printed %q", args, code, out)
-		}
-		if ids := in.IDs(); len(ids) != 0 {
-			t.Fatalf("pi %q: streamed %v", args, ids)
-		}
+	_, _, in := ownPiEnv(t)
+	out, code := openPiWindowAs(t, "", false).result(t)
+	if code != "1" || !strings.Contains(out, "this one runs unattended") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
 	}
 }
 
 // A hand-off set by hand in a clone that opted in is checked again by the
-// background run: one naming a pi in print mode, or a process that isn't pi
-// at all, is refused, and nothing streams.
+// background run: one naming a pi with no terminal, or a process that
+// isn't pi at all, is refused, and nothing streams.
 func TestPiHandOffSetByHandNamingNoWindowIsRefused(t *testing.T) {
 	_, _, in := ownPiEnv(t)
 	printing := exec.CommandContext(t.Context(), streamtest.Script(t, piBinName, "while :; do sleep 1; done\n"), "-p", "hi")
+	printing.SysProcAttr = noTerminal
 	if err := printing.Start(); err != nil {
 		t.Fatal(err)
 	}
