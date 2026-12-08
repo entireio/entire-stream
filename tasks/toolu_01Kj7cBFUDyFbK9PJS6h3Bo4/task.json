@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Kj7cBFUDyFbK9PJS6h3Bo4",
+  "agent_id": "a28c9c7be1c4bc025",
+  "task_description": "Web B2: fix two medium findings",
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 99538,
+    "cache_read_tokens": 2793892,
+    "output_tokens": 15382,
+    "api_call_count": 28
+  },
+  "started_at": "2026-12-07T15:53:51.079366-08:00",
+  "completed_at": "2026-12-07T15:57:59.642044-08:00"
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_019tAfjrkf3FQ9z857hCqQx6",
+  "agent_id": "a2e6eb6cc732f908c",
+  "task_description": "Stream B2: new contract and fixes",
+  "token_usage": {
+    "input_tokens": 174,
+    "cache_creation_tokens": 185303,
+    "cache_read_tokens": 12752885,
+    "output_tokens": 46539,
+    "api_call_count": 87
+  },
+  "started_at": "2026-12-07T14:12:59.896229-08:00",
+  "completed_at": "2026-12-07T14:28:21.853323-08:00"
+}

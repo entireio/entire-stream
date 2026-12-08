@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_016VEsnAYQfmnEiWjGQWxXcJ",
+  "agent_id": "ad9adecbed6320a83",
+  "task_description": "API: group IDs, no-write SSE, split 1288",
+  "token_usage": {
+    "input_tokens": 420,
+    "cache_creation_tokens": 2518008,
+    "cache_read_tokens": 60202311,
+    "output_tokens": 130330,
+    "api_call_count": 204
+  },
+  "started_at": "2026-12-07T14:39:59.772474-08:00",
+  "completed_at": "2026-12-07T15:20:24.931181-08:00"
+}
