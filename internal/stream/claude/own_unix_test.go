@@ -296,6 +296,7 @@ func TestClaudeRunByClaudeChecksClaudesRecordOfItsWindow(t *testing.T) {
 		name, record, want string
 	}{
 		{"no record", "", "doesn't record which session claude (pid "},
+		{"empty session ID", interactiveRecord(""), "window record has no session ID"},
 		{"another session", interactiveRecord("0d0d0d0d-0000-4000-8000-000000000000"), "runs session 0d0d0d0d-0000-4000-8000-000000000000, not " + ownID},
 		{"claude -p", `{"sessionId":"` + ownID + `","kind":"interactive","entrypoint":"sdk-cli"}`, "only a Claude Code session you are typing into can stream itself"},
 		{"a background agent", `{"sessionId":"` + ownID + `","kind":"bg","entrypoint":"cli"}`, "only a Claude Code session you are typing into can stream itself"},
@@ -389,6 +390,7 @@ func TestClaudeHandOffSetByHandIsChecked(t *testing.T) {
 		optedIn            bool
 	}{
 		{"not opted in", interactiveRecord(ownID), "only in a clone you opted in", false},
+		{"empty session ID", interactiveRecord(""), "window record has no session ID", true},
 		{"unattended", `{"sessionId":"` + ownID + `","kind":"interactive","entrypoint":"sdk-cli"}`, "only a Claude Code session you are typing into", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
