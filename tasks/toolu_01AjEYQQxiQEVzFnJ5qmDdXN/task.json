@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01AjEYQQxiQEVzFnJ5qmDdXN",
+  "agent_id": "a0d97102beb7ca0e5",
+  "subagent_type": "general-purpose",
+  "task_description": "Review CLI intent wording commit",
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 59248,
+    "cache_read_tokens": 84738,
+    "output_tokens": 1035,
+    "api_call_count": 2
+  },
+  "started_at": "2026-12-07T15:41:56.091168-08:00",
+  "completed_at": "2026-12-07T15:42:30.117763-08:00"
+}

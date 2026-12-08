@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QYpTxwktLHR4C8SaZ5actJ",
+  "agent_id": "af991e2c048277836",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix CLI trail findings",
+  "token_usage": {
+    "input_tokens": 74,
+    "cache_creation_tokens": 212231,
+    "cache_read_tokens": 2867249,
+    "output_tokens": 9151,
+    "api_call_count": 32
+  },
+  "started_at": "2026-12-07T16:09:03.720078-08:00",
+  "completed_at": "2026-12-07T16:22:57.554464-08:00"
+}
