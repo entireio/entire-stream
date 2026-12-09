@@ -21,11 +21,10 @@ import (
 
 // Model is an httptest model of entire-api for the console: the live
 // session ingest (as Ingest), the console's host routes (Appendix A of
-// entire-api's console trail A plan), the page's stream's snapshot, the
-// repo's metadata (its group) and the live-session list's console marker,
-// behind bearer tokens, on a clock the test moves. The console's routes
-// are addressed by RepoGroupID only (anything else: 400
-// repo_group_id_required); the ingest and the list by any repo id.
+// entire-api's console trail A plan), the page's stream's snapshot and the
+// repo's metadata (its group), behind bearer tokens, on a clock the test
+// moves. The console's routes are addressed by RepoGroupID only (anything
+// else: 400 repo_group_id_required); the ingest by any repo id.
 // testdata/console_wire's flows, copied from entire-api, are replayed
 // against it (consolemodel_test.go), so it answers as the server does.
 type Model struct {
@@ -74,8 +73,6 @@ const (
 
 type modelSession struct {
 	owner     string // the principal that opened its stream
-	lastEvent time.Time
-	closed    bool
 	current   *modelHost
 	announced map[string]bool // every host id ever registered
 	log       []ControlEvent
@@ -132,7 +129,6 @@ func NewModel(t *testing.T, ownerToken string) (*Model, string) {
 		mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/host/"+route, m.host(route))
 	}
 	mux.HandleFunc("GET /api/v0/repos/{repo}/stream/sessions/{session}/console/events", m.consoleEvents)
-	mux.HandleFunc("GET /api/v0/repos/{repo}/stream/sessions", m.list)
 	// The repo's metadata is entire-api's v1 repoMeta, not on v0 with the
 	// stream's routes: a read of /api/v0/repos/{repo} is a 404, as there.
 	mux.HandleFunc("GET /api/v1/repos/{repo}", m.meta)
@@ -187,7 +183,7 @@ func (m *Model) Advance(d time.Duration) {
 func (m *Model) OpenSession(id, principal string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.session(id, principal).lastEvent = m.now
+	m.session(id, principal)
 }
 
 // Hold makes host hostID on machine session id's current host, online
@@ -256,8 +252,7 @@ func (m *Model) principal(r *http.Request) (string, bool) {
 }
 
 // ingest is the transcript ingest behind the tokens; the first post of a
-// session opens it as the caller's, each is its last event, and
-// session.close closes it.
+// session opens it as the caller's.
 func (m *Model) ingest(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	p, ok := m.principal(r)
@@ -270,59 +265,6 @@ func (m *Model) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.serve(w, r)
-	id := r.PathValue("session")
-	closed := slices.Contains(m.Stored(id), KindClose)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	s := m.sessions[id]
-	s.lastEvent, s.closed = m.now, closed
-}
-
-// listedFor is how long an open session with no transcript event stays
-// listed (entire-api's live window).
-const listedFor = time.Hour
-
-// list is the live-session list (A.8): the open sessions the caller may
-// see (everyone's with push, else its own) with a transcript event within
-// the last hour or, for their owner only, whose console host is online; a
-// row the caller owns that has a host carries console. It does not settle.
-// Rows carry only these fields of the server's.
-func (m *Model) list(w http.ResponseWriter, r *http.Request) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p, ok := m.principal(r)
-	if !ok {
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	type row struct {
-		SessionID   string         `json:"sessionId"`
-		State       string         `json:"state"`
-		LastEventAt string         `json:"lastEventAt"`
-		Console     map[string]any `json:"console,omitempty"`
-	}
-	rows := []row{}
-	for id, s := range m.sessions {
-		own := s.owner == p
-		hostOnline := s.current != nil && m.online(s.current)
-		if s.closed || (!own && p == NoPush) || (m.now.Sub(s.lastEvent) > listedFor && (!own || !hostOnline)) {
-			continue
-		}
-		x := row{SessionID: id, State: "open", LastEventAt: s.lastEvent.UTC().Format("2006-01-02T15:04:05.000Z")}
-		if own && s.current != nil {
-			x.Console = map[string]any{"hostOnline": hostOnline, "phase": s.current.phase, "machine": s.current.machine,
-				"pendingPermissions": pending(s)}
-		}
-		rows = append(rows, x)
-	}
-	slices.SortFunc(rows, func(a, b row) int {
-		if c := strings.Compare(b.LastEventAt, a.LastEventAt); c != 0 {
-			return c
-		}
-		return strings.Compare(a.SessionID, b.SessionID)
-	})
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"sessions": rows}) //nolint:errcheck,errchkjson // a test model
 }
 
 func pending(s *modelSession) int {

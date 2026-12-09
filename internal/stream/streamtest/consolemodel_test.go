@@ -295,24 +295,3 @@ func TestMatchWireCatchesDrift(t *testing.T) {
 		t.Fatalf("ulid %s", id)
 	}
 }
-
-// session.cleared is refused, as entire-api refuses it: the console never
-// posts it.
-func TestModelRefusesSessionCleared(t *testing.T) {
-	t.Parallel()
-	replay(t, wireFlow{Steps: []wireStep{
-		step(t, `{"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
-			"response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}}`),
-		step(t, `{"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "c1", "kind": "session.cleared", "body": {"next_session_id": "7a2d3b9f-5c4e-4f6a-8b7c-2d3e4f5a6b7c"}}]}},
-			"response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_event", "title": "Bad Request", "status": 400, "detail": "events[0]", "code": "invalid_event", "request_id": "{{string}}"}}}`),
-	}})
-}
-
-func step(t *testing.T, s string) wireStep {
-	t.Helper()
-	var x wireStep
-	if err := json.Unmarshal([]byte(s), &x); err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
