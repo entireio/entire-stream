@@ -60,7 +60,7 @@ protocol    │ livestream                                             │ ─�
 | Agent | `internal/codex` | like `claude` (`cli/transcript`: `NewCodexRolloutAdapter`, `NewCodexItemRolloutDecider`) and `cli/redact` (`JSONLBytes`: a resumed session's log is written redacted) | HTTP, git, seq/ack, event shapes, Codex's settings |
 | Agent | `internal/opencode` | like `claude`, and `cli/redact` (`JSONLBytes`: its session log is written redacted) | HTTP, git, seq/ack, event shapes, OpenCode's database (it runs `opencode`) |
 | Trigger | `internal/trigger` | `localfs`, `fsnotify` (no `net/http`) | sessions, transcripts, streams, agents, HTTP |
-| Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
+| Credentials and approval | `internal/entireapi` | stdlib (`os/exec` for CLI credentials and routing, `net/http` for cell approval requests) | agent discovery, transcripts, event delivery |
 | Self-update | `internal/selfupdate` (temporary, testing phase) | stdlib (`os/exec`) | everything else: it only starts `entire plugin upgrade stream` |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`), `cli/redact` (`JSONLBytes`), `x/text/unicode/norm` (edited paths in NFC) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
@@ -695,7 +695,10 @@ session is ended only when `end` is closed, after a last export.
 ### Credentials and routing: `entireapi`
 
 **Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
-CLI.
+CLI. For an agent-initiated stream, `WaitForApproval` creates and polls a
+request on the resolved cell. It returns success only for an approved response
+matching the requested cell, repository and session, after the caller's window
+check passes.
 
 **Interface:** `New(entireBin, context, repoDir, opts...)` (`WithAPIURL`,
 `WithRepoID` for a local entire-api) with `Token`, `Target`,
@@ -727,7 +730,9 @@ detached run, `FollowOwn`, which closes it when the agent's window exits;
 the spec's "Run by the agent itself"). For this path the worker holds the
 local session lock while waiting for a browser decision. The credential resolver
 creates the approval request and polls for the exact cell, repository and
-session shown in the browser. Production cells use the Entire web origin.
+session shown in the browser. The CLI sends its bearer to the resolved cell.
+The cell uses its own credential with the web approval service and supplies
+the browser link. The owner decides through their signed-in browser session.
 The HTTP client refuses redirects. The worker checks the agent window while
 waiting and again on approval, before following the transcript. Approval
 expires after five minutes. A user launching Claude through the CLI starts
