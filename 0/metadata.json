@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9EE3D95V5X8MR2N89P2RJ7Q",
+  "session_id": "01a257bf-d859-7f23-b191-76dc2ebf0dc4",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-09T22:17:06.224625Z",
+  "branch": "peyton/mac-desktop-attach",
+  "checkpoints_count": 2,
+  "save_step_count": 47,
+  "files_touched": [
+    "internal/stream/claude/own_unix_test.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "8742eb2e8b2e",
+  "checkpoint_transcript_start": 4712,
+  "transcript_lines_at_start": 4712,
+  "compact_transcript_start": 916,
+  "token_usage": {
+    "input_tokens": 33679,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7964288,
+    "output_tokens": 6664,
+    "api_call_count": 50
+  },
+  "session_token_usage": {
+    "input_tokens": 962732,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 87625088,
+    "output_tokens": 124445,
+    "api_call_count": 723
+  },
+  "redaction": {
+    "replacements": 1666,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 28,
+      "credentialed_uri": 0,
+      "entropy": 1825,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 53
+  }
+}
