@@ -107,17 +107,21 @@ jobs:
         shell: bash
         run: ${{ matrix.command }} --version
 
-      # Claude, Pi, Droid, Codex and OpenCode write their sessions with no
-      # login (a dummy key at most; OpenCode's test serves its own model,
-      # which refuses). Cursor checks its login first: without the secret
-      # its test skips.
+      # Claude, Pi, Codex and OpenCode write their sessions with no login (a
+      # dummy key at most; OpenCode's test serves its own model, which
+      # refuses). Cursor and Droid (since 1.28) check their login first:
+      # without the secret their test skips.
       - name: Contract test
         shell: bash
         env:
           CURSOR_API_KEY: ${{ matrix.agent == 'cursor' && secrets.CURSOR_API_KEY || '' }}
+          FACTORY_API_KEY: ${{ matrix.agent == 'droid' && secrets.FACTORY_API_KEY || '' }}
         run: |
           if [ "${{ matrix.agent }}" = cursor ] && [ -z "$CURSOR_API_KEY" ]; then
             echo "::warning::CURSOR_API_KEY is not set: the Cursor contract test skips"
+          fi
+          if [ "${{ matrix.agent }}" = droid ] && [ -z "$FACTORY_API_KEY" ]; then
+            echo "::warning::FACTORY_API_KEY is not set: the Droid contract test skips"
           fi
           go test -tags agentcontract -run TestContract -count=1 -timeout 18m -v ./internal/${{ matrix.agent }}/
 
