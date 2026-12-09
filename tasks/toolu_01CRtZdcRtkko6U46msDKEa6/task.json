@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01CRtZdcRtkko6U46msDKEa6",
+  "agent_id": "ae5836c2dcf505729",
+  "task_description": "Investigate End vs queued prompt race",
+  "token_usage": {
+    "input_tokens": 116,
+    "cache_creation_tokens": 248156,
+    "cache_read_tokens": 6191548,
+    "output_tokens": 27703,
+    "api_call_count": 57
+  },
+  "started_at": "2026-12-08T18:15:59.927491-08:00",
+  "completed_at": "2026-12-08T21:26:41.666099-08:00"
+}
