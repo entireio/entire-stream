@@ -1,0 +1,30 @@
+{
+  "name": "event_keys",
+  "doc": "A key names one event. The same kind and body again (compared as JSON: key order and spacing aside, at aside) answer the stored id, across batches and within one; a key reused with another body or kind refuses the whole batch with 400 invalid_event at that event and stores nothing of it. Bodies are stored with only the fields their kind names (unknown fields are accepted and dropped) and keys compare the stored bodies, so a retry that adds or changes an unknown field is still a retry, and one that changes a named field is another event.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "s1", "kind": "turn.start", "body": {"turn_id": "t1", "permission_mode": "default"}}]}},
+     "response": {"status": 200, "body": {"ids": [2]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "s1", "kind": "turn.start", "body": {"permission_mode": "default", "turn_id": "t1"}, "at": "2020-01-01T00:00:00Z"}]}},
+     "response": {"status": 200, "body": {"ids": [2]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "ok", "kind": "terminal.attached", "body": {}}, {"key": "s1", "kind": "turn.start", "body": {"turn_id": "t2", "permission_mode": "default"}}]}},
+     "response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_event", "title": "Bad Request", "status": 400, "detail": "events[1]", "code": "invalid_event", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "s1", "kind": "terminal.attached", "body": {}}]}},
+     "response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_event", "title": "Bad Request", "status": 400, "detail": "events[0]", "code": "invalid_event", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "n1", "kind": "terminal.attached", "body": {}}, {"key": "n1", "kind": "terminal.attached", "body": {}}]}},
+     "response": {"status": 200, "body": {"ids": [3, 3]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "n2", "kind": "terminal.attached", "body": {}}, {"key": "n2", "kind": "terminal.detached", "body": {}}]}},
+     "response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_event", "title": "Bad Request", "status": 400, "detail": "events[1]", "code": "invalid_event", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "ok", "kind": "terminal.detached", "body": {}}]}},
+     "response": {"status": 200, "body": {"ids": [4]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "s1", "kind": "turn.start", "body": {"turn_id": "t1", "permission_mode": "default", "prompt": "dropped"}}]}},
+     "response": {"status": 200, "body": {"ids": [2]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "e1", "kind": "turn.end", "body": {"turn_id": "t1", "reason": "completed", "cost": 1.5}}, {"key": "a9", "kind": "terminal.attached", "body": {"tty": "/dev/ttys001"}}, {"key": "f1", "kind": "failure", "body": {"kind": "offline", "values": {"machine": "mbp"}, "stderr": "dropped"}}]}},
+     "response": {"status": 200, "body": {"ids": [5, 6, 7]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "e1", "kind": "turn.end", "body": {"turn_id": "t1", "reason": "completed"}}, {"key": "a9", "kind": "terminal.attached", "body": {"other": true}}, {"key": "f1", "kind": "failure", "body": {"kind": "offline", "values": {"machine": "mbp"}}}]}},
+     "response": {"status": 200, "body": {"ids": [5, 6, 7]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "s1", "kind": "turn.start", "body": {"turn_id": "t1", "permission_mode": "plan", "prompt": "dropped"}}]}},
+     "response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_event", "title": "Bad Request", "status": 400, "detail": "events[0]", "code": "invalid_event", "request_id": "{{string}}"}}}
+  ]
+}

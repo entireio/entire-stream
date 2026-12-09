@@ -23,7 +23,11 @@ streams.
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs; it knows no
-  agent), `internal/claude` (agent: finds and follows
+  agent), `internal/stream/console` (the console's parts that never touch
+  the agent: the message list, the call queue, the heartbeat, the login
+  wait, the failures, the repo's redaction settings and the terminal
+  protocol; the session host and `--console` are to come on them; it
+  knows no agent), `internal/claude` (agent: finds and follows
   one session's transcript, and has the headless driver the console is to
   run Claude with; no command runs it yet), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
@@ -46,7 +50,8 @@ streams.
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 - `internal/stream/streamtest`: test support for `internal/stream`'s
   packages (fake agents and `entire` on `PATH`, an `httptest` ingest, log
-  checks); only tests import it.
+  checks, the console's `httptest` model of entire-api replaying entire-api's
+  wire fixtures, and Go fakes of `claude` and `entire`); only tests import it.
 - `internal/agentcontract`: helpers for the agent contract tests (build tag
   `agentcontract`, `mise run test:agents`, nightly in CI), which check that
   the real agents still write their sessions where the agent packages look

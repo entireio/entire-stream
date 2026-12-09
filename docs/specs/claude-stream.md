@@ -1672,6 +1672,25 @@ Each package with fakes at its boundary:
   `LIVE_SESSIONS_ENABLED=true`, watched in the v2 viewer; kill and restart the
   observer mid-session; drop the network.
 
+### Console tests
+
+Each promise of the console's parts below its host and the test that
+keeps it (deterministic package tests, on an injected clock with no
+sleeps); the host's and `--console`'s come with them:
+
+| Promise | Test |
+| --- | --- |
+| Lines are bounded: a terminal's, the host's | `console.TestReadLineIsBounded` |
+| The model answers as entire-api does: the wire fixtures (refusals as problem+json, event keys compared as stored, a turn's first `turn.end` wins, `last_error`'s 4 KiB, the page stream's snapshot, which writes nothing: a silent host shows offline in it before any write records it); the matcher catches drift | `streamtest.TestModelAnswersTheWireFixtures`, `TestMatchWireCatchesDrift` |
+| Slow terminal never dropped; one behind more than the kept entries gets the state, then the head | `console.TestMsgListSlowTerminalCatchesUp`, `TestMsgListCatchUpCountsTheHistory` |
+| Every reader of the message list sees a permission and its answer | `console.TestMsgListTwoTerminalsSeeAPermissionAndItsAnswer` |
+| Calls go in order, retried with the stream's delay; only the latest state waits; the end's drain is bounded | `console.TestCallQueue*` |
+| Heartbeat and offline; refused: it stops; revived after a sleep | `console.TestHeartbeatOfflineAndBack`, `TestHeartbeatStopsWhenRefused`, `TestHeartbeatRevivedAfterASleep` |
+| Login wait: only a proven token, each caller's context, the network is not the login, no login at all told | `console.TestLoginWait*` |
+| Secrets stay home: summaries redacted and cut | `console.TestSummarizeRedactsAndCuts` |
+| The repo's redaction settings: settings.local.json merged key by key, its scanner keys ignored, ignored whole when tracked; none: built-ins, said so; settings that can't be applied are refused; degraded scanners send nothing of a text | `console.TestRedactionSettingsMerge`, `TestRedactionSettingsNone`, `TestRedactionSettingsRefused`, `TestRedactTextWhenScannersDegraded` |
+| The six failures and their fixes | `console.TestFailureMessages`, `TestFailureValues` |
+
 ### When a snapshot matches a transcript
 
 The viewer stream's first frame, `snapshot`, carries the session's messages as

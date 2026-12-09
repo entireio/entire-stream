@@ -53,6 +53,7 @@ protocol    │ livestream                                             │ ─�
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/console`: the console's parts that never touch the agent (message list, call queue, login wait, heartbeat, failures, the repo's redaction settings, the terminal protocol); the session host and `--console` come on them | `stream/agentrun`, `livestream`, `entireapi`, `localfs`, `cli/redact` (the repo's redaction settings, `ConfigureRedaction`, and what the host is to report redacted with them as the transcript is) | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -724,6 +725,31 @@ refuses that, a run killed meanwhile leaves it until the next run in the
 checkout). It never
 writes to OpenCode's files or settings, runs no git and has no HTTP. A
 session is ended only when `end` is closed, after a last export.
+
+### Console: `stream/console`
+
+**Does:** the parts of the console (`entire stream claude --console`, to
+come: the agent headless under a session host) that never run, stop or
+write to the agent; the host, its process, its socket and the terminal's
+view come on them, with `--console`.
+
+**Hides:** one ordered call queue to entire-api (register first, then
+state when it changed, events and permissions; retried with livestream's
+delay and classifier; bounded in a long outage: the latest state only,
+register and permissions never dropped, the newest 1,000 control events,
+the oldest past that dropped and counted), the heartbeat (presence only,
+every 15 s on its own goroutine), the message list (one numbered list,
+the newest entries plus the open permissions and the status; a slow
+reader lags and is never dropped), the login wait (credentials whose
+`RefreshToken` returns only once a probe with the new token succeeded;
+one shared wait, each caller's context still ending its own), the six
+failures' wording, the repo's redaction settings applied to the process
+(`ConfigureRedaction`), and the terminal protocol's messages (JSON
+lines). The host's calls are `livestream`'s (`host.go`, above).
+
+`streamtest.Model` is the console's `httptest` model of entire-api's
+host routes; it replays entire-api's wire fixtures
+(`streamtest/testdata/console_wire`, `TestModelAnswersTheWireFixtures`).
 
 ### Credentials and routing: `entireapi`
 

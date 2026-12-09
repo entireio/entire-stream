@@ -95,6 +95,19 @@ var layers = []layer{
 		module + "/internal/localfs",
 		cobra,
 	}},
+	// The console (--console): the one exception to passive observation,
+	// driving an agent through the Driver its agent's command implements.
+	{pkg: module + "/internal/stream/console", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/livestream",
+		module + "/internal/entireapi",
+		module + "/internal/localfs",
+		// the repo's redaction settings, applied to the host's process, and
+		// what the host reports (permission summaries, task commands,
+		// subagent descriptions, failure values) and the agent's last
+		// stderr line, redacted with them as the transcript is
+		"github.com/entireio/cli/redact",
+	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.
 	{pkg: module + "/internal/stream/claude", allowed: []string{
@@ -159,6 +172,7 @@ var final = []string{
 	module + "/internal/stream",
 	module + "/internal/agentguide",
 	module + "/internal/stream/agentrun",
+	module + "/internal/stream/console",
 	module + "/internal/stream/claude",
 	module + "/internal/stream/pi",
 	module + "/internal/stream/droid",
