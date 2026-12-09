@@ -27,8 +27,10 @@ const (
 	// as files.edited (their later events would otherwise be renumbered).
 	formatRollout = "codex-rollout/2"
 	// lookAgainEvery is how often the follower looks whether the day
-	// changed (a new day's folder is then watched too) and, while a file of
-	// the session or a new rollout couldn't be read, reads it again (a
+	// changed (a new day's folder is then watched too), whether the
+	// session's files changed size (grown: Windows notifies nothing of what
+	// Codex appends to a rollout it keeps open) and, while a file of the
+	// session or a new rollout couldn't be read, reads it again (a
 	// notification may never come: macOS watches no file it can't open).
 	lookAgainEvery = time.Second
 	// defaultTurnIdle is Config.TurnIdle's default.
@@ -105,7 +107,9 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 // once): until its first prompt is saved it waits, reporting so once. A
 // rollout that can't be read for now (its mode, an I/O error) is reported
 // once and read again shortly. The session's files are watched through
-// trigger, whose debounced Events call Changed. A resumed session's turns,
+// trigger, whose debounced Events call Changed, and their sizes are looked
+// at every lookAgainEvery (grown), as Windows notifies nothing of a write
+// to a file Codex keeps open. A resumed session's turns,
 // which Codex 0.156 saves to a continuation file (rollout-…-<id>_<window>.jsonl), stream after the
 // earlier files' lines: a session of one file is read where Codex saves it,
 // one with a continuation through a redacted log of its files
@@ -193,6 +197,8 @@ type rolloutFollower struct {
 
 	sess sessionsource.Session // nil until started
 
+	sized int64 // the session's files' total size at the last tick (grown)
+
 	// Once codex exited while a turn ran (Codex 0.167 keeps running it in
 	// the background), the follow drains: it goes on until the turn ends.
 	turns     turns
@@ -277,7 +283,11 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 					return f.err
 				}
 			}
-			if f.draining && f.drainTick(now) {
+			if f.draining {
+				if f.drainTick(now) {
+					return f.err
+				}
+			} else if f.grown() && f.fire() {
 				return f.err
 			}
 		}
@@ -333,6 +343,33 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 		return true
 	}
 	return false
+}
+
+// grown reports whether the session's files changed size since the last
+// tick. Codex keeps its rollout open while it runs, and on Windows a write
+// through a handle kept open notifies nothing until it is closed (the
+// folder's entry isn't updated): the session's first prompt and every later
+// step would only be read once codex exits. A file's own size is current,
+// so each tick looks at it. A file that can't be opened counts as empty:
+// it is read again at its next change, or, unreadable, at each tick.
+func (f *rolloutFollower) grown() bool {
+	if f.chain == nil {
+		return false
+	}
+	var total int64
+	for _, cf := range f.chain.files {
+		file, err := f.chain.open(cf)
+		if err != nil {
+			continue
+		}
+		if info, err := file.Stat(); err == nil {
+			total += info.Size()
+		}
+		_ = file.Close()
+	}
+	changed := total != f.sized
+	f.sized = total
+	return changed
 }
 
 // unreadable reports whether a file the follow waits for couldn't be read
