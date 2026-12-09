@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01VnZTznBaYJ2xD8DnRZzMg4",
+  "agent_id": "ad044df11dc3b186c",
+  "task_description": "Live: console + CLI checkpoints",
+  "token_usage": {
+    "input_tokens": 246,
+    "cache_creation_tokens": 220980,
+    "cache_read_tokens": 19045167,
+    "output_tokens": 62269,
+    "api_call_count": 120
+  },
+  "started_at": "2026-12-09T10:32:50.095287-08:00",
+  "completed_at": "2026-12-09T10:55:32.644652-08:00"
+}
