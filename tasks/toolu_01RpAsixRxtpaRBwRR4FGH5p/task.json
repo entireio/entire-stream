@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01RpAsixRxtpaRBwRR4FGH5p",
+  "agent_id": "abc4b9402703c96d9",
+  "task_description": "Stream: adopt final API routes + fixtures",
+  "token_usage": {
+    "input_tokens": 200,
+    "cache_creation_tokens": 198016,
+    "cache_read_tokens": 15898809,
+    "output_tokens": 47433,
+    "api_call_count": 100
+  },
+  "started_at": "2026-12-08T17:48:23.127068-08:00",
+  "completed_at": "2026-12-08T18:15:14.230838-08:00"
+}
