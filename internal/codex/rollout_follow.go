@@ -854,8 +854,8 @@ func (f *rolloutFollower) startStream() (started, done bool) {
 		repo, id := f.cfg.Repo, f.r.ID
 		open = func() (*os.File, error) { return openRolloutLog(repo, id) }
 	} else {
-		home, day, name := f.cfg.CodexHome, f.day, f.name
-		open = func() (*os.File, error) { return openRollout(home, day, name) }
+		home, first := f.cfg.CodexHome, f.chain.files[0]
+		open = func() (*os.File, error) { return first.open(home) }
 	}
 	tr := sessionsource.Transcript{
 		SessionID:  f.r.ID,
@@ -882,7 +882,7 @@ func (f *rolloutFollower) startStream() (started, done bool) {
 // maxDecide in all, and returns its decision.
 func (f *rolloutFollower) decide() (item, decided bool, err error) {
 	f.reads++
-	file, err := openRollout(f.cfg.CodexHome, f.day, f.name)
+	file, err := f.chain.open(f.chain.files[0])
 	if err != nil {
 		if _, statErr := os.Lstat(f.r.Path); errors.Is(statErr, fs.ErrNotExist) {
 			return false, false, fs.ErrNotExist

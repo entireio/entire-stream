@@ -37,8 +37,9 @@ const maxLogLine = 64 << 20
 
 // chainFile is one file of the chain and how much of it is read.
 type chainFile struct {
-	day, name string // day folder (y/m/d below the sessions folder) and file name
-	off       int64  // bytes read (copied to the log, when there is one): always up to a newline
+	original  os.FileInfo // desktop file identity, retained across a move to archived_sessions
+	day, name string      // day folder (y/m/d below the sessions folder) and file name
+	off       int64       // bytes read (copied to the log, when there is one): always up to a newline
 }
 
 // rolloutChain is a session's files and, once it has more than one, the
@@ -112,7 +113,7 @@ func openChain(cfg Config, r Rollout) (*rolloutChain, error) {
 	}
 	c := &rolloutChain{
 		home: cfg.CodexHome, repo: cfg.Repo, id: r.ID, report: cfg.report, seen: map[string]bool{}, unread: map[string]bool{},
-		files: []chainFile{{day: rel, name: filepath.Base(r.Path)}}, maxLine: maxLogLine,
+		files: []chainFile{{day: rel, name: filepath.Base(r.Path), original: r.desktopFile}}, maxLine: maxLogLine,
 	}
 	if _, err := c.scan(""); err != nil {
 		return nil, err
@@ -187,7 +188,36 @@ func (c *rolloutChain) close() {
 
 // open opens one file of the chain, never through a link.
 func (c *rolloutChain) open(cf chainFile) (*os.File, error) {
-	return openRollout(c.home, cf.day, cf.name)
+	return cf.open(c.home)
+}
+
+func (cf chainFile) open(home string) (*os.File, error) {
+	f, err := openRollout(home, cf.day, cf.name)
+	if cf.original == nil {
+		return f, err
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		root, e := os.OpenRoot(home)
+		if e != nil {
+			return nil, fmt.Errorf("open archive directory for %s: %w", cf.name, e)
+		}
+		defer root.Close()
+		archive, e := localfs.Child(root, archivedFolder)
+		if e != nil {
+			return nil, fmt.Errorf("open archive directory for %s: %w", cf.name, e)
+		}
+		defer archive.Close()
+		f, err = localfs.OpenRead(archive, cf.name)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open desktop rollout %s: %w", cf.name, err)
+	}
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(info, cf.original) {
+		_ = f.Close()
+		return nil, fmt.Errorf("desktop rollout %s was replaced", cf.name)
+	}
+	return f, nil
 }
 
 // completeEnd is where f's last complete line ends (0 for none).
@@ -413,6 +443,9 @@ func (c *rolloutChain) scan(from string) (added int, err error) {
 		}
 		delete(c.unread, cf.name)
 		c.seen[cf.name] = true
+		if c.files[0].original != nil {
+			cf.original = meta.file
+		}
 		c.files = append(c.files, cf)
 		added++
 	}

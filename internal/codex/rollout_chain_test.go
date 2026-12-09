@@ -209,3 +209,36 @@ func TestFollowRolloutContinuationBeforeTheStream(t *testing.T) {
 		t.Fatalf("the stream reads %s, want the session's log", file.Name())
 	}
 }
+
+func TestDesktopArchiveRejectsDifferentFileAtSameName(t *testing.T) {
+	home := t.TempDir()
+	const day = "2030/01/02"
+	const name = "rollout.jsonl"
+	dir := filepath.Join(home, rolloutsFolder, day)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	original := filepath.Join(dir, name)
+	if err := os.WriteFile(original, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(original, original+".old"); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(home, archivedFolder)
+	if err := os.Mkdir(archive, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(archive, name), []byte("other thread"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cf := chainFile{day: day, name: name, original: info}
+	if f, err := cf.open(home); err == nil {
+		f.Close()
+		t.Fatal("opened a different file under the archived name")
+	}
+}

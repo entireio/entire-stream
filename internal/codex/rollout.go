@@ -20,10 +20,11 @@ import (
 // Rollout is a Codex session's saved rollout file, found by LocateRollout:
 // what Follow streams.
 type Rollout struct {
-	ID       string
-	Path     string // the rollout file, in a day folder of <CodexHome>/sessions
-	CWD      string // session_meta's cwd
-	Terminal bool   // a terminal codex started it (rolloutMeta.terminal), not another client
+	ID          string
+	Path        string      // the rollout file, in a day folder of <CodexHome>/sessions
+	CWD         string      // session_meta's cwd
+	desktopFile os.FileInfo // native Codex Desktop rollout
+	Terminal    bool        // a terminal codex started it (rolloutMeta.terminal), not another client
 }
 
 var (
@@ -101,7 +102,11 @@ func LocateRollout(cfg Config, id string) (Rollout, error) {
 	case !inCheckout(cfg.Repo, meta.CWD):
 		return Rollout{}, fmt.Errorf("codex: %w: session %s ran in %q, outside %q", ErrOutsideCheckout, id, meta.CWD, cfg.Repo)
 	}
-	return Rollout{ID: id, Path: path, CWD: meta.CWD, Terminal: meta.terminal()}, nil
+	r := Rollout{ID: id, Path: path, CWD: meta.CWD, Terminal: meta.terminal()}
+	if meta.source() == "vscode" && meta.Originator == "Codex Desktop" {
+		r.desktopFile = meta.file
+	}
+	return r, nil
 }
 
 // findRollout is the day folder (y/m/d, relative to the sessions folder)
@@ -286,6 +291,7 @@ func readEntries(dir *os.Root, rel string) ([]fs.DirEntry, error) {
 // rolloutMeta is the part of a rollout's session_meta payload LocateRollout
 // reads.
 type rolloutMeta struct {
+	file         os.FileInfo     // identity of the file containing this header
 	ID           string          `json:"id"`
 	CWD          string          `json:"cwd"`
 	ThreadSource string          `json:"thread_source"`
@@ -358,7 +364,15 @@ func readRolloutMeta(home, day, name string) (rolloutMeta, error) {
 		return rolloutMeta{}, err
 	}
 	defer f.Close()
-	return readMeta(f)
+	m, err := readMeta(f)
+	if err != nil {
+		return rolloutMeta{}, err
+	}
+	m.file, err = f.Stat()
+	if err != nil {
+		return rolloutMeta{}, fmt.Errorf("stat rollout %s: %w", name, err)
+	}
+	return m, nil
 }
 
 // readMeta reads a rollout's session_meta line from r: up to its newline,

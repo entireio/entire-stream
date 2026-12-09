@@ -47,28 +47,37 @@ func ownRun(ctx context.Context, o codexOptions, out, errout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("the Codex session to stream: %w", err)
 	}
-	// Only a terminal codex's session has a window to follow: the desktop
-	// app's, an IDE extension's or codex exec's run through the same shared
-	// app-server, and a terminal codex in the folder isn't theirs.
+	pid, err := ownWriter(ctx, cfg.CodexHome, session)
+	if err != nil {
+		return err
+	}
+	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
+		Own: agentrun.Own{SessionID: id, AgentPID: pid}, Agent: agent.AgentName, Program: codexBinName,
+		Args: append([]string{codexBinName}, o.Args()...),
+		Repo: project.Repo, Out: out, Keep: []string{codexHomeEnv},
+	})
+}
+
+func ownWriter(ctx context.Context, home string, session agent.Session) (int, error) {
+	if session.Desktop() {
+		return desktopWriter(ctx, home, session.ID)
+	}
+	id := session.ID
 	if !session.Terminal() {
-		return fmt.Errorf("session %s isn't a terminal codex's (the desktop app, an IDE extension or codex exec started it): stream follows a terminal window's session only; %s", id, codexOwnUsage)
+		return 0, fmt.Errorf("session %s isn't a terminal codex's (an unsupported client started it): its writer cannot be identified; %s", id, codexOwnUsage)
 	}
 	// Codex runs its commands under its shared app-server, not under its
 	// window: the window is the one codex working in the session's folder.
 	pids, err := otherCodex(session.Dir)
 	switch {
 	case err != nil:
-		return fmt.Errorf("find the Codex window of session %s: %w", id, err)
+		return 0, fmt.Errorf("find the Codex window of session %s: %w", id, err)
 	case len(pids) == 0:
-		return fmt.Errorf("no Codex window is open in %s, where session %s runs: %s", session.Dir, id, codexOwnUsage)
+		return 0, fmt.Errorf("no Codex window is open in %s, where session %s runs: %s", session.Dir, id, codexOwnUsage)
 	case len(pids) > 1:
-		return fmt.Errorf("%d Codex windows are open in %s and nothing tells which runs session %s: quit the others, %s", len(pids), session.Dir, id, codexOwnUsage)
+		return 0, fmt.Errorf("%d Codex windows are open in %s and nothing tells which runs session %s: quit the others, %s", len(pids), session.Dir, id, codexOwnUsage)
 	}
-	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
-		Own: agentrun.Own{SessionID: id, AgentPID: pids[0]}, Agent: agent.AgentName, Program: codexBinName,
-		Args: append([]string{codexBinName}, o.Args()...),
-		Repo: project.Repo, Out: out, Keep: []string{codexHomeEnv},
-	})
+	return pids[0], nil
 }
 
 // runOwn is the background run ownRun starts: it streams Codex session
@@ -93,16 +102,20 @@ func runOwn(ctx context.Context, o codexOptions, own agentrun.Own, errout io.Wri
 	if err != nil {
 		return fail(fmt.Errorf("the Codex session to stream: %w", err))
 	}
-	s, err := agentrun.StartOwnStreaming(ctx, o.Options, project, own, status, "entire stream "+codexBinName+" (asked by Codex)", func() error {
-		pids, err := otherCodex(session.Dir)
+	validate := func() error {
+		pid, err := ownWriter(ctx, cfg.CodexHome, session)
 		if err != nil {
 			return err
 		}
-		if !session.Terminal() || len(pids) != 1 || pids[0] != own.AgentPID {
-			return errors.New("cannot confirm the terminal window for this Codex session")
+		if pid != own.AgentPID {
+			return errors.New("the writer for this Codex session changed")
 		}
 		return nil
-	})
+	}
+	if err := validate(); err != nil {
+		return fail(err)
+	}
+	s, err := agentrun.StartOwnStreaming(ctx, o.Options, project, own, status, "entire stream "+codexBinName+" (asked by Codex)", validate)
 	if err != nil {
 		return fail(err)
 	}
@@ -114,7 +127,11 @@ func runOwn(ctx context.Context, o codexOptions, own agentrun.Own, errout io.Wri
 		return fail(err)
 	}
 	agentrun.OwnReady(s.Link(session.ID), nil)
-	err = agentrun.FollowOwn(ctx, own, status, logPath, nil, func(ctx context.Context, end <-chan struct{}) error {
+	var still func() bool
+	if session.Desktop() {
+		still = func() bool { return validate() == nil }
+	}
+	err = agentrun.FollowOwn(ctx, own, status, logPath, still, func(ctx context.Context, end <-chan struct{}) error {
 		if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {
 			return fmt.Errorf("follow Codex session %s: %w", session.ID, err)
 		}

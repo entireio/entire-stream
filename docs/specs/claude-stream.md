@@ -1352,17 +1352,22 @@ which turns that run into one for the agent's own session
 | Agent | Marker | The session | The window, whose exit closes it |
 | --- | --- | --- | --- |
 | Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` | the nearest ancestor running `claude` |
-| Codex | `CODEX_THREAD_ID` set | `CODEX_THREAD_ID` (follows `/new`) | the one Codex window working in the session's folder (`otherCodex`): Codex runs commands under its shared `codex app-server`, not the window |
+| Codex | `CODEX_THREAD_ID` set | `CODEX_THREAD_ID` (follows `/new`) | terminal: the one window in the session's folder; macOS desktop: the app-server holding that thread’s writer file |
 | OpenCode 2 | `OPENCODE=1` | `OPENCODE_SESSION_ID` | the nearest ancestor running `opencode` but its server (`serve`) when it works in the session's folder, else the one working there (`agentrun.WindowPID`): the server outlives the window that started it, and runs other windows' sessions too |
+
+On macOS, a native Codex Desktop rollout has source `vscode` and originator
+`Codex Desktop`. The foreground command and detached worker verify the
+app-server holding `thread-writer-locks/<thread-id>.lock`. The worker checks
+again through browser approval and while following the thread. Switching
+tabs keeps the writer open. Archiving a thread releases its writer even if
+the app-server keeps running. The follower drains the same rollout file
+after its move to `archived_sessions` before closing the stream.
 
 Refused, with what to do instead (quit and resume): no session ID, Codex
 inside its sandbox (`CODEX_SANDBOX` set; `CODEX_SANDBOX_NETWORK_DISABLED`
-stays set outside it), a Codex session a terminal codex didn't start (its
-saved originator: the desktop app, an IDE extension or `codex exec` run
-through the same shared app-server, so a terminal codex in the folder
-isn't its window), `opencode run` (OpenCode run with a message, which
+stays set outside it), an unsupported Codex origin (including IDE extensions and `codex exec`), `opencode run` (OpenCode run with a message, which
 nobody watches: its window's first operand is run; checked again in the
-background run, with the window an OpenCode one), two windows of Codex or
+background run, with the window an OpenCode one), two terminal Codex windows or two windows of
 OpenCode 2 in the session's folder (nothing tells which runs it), OpenCode
 1 (no session ID), a window not found, and Windows (no ancestor walk yet). With Claude's marker set but
 no claude above the command, the marker is a stale one (left in a

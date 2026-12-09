@@ -107,6 +107,9 @@ type Session struct {
 // which run it with no terminal window.
 func (s Session) Terminal() bool { return s.rollout.Terminal }
 
+// Desktop reports whether the native Codex Desktop client started this session.
+func (s Session) Desktop() bool { return s.rollout.desktopFile != nil }
+
 // NotStreaming starts every Report line that means Follow refused a
 // session's rollout, could not tell which new rollout is the session, or
 // leaves another session of the folder unstreamed, and no other: the
