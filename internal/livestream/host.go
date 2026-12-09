@@ -68,6 +68,9 @@ const (
 	hostCallBudget = 15 * time.Second
 )
 
+// routeHeartbeat is the heartbeat's host route.
+const routeHeartbeat = "heartbeat/send"
+
 // ErrConsoleUnsupported is a host route the server doesn't have (404
 // without a code, or 405): an entire-api from before the console.
 var ErrConsoleUnsupported = errors.New("this Entire server doesn't support the console yet")
@@ -180,7 +183,7 @@ type HostRegistration struct {
 	Web    bool   `json:"web"`
 }
 
-// HostSubagent is a running subagent in host/state.
+// HostSubagent is a running subagent in host/state/report.
 type HostSubagent struct {
 	ID          string `json:"id"`
 	Description string `json:"description"`
@@ -188,22 +191,22 @@ type HostSubagent struct {
 	ToolUseID   string `json:"tool_use_id,omitempty"`
 }
 
-// HostTask is a background task in host/state.
+// HostTask is a background task in host/state/report.
 type HostTask struct {
 	ID      string `json:"id"`
 	Command string `json:"command"`
 }
 
-// HostFailure is a failure of the catalogue: host/state's last_error and a
-// failure event's body.
+// HostFailure is a failure of the catalogue: host/state/report's
+// last_error and a failure event's body.
 type HostFailure struct {
 	Kind   string            `json:"kind"`
 	Values map[string]string `json:"values,omitempty"`
 }
 
-// HostState is host/state's body: the whole state, sent on every change.
-// TurnID nil is no turn (null); PermissionMode "" keeps the stored one;
-// LastError nil clears it (null); Agent nil keeps the stored one.
+// HostState is host/state/report's body: the whole state, sent on every
+// change. TurnID nil is no turn (null); PermissionMode "" keeps the stored
+// one; LastError nil clears it (null); Agent nil keeps the stored one.
 type HostState struct {
 	HostID            string         `json:"host_id"`
 	Phase             string         `json:"phase"` // active, idle, ended
@@ -281,7 +284,7 @@ func (c *Client) RegisterHost(ctx context.Context, sessionID string, r HostRegis
 
 // Heartbeat tells the server host hostID still runs session sessionID.
 func (c *Client) Heartbeat(ctx context.Context, sessionID, hostID string) error {
-	return wrapHost("heartbeat", c.hostPost(ctx, sessionID, "heartbeat", map[string]string{"host_id": hostID}, nil))
+	return wrapHost("heartbeat", c.hostPost(ctx, sessionID, routeHeartbeat, map[string]string{"host_id": hostID}, nil))
 }
 
 // PostHostState sends the host's whole state.
@@ -292,7 +295,7 @@ func (c *Client) PostHostState(ctx context.Context, sessionID string, s HostStat
 	if s.BackgroundTasks == nil {
 		s.BackgroundTasks = []HostTask{}
 	}
-	return wrapHost("host state", c.hostPost(ctx, sessionID, "state", s, nil))
+	return wrapHost("host state", c.hostPost(ctx, sessionID, "state/report", s, nil))
 }
 
 // PostHostEvents appends evs (1 to MaxHostEvents) and returns their ids.
@@ -311,34 +314,38 @@ func (c *Client) PostHostEvents(ctx context.Context, sessionID, hostID string, e
 	return out.IDs, wrapHost("control events", err)
 }
 
-// OpenPermission opens request requestID; opening it again changes
-// nothing. It returns the request's state.
+// OpenPermission opens request requestID (entire-api takes letters,
+// digits and "_.:-", at most 256); opening it again changes nothing. It
+// returns the request's state.
 func (c *Client) OpenPermission(ctx context.Context, sessionID, hostID, requestID string, o PermissionOpen) (string, error) {
 	body := struct {
 		HostID    string         `json:"host_id"`
 		RequestID string         `json:"request_id"`
 		Open      PermissionOpen `json:"open"`
 	}{hostID, requestID, o}
-	return c.permission(ctx, sessionID, requestID, "open", body)
+	return c.permission(ctx, sessionID, "permissions", "open permission "+requestID, body)
 }
 
-// ResolvePermission resolves request requestID; the first resolve wins and
-// the answer is the stored state.
+// ResolvePermission resolves request requestID at its own route (the ID
+// one escaped path segment); the first resolve wins and the answer is the
+// stored state. An unknown request is a *HostError with CodeNoPermission.
 func (c *Client) ResolvePermission(ctx context.Context, sessionID, hostID, requestID string, r PermissionResolve) (string, error) {
 	body := struct {
-		HostID    string            `json:"host_id"`
-		RequestID string            `json:"request_id"`
-		Resolve   PermissionResolve `json:"resolve"`
-	}{hostID, requestID, r}
-	return c.permission(ctx, sessionID, requestID, "resolve", body)
+		HostID   string `json:"host_id"`
+		Decision string `json:"decision,omitempty"`
+		Via      string `json:"via,omitempty"`
+		Reason   string `json:"reason,omitempty"`
+		Expired  string `json:"expired,omitempty"`
+	}{hostID, r.Decision, r.Via, r.Reason, r.Expired}
+	return c.permission(ctx, sessionID, "permissions/"+url.PathEscape(requestID)+"/resolve", "resolve permission "+requestID, body)
 }
 
-func (c *Client) permission(ctx context.Context, sessionID, requestID, what string, body any) (string, error) {
+func (c *Client) permission(ctx context.Context, sessionID, route, what string, body any) (string, error) {
 	var out struct {
 		State string `json:"state"`
 	}
-	err := c.hostPost(ctx, sessionID, "permissions", body, &out)
-	return out.State, wrapHost(what+" permission "+requestID, err)
+	err := c.hostPost(ctx, sessionID, route, body, &out)
+	return out.State, wrapHost(what, err)
 }
 
 // ProbeToken sends one heartbeat of hostID with token, as given (no
@@ -372,7 +379,7 @@ func (c *Client) ProbeToken(ctx context.Context, sessionID, hostID, token string
 	if err != nil {
 		return fmt.Errorf("encode the probe: %w", err)
 	}
-	status, data, after, err := c.hostDo(ctx, apiURL, group, token, sessionID, "heartbeat", payload)
+	status, data, after, err := c.hostDo(ctx, apiURL, group, token, sessionID, routeHeartbeat, payload)
 	switch {
 	case err != nil:
 		return err
@@ -521,8 +528,9 @@ func (c *Client) hostCall(ctx context.Context, send func(apiURL, repoID, token s
 	}
 }
 
-// hostDo sends one POST to host route route of session sessionID, the repo
-// being group (its repo_ group id).
+// hostDo sends one POST to host route route (its path under host/, any
+// ID in it already escaped) of session sessionID, the repo being group
+// (its repo_ group id).
 func (c *Client) hostDo(ctx context.Context, apiURL, group, token, sessionID, route string, payload []byte) (int, []byte, time.Duration, error) {
 	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(group) +
 		"/stream/sessions/" + url.PathEscape(sessionID) + "/host/" + route

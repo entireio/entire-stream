@@ -25,7 +25,10 @@ import (
 // repo's metadata read (route "meta", GET /api/v1/repos/{repo_id}, its v1
 // repoMeta), recorded apart and by default naming testGroup, and the host
 // routes (POST /api/v0/repos/{repo_group_id}/stream/sessions/{session_id}/
-// host/{route}); any other method or path is a 404, as entire-api's.
+// host/{route}, route being the rest of the path as sent, escapes kept:
+// register, heartbeat/send, state/report, events, permissions and
+// permissions/{request_id}/resolve); any other method or path is a 404, as
+// entire-api's.
 type hostModel struct {
 	mu       sync.Mutex
 	answers  map[string][]hostAnswer // by route
@@ -88,7 +91,7 @@ func (m *hostModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // the console's host routes on v0 (live_session_console.go).
 var (
 	metaRoute = regexp.MustCompile(`^/api/v1/repos/[^/]+$`)
-	hostRoute = regexp.MustCompile(`^/api/v0/repos/[^/]+/stream/sessions/[^/]+/host/([a-z_-]+)$`)
+	hostRoute = regexp.MustCompile(`^/api/v0/repos/[^/]+/stream/sessions/[^/]+/host/(register|heartbeat/send|state/report|events|permissions|permissions/[^/]+/resolve)$`)
 )
 
 func (m *hostModel) sent() []hostRequest {
@@ -118,7 +121,7 @@ const (
 	hostA          = "01JF0000000000000000000000"
 	routeRegister  = "register"
 	otherMachine   = "mini"
-	routeHeartbeat = "heartbeat"
+	routeHeartbeat = "heartbeat/send"
 )
 
 func TestRegisterHost(t *testing.T) {
@@ -279,11 +282,11 @@ func TestHostCallsRefreshOnce(t *testing.T) {
 	}
 }
 
-// host/state always carries the turn (null when none), the terminals, the
-// lists ([] when empty) and the last error (null clears it).
+// host/state/report always carries the turn (null when none), the
+// terminals, the lists ([] when empty) and the last error (null clears it).
 func TestPostHostStateBody(t *testing.T) {
 	t.Parallel()
-	m, _, c := newHostModel(t, map[string][]hostAnswer{"state": {{status: 204}}})
+	m, _, c := newHostModel(t, map[string][]hostAnswer{"state/report": {{status: 204}}})
 	if err := c.PostHostState(t.Context(), "s1", livestream.HostState{HostID: hostA, Phase: "idle"}); err != nil {
 		t.Fatal(err)
 	}
@@ -314,26 +317,59 @@ func TestPostHostEvents(t *testing.T) {
 	}
 }
 
+// A permission request opens at host/permissions and resolves at its own
+// route, its ID one escaped path segment; the resolve's body is flat.
 func TestPermissions(t *testing.T) {
 	t.Parallel()
-	m, _, c := newHostModel(t, map[string][]hostAnswer{"permissions": {
-		{status: 200, body: `{"request_id":"r1","state":"pending"}`},
-		{status: 200, body: `{"request_id":"r1","state":"allowed"}`},
-	}})
-	st, err := c.OpenPermission(t.Context(), "s1", hostA, "r1", livestream.PermissionOpen{Tool: "Bash", Summary: "git push"})
+	const id = "toolu_01A:b.c-d"
+	m, _, c := newHostModel(t, map[string][]hostAnswer{
+		"permissions":                    {{status: 200, body: `{"request_id":"` + id + `","state":"pending"}`}},
+		"permissions/" + id + "/resolve": {{status: 200, body: `{"request_id":"` + id + `","state":"allowed"}`}},
+		"permissions/int-7/resolve":      {{status: 200, body: `{"request_id":"int-7","state":"expired"}`}},
+	})
+	st, err := c.OpenPermission(t.Context(), "s1", hostA, id, livestream.PermissionOpen{Tool: "Bash", Summary: "git push"})
 	if err != nil || st != "pending" {
 		t.Fatalf("open = %q, %v", st, err)
 	}
-	st, err = c.ResolvePermission(t.Context(), "s1", hostA, "r1", livestream.PermissionResolve{Decision: "allow", Via: "terminal"})
+	st, err = c.ResolvePermission(t.Context(), "s1", hostA, id, livestream.PermissionResolve{Decision: "allow", Via: "terminal"})
 	if err != nil || st != "allowed" {
 		t.Fatalf("resolve = %q, %v", st, err)
 	}
+	st, err = c.ResolvePermission(t.Context(), "s1", hostA, "int-7", livestream.PermissionResolve{Expired: "turn_end"})
+	if err != nil || st != "expired" {
+		t.Fatalf("expire = %q, %v", st, err)
+	}
 	sent := m.sent()
-	if want := `{"host_id":"` + hostA + `","request_id":"r1","open":{"tool":"Bash","summary":"git push","summary_truncated":false,"summary_redacted":false}}`; sent[0].body != want {
+	if want := `{"host_id":"` + hostA + `","request_id":"` + id + `","open":{"tool":"Bash","summary":"git push","summary_truncated":false,"summary_redacted":false}}`; sent[0].body != want {
 		t.Fatalf("open body %s", sent[0].body)
 	}
-	if want := `{"host_id":"` + hostA + `","request_id":"r1","resolve":{"decision":"allow","via":"terminal"}}`; sent[1].body != want {
+	if want := `{"host_id":"` + hostA + `","decision":"allow","via":"terminal"}`; sent[1].body != want {
 		t.Fatalf("resolve body %s", sent[1].body)
+	}
+	if want := `{"host_id":"` + hostA + `","expired":"turn_end"}`; sent[2].body != want {
+		t.Fatalf("expire body %s", sent[2].body)
+	}
+}
+
+// A request ID is one path segment whatever it holds: a slash or a percent
+// is escaped, never a route of its own.
+func TestResolvePermissionEscapesItsID(t *testing.T) {
+	t.Parallel()
+	m, _, c := newHostModel(t, map[string][]hostAnswer{"permissions/a%2Fb%25c/resolve": {{status: 200, body: `{"state":"denied"}`}}})
+	st, err := c.ResolvePermission(t.Context(), "s1", hostA, "a/b%c", livestream.PermissionResolve{Decision: "deny", Via: "terminal"})
+	if err != nil || st != "denied" {
+		t.Fatalf("resolve = %q, %v (sent %+v)", st, err, m.sent())
+	}
+}
+
+// An unknown request's resolve is 404 no_permission, a refusal with its
+// code, not a server without the console.
+func TestResolveUnknownPermission(t *testing.T) {
+	t.Parallel()
+	_, _, c := newHostModel(t, map[string][]hostAnswer{"permissions/r9/resolve": {problem(404, "no_permission", "no such permission request")}})
+	_, err := c.ResolvePermission(t.Context(), "s1", hostA, "r9", livestream.PermissionResolve{Expired: "session_end"})
+	if he, ok := errors.AsType[*livestream.HostError](err); !ok || he.Code != livestream.CodeNoPermission {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -354,7 +390,7 @@ func TestProbeToken(t *testing.T) {
 	} {
 		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
 			t.Parallel()
-			m, creds, c := newHostModel(t, map[string][]hostAnswer{"heartbeat": {{status: tc.status}}})
+			m, creds, c := newHostModel(t, map[string][]hostAnswer{routeHeartbeat: {{status: tc.status}}})
 			err := c.ProbeToken(t.Context(), "s1", hostA, "candidate")
 			switch {
 			case tc.retrying:
@@ -402,7 +438,7 @@ func TestRetryable(t *testing.T) {
 // An answer over the bound is an error retrying won't change.
 func TestOversizeAnswerIsNotRetried(t *testing.T) {
 	t.Parallel()
-	_, _, c := newHostModel(t, map[string][]hostAnswer{"state": {{status: 200, body: strings.Repeat("x", 70<<10)}}})
+	_, _, c := newHostModel(t, map[string][]hostAnswer{"state/report": {{status: 200, body: strings.Repeat("x", 70<<10)}}})
 	err := c.PostHostState(t.Context(), "s1", livestream.HostState{HostID: hostA, Phase: "ended"})
 	if err == nil || livestream.Retryable(err) {
 		t.Fatalf("err = %v, retryable %v", err, livestream.Retryable(err))
