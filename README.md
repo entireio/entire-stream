@@ -212,9 +212,11 @@ Local redaction applies as described below.
 
 | Agent | How the session is found | Closed when |
 | --- | --- | --- |
-| Claude Code | `CLAUDE_CODE_SESSION_ID`; only an interactive session (not `claude -p` or a background agent) | the `claude` it runs under exits |
+| Claude Code | The interactive terminal or local Claude Desktop Code worker on macOS must have a window record matching `CLAUDE_CODE_SESSION_ID` | the worker for that session exits |
 | Codex | `CODEX_THREAD_ID`; terminal Codex or Codex Desktop on macOS (approve running outside the sandbox for network access) | the terminal window exits, or the desktop app releases the thread’s writer file |
 | OpenCode 2 | `OPENCODE_SESSION_ID`; only a window you type into (not `opencode run`) | the OpenCode window exits |
+
+In Claude Desktop, choose **This computer** and open the opted-in checkout. Ask to share the conversation at any point. If the approval link expires, ask again from that same session. Cloud sessions and unattended Claude runs do not provide the local interactive worker this command requires.
 
 Codex Desktop identifies each open thread by its writer file, so two
 conversations can share a checkout. Terminal Codex and OpenCode use the

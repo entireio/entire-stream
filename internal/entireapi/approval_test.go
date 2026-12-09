@@ -124,3 +124,25 @@ func TestBrowserApprovalPendingDeadline(t *testing.T) {
 		t.Fatalf("pending approval: %v", err)
 	}
 }
+
+func TestBrowserApprovalRejectsInvalidRoutesBeforeShowingLink(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000001"
+	const path = "/stream-approvals/" + id
+	for _, suffix := range []string{"?", "?repo=wrong", "?cell=foreign", "?repo=a&repo=b", "?extra=1", "#fragment", "/extra", "%2f"} {
+		t.Run(suffix, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					t.Error("polled after invalid URL")
+				}
+				if err := json.NewEncoder(w).Encode(map[string]string{"id": id, "browser_url": "https://browser.example" + path + suffix}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			err := awaitDecision(t.Context(), server.URL, "token", ApprovalScope{Repo: "a"}, func(string) { t.Error("showed invalid URL") }, func() error { return nil }, time.Millisecond)
+			if err == nil || !strings.Contains(err.Error(), "invalid browser approval link") {
+				t.Fatalf("unexpected result: %v", err)
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@ package codex
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,5 +121,32 @@ func testDesktopThread(t *testing.T, bin, action string) {
 	})
 	if ids := in.IDs(); len(ids) != 1 || ids[0] != ownCodexID || !strings.Contains(records(), "FINAL-MESSAGE") || strings.Contains(records(), "PRIVATE OTHER THREAD") {
 		t.Fatalf("archive or isolation failed: sessions %v, events %s", ids, records())
+	}
+}
+
+func TestDesktopFollowRechecksOnlyInconclusiveOwnership(t *testing.T) {
+	changed := errors.New("writer changed")
+	for _, tc := range []struct {
+		name    string
+		results []error
+		want    bool
+	}{
+		{"confirmed", []error{nil}, true},
+		{"temporary probe failure", []error{errWriterProbe, nil}, true},
+		{"repeated failure", []error{errWriterProbe, errWriterProbe}, false},
+		{"changed after failure", []error{errWriterProbe, changed}, false},
+		{"ownership changed", []error{changed}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			got := desktopStillOwned(t.Context(), func() error {
+				err := tc.results[calls]
+				calls++
+				return err
+			})
+			if got != tc.want || calls != len(tc.results) {
+				t.Fatalf("still owned = %v after %d probes", got, calls)
+			}
+		})
 	}
 }

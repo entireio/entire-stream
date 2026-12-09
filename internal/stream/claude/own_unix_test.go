@@ -99,6 +99,11 @@ func interactiveRecord(id string) string {
 // `entire stream claude args...`, as a real Claude's is from its start.
 func openWindowRecorded(t *testing.T, record string, args ...string) *claudeWindow {
 	t.Helper()
+	return openWindowWithWorker(t, "", record, args...)
+}
+
+func openWindowWithWorker(t *testing.T, worker, record string, args ...string) *claudeWindow {
+	t.Helper()
 	base := t.TempDir()
 	w := &claudeWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
 	recorded := filepath.Join(base, "recorded")
@@ -108,6 +113,10 @@ func openWindowRecorded(t *testing.T, record string, args ...string) *claudeWind
 echo $? > '`+w.code+`'
 while :; do sleep 1; done # stays open as the agent's program (exec would make its pid another program's)
 `)
+	if worker != "" {
+		args = append([]string{script}, args...)
+		script = worker
+	}
 	w.cmd = exec.CommandContext(t.Context(), script, args...)
 	w.cmd.Env = append(os.Environ(), "BIN="+os.Args[0])
 	if err := w.cmd.Start(); err != nil {
@@ -604,6 +613,42 @@ func TestClaudeApprovalIsolatedInOneCheckout(t *testing.T) {
 	streamtest.AppendTo(t, e.transcript, streamtest.ClaudeLine(e.dir, ownID, 4))
 	streamtest.WaitFor(t, "approved live turn", func() bool { return len(e.in.Events(ownID)) >= 5 })
 	if ids := e.in.IDs(); len(ids) != 1 || ids[0] != ownID {
+		t.Fatalf("uploaded sessions: %v", ids)
+	}
+}
+
+func TestClaudeDesktopWorkerOwnsOnlyItsRecordedSession(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Desktop worker")
+	}
+	e := newOwnEnv(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	worker := filepath.Join(home, "Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude")
+	if err := os.MkdirAll(filepath.Dir(worker), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/bin/bash", worker); err != nil {
+		t.Fatal(err)
+	}
+	record := strings.Replace(interactiveRecord(ownID), "cli", "claude-desktop", 1)
+	other := strings.Replace(record, ownID, "another-session", 1)
+	if out, code := openWindowWithWorker(t, worker, other).result(t); code == "0" || !strings.Contains(out, "runs session another-session") {
+		t.Fatalf("different session: exit %s, %s", code, out)
+	}
+	e.in.SetApproval("pending")
+	w := openWindowWithWorker(t, worker, record)
+	if out, code := w.result(t); code != "0" || !strings.Contains(out, "/stream-approvals/") {
+		t.Fatalf("desktop attachment: exit %s, %s", code, out)
+	}
+	if ids := e.in.IDs(); len(ids) != 0 {
+		t.Fatalf("uploaded before approval: %v", ids)
+	}
+	e.in.SetApproval("approved")
+	streamtest.WaitFor(t, "approved desktop history", func() bool { return len(e.in.Events(ownID)) >= 4 })
+	w.quit()
+	streamtest.WaitFor(t, "desktop close", func() bool { return slices.Contains(e.in.Stored(ownID), streamtest.KindClose) })
+	if ids := e.in.IDs(); !slices.Equal(ids, []string{ownID}) {
 		t.Fatalf("uploaded sessions: %v", ids)
 	}
 }

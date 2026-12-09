@@ -129,7 +129,7 @@ func runOwn(ctx context.Context, o codexOptions, own agentrun.Own, errout io.Wri
 	agentrun.OwnReady(s.Link(session.ID), nil)
 	var still func() bool
 	if session.Desktop() {
-		still = func() bool { return validate() == nil }
+		still = func() bool { return desktopStillOwned(ctx, validate) }
 	}
 	err = agentrun.FollowOwn(ctx, own, status, logPath, still, func(ctx context.Context, end <-chan struct{}) error {
 		if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {

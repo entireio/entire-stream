@@ -76,7 +76,7 @@ func awaitDecision(ctx context.Context, origin, token string, scope ApprovalScop
 	link := origin + "/stream-approvals/" + created.ID
 	if created.BrowserURL != "" {
 		u, err := url.Parse(created.BrowserURL)
-		if err != nil || u.User != nil || (u.RawQuery != "" && u.RawQuery != route) || u.Fragment != "" || u.Path != "/stream-approvals/"+created.ID || checkAPIURL(created.BrowserURL) != nil {
+		if err != nil || u.User != nil || u.RawPath != "" || u.ForceQuery || (u.RawQuery != "" && u.RawQuery != route) || u.Fragment != "" || u.Path != "/stream-approvals/"+created.ID || checkAPIURL(created.BrowserURL) != nil {
 			return errors.New("invalid browser approval link")
 		}
 		u.RawQuery = ""
