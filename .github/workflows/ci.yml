@@ -46,15 +46,30 @@ jobs:
       - name: Unit tests
         run: go test -count=1 ./...
 
+  test-macos-desktop:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
+        with:
+          install_args: go
+      - name: Desktop session discovery and lifecycle
+        run: go test -race -count=1 ./internal/claude ./internal/codex ./internal/stream/claude ./internal/stream/codex
+
   test:
     runs-on: ubuntu-latest
     permissions: {}
     needs:
       - test-unit
       - test-windows
+      - test-macos-desktop
     if: ${{ always() }}
     steps:
       - name: Check dependencies
         run: |
           [ "${{ needs.test-unit.result }}" = "success" ]
           [ "${{ needs.test-windows.result }}" = "success" ]
+          [ "${{ needs.test-macos-desktop.result }}" = "success" ]

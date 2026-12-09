@@ -58,13 +58,16 @@ func runsClaude(args string) bool {
 	if err != nil {
 		return false
 	}
-	prefix := filepath.Join(home, "Library/Application Support/Claude/claude-code") + "/"
+	prefix := filepath.Join(home, "Library/Application Support/Claude") + "/"
 	rel, ok := strings.CutPrefix(args, prefix)
 	if !ok {
 		return false
 	}
 	exe, _, _ := strings.Cut(rel, " ")
-	matched, err := filepath.Match("*/*/claude.app/Contents/MacOS/claude", exe)
+	if exe == "claude-code-fixed/a/claude.app/Contents/MacOS/claude" {
+		return true
+	}
+	matched, err := filepath.Match("claude-code/*/*/claude.app/Contents/MacOS/claude", exe)
 	return err == nil && matched
 }
 

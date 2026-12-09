@@ -29,6 +29,10 @@ func TestRunsClaudeDesktop(t *testing.T) {
 	if !runsClaude(exe + " --output-format stream-json") {
 		t.Fatal("missed desktop worker")
 	}
+	fixed := filepath.Join(home, "Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude")
+	if !runsClaude(fixed+" --output-format stream-json") || runsClaude(fixed+"-helper") || runsClaude("echo "+fixed) {
+		t.Fatal("incorrect fixed-slot desktop worker detection")
+	}
 	if runsClaude("echo "+exe) || runsClaude(exe+"-helper") {
 		t.Fatal("matched a different process")
 	}
