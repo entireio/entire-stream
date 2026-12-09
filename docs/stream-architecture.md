@@ -252,8 +252,13 @@ session counts only when its transcript's `cwd` is inside the checkout),
 which changes concern it (a `trigger.FileWatch` on the store and the
 session's `subagents/` folder, matching its transcript and `agent-*.jsonl`), safe
 transcript paths (no symbolic link below the Claude home), subagent
-discovery, which CLI adapter to build
-(`transcript.NewClaudeAdapter`), and how a root's subagents are named
+discovery, which adapter to build (`NewAdapter`: the CLI's
+`transcript.NewClaudeAdapter`, fed each prompt Claude absorbed mid-turn,
+written only as a `queued_command` attachment with `commandMode`
+`"prompt"`, as the user entry it would otherwise be: `queued.go`; its
+`Export` does the same to a whole transcript for `stream-replay --check`;
+the stream format's tag, `claude/2`, starts a stream recorded before once
+from seq 1), and how a root's subagents are named
 (`<parent>:agent:<agentId>`, the child stream's ID) and described (`Agent`
 input's `subagent_type` and `description`), Claude's edit tools and its
 worktrees inside the checkout (`.claude/worktrees/<name>/`, re-rooted:
