@@ -1,0 +1,29 @@
+no
+
+---
+
+I’ll leave the deployment values unset - why don't you tell me which codebaase this is probaly in, you can probably find it yourself in either entireio or entirehq
+
+---
+
+why couldn't this be verified by whoever is logged into entire
+
+---
+
+okay so what does this mean for movnig forward
+
+---
+
+okay can you test this then
+
+---
+
+okay sure
+
+---
+
+you know the point is to increase the confidece and reduce risk on 82. not scope creep
+
+---
+
+okay can you do this and keep me updated on invesigation

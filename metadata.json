@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9CA4H7R4EES3CBY6AWWKCS4",
+  "strategy": "manual-commit",
+  "branch": "own-a",
+  "checkpoints_count": 5,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "internal/stream/agentrun/approval.go",
+    "internal/stream/claude/own_unix_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 161868,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 10678144,
+    "output_tokens": 18690,
+    "api_call_count": 115
+  },
+  "redaction": {
+    "replacements": 472,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 26,
+      "credentialed_uri": 34,
+      "entropy": 424,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
