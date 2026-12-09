@@ -72,15 +72,17 @@ func awaitDecision(ctx context.Context, origin, token string, scope ApprovalScop
 	if !approvalID.MatchString(created.ID) {
 		return errors.New("invalid approval request ID")
 	}
+	route := url.Values{"repo": {scope.Repo}, "cell": {origin}}.Encode()
 	link := origin + "/stream-approvals/" + created.ID
 	if created.BrowserURL != "" {
 		u, err := url.Parse(created.BrowserURL)
-		if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/stream-approvals/"+created.ID || checkAPIURL(created.BrowserURL) != nil {
+		if err != nil || u.User != nil || (u.RawQuery != "" && u.RawQuery != route) || u.Fragment != "" || u.Path != "/stream-approvals/"+created.ID || checkAPIURL(created.BrowserURL) != nil {
 			return errors.New("invalid browser approval link")
 		}
-		link = created.BrowserURL
+		u.RawQuery = ""
+		link = u.String()
 	}
-	pending(link + "?" + url.Values{"repo": {scope.Repo}, "cell": {origin}}.Encode())
+	pending(link + "?" + route)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
