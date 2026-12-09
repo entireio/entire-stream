@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013DYSWh4wYjYykwBjvZKA8w",
+  "agent_id": "af362ea0d2ffed8ca",
+  "subagent_type": "general-purpose",
+  "task_description": "Re-review Change 96 delta",
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 34411,
+    "cache_read_tokens": 164957,
+    "output_tokens": 4731,
+    "api_call_count": 5
+  },
+  "started_at": "2026-12-09T10:47:01.70434+05:30",
+  "completed_at": "2026-12-09T10:47:49.166701+05:30"
+}
