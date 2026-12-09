@@ -40,7 +40,7 @@ func testDesktopThread(t *testing.T, bin, action string) {
 	if out, err := exec.CommandContext(t.Context(), "cp", os.Args[0], exe).CombinedOutput(); err != nil {
 		t.Fatalf("copy: %v %s", err, out)
 	}
-	server := exec.CommandContext(t.Context(), exe, "app-server")
+	server := exec.CommandContext(t.Context(), exe, "-c", "features.code_mode_host=true", "app-server")
 	server.Env = append(os.Environ(), sleepEnv+"=1")
 	for _, id := range []string{ownCodexID, other} {
 		f, err := os.Create(filepath.Join(dir, id+".lock"))

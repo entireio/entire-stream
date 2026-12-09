@@ -32,12 +32,14 @@ func TestApprovalOrigin(t *testing.T) {
 func TestBrowserApprovalDecision(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000001"
 	const changed = "changed"
+	const repoField = "repo"
+	const cellField = "cell"
 	scope := ApprovalScope{Cell: testApprovalCell, Repo: "repo-a", Session: "session-a"}
 	for _, tc := range []struct{ name, field, value, wantErr string }{
 		{"approved after temporary outage", "", "", ""},
 		{"different session", "session", "session-b", changed},
-		{"different repository", "repo", "repo-b", changed},
-		{"different cell", "cell", "https://alternate.example", changed},
+		{"different repository", repoField, "repo-b", changed},
+		{"different cell", cellField, "https://alternate.example", changed},
 		{"unrecognized decision", "status", "unknown", "invalid"},
 		{"redirect", "", "", "HTTP 307"},
 	} {
@@ -52,7 +54,7 @@ func TestBrowserApprovalDecision(t *testing.T) {
 				if r.Header.Get("Authorization") != "Bearer token" {
 					t.Error("missing cell credential")
 				}
-				if err := json.NewEncoder(w).Encode(map[string]string{"id": id, "browser_url": "https://browser.example/stream-approvals/" + id}); err != nil {
+				if err := json.NewEncoder(w).Encode(map[string]string{"id": id, "browser_url": "https://browser.example/stream-approvals/" + id + "?" + url.Values{repoField: {scope.Repo}, cellField: {"http://" + r.Host}}.Encode()}); err != nil {
 					t.Error(err)
 				}
 			})
@@ -69,7 +71,7 @@ func TestBrowserApprovalDecision(t *testing.T) {
 					http.Redirect(w, r, "/redirected", http.StatusTemporaryRedirect)
 					return
 				}
-				response := map[string]string{"cell": scope.Cell, "repo": scope.Repo, "session": scope.Session, "status": "approved"}
+				response := map[string]string{cellField: scope.Cell, repoField: scope.Repo, "session": scope.Session, "status": "approved"}
 				if tc.field != "" {
 					response[tc.field] = tc.value
 				}
@@ -83,7 +85,7 @@ func TestBrowserApprovalDecision(t *testing.T) {
 			defer cancel()
 			err := awaitDecision(ctx, server.URL, "token", scope, func(link string) {
 				u, err := url.Parse(link)
-				if err != nil || u.Host != "browser.example" || u.Path != "/stream-approvals/"+id || u.Query().Get("cell") != server.URL || u.Query().Get("repo") != scope.Repo {
+				if err != nil || u.Host != "browser.example" || u.Path != "/stream-approvals/"+id || u.Query().Get(cellField) != server.URL || u.Query().Get(repoField) != scope.Repo {
 					t.Errorf("approval link = %q", link)
 				}
 			}, func() error { return nil }, time.Millisecond)

@@ -57,6 +57,10 @@ func desktopWriter(ctx context.Context, home, id string) (int, error) {
 	args, err := exec.CommandContext(ctx, "/bin/ps", "-ww", "-o", "args=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // fixed ps arguments and numeric PID from lsof
 	tail, ok := strings.CutPrefix(strings.TrimSpace(string(args)), strings.TrimSpace(string(comm))+" ")
 	words := strings.Fields(tail)
+	// Desktop can set global Codex configuration before the subcommand.
+	for len(words) >= 2 && words[0] == "-c" && strings.Contains(words[1], "=") {
+		words = words[2:]
+	}
 	if err != nil || !ok || len(words) == 0 || words[0] != "app-server" {
 		return 0, errors.New("the thread writer is not a Codex app-server")
 	}
