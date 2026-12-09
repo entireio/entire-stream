@@ -13,7 +13,9 @@ import (
 	"time"
 )
 
-const approvalPath = "/api/v1/live-stream-approvals"
+func approvalPath(repo string) string {
+	return "/api/v1/repos/" + url.PathEscape(repo) + "/stream/approvals"
+}
 
 var approvalID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -63,7 +65,7 @@ func awaitDecision(ctx context.Context, origin, token string, scope ApprovalScop
 		ID         string `json:"id"`
 		BrowserURL string `json:"browser_url"`
 	}
-	endpoint := origin + approvalPath
+	endpoint := origin + approvalPath(scope.Repo)
 	if err := approvalRequest(ctx, client, http.MethodPost, endpoint, token, body, &created); err != nil {
 		return err
 	}
@@ -78,7 +80,7 @@ func awaitDecision(ctx context.Context, origin, token string, scope ApprovalScop
 		}
 		link = created.BrowserURL
 	}
-	pending(link)
+	pending(link + "?" + url.Values{"repo": {scope.Repo}, "cell": {origin}}.Encode())
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {

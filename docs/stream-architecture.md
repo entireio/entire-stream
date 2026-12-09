@@ -731,8 +731,7 @@ the spec's "Run by the agent itself"). For this path the worker holds the
 local session lock while waiting for a browser decision. The credential resolver
 creates the approval request and polls for the exact cell, repository and
 session shown in the browser. The CLI sends its bearer to the resolved cell.
-The cell uses its own credential with the web approval service and supplies
-the browser link. The owner decides through their signed-in browser session.
+The cell stores the pending request and supplies the browser link. All requests use the same repository push check as stream ingest. The owner decides through the signed-in browser session. The web app forwards that user’s credential to the cell’s internal mTLS listener, where only the web workload can reach the decision route.
 The HTTP client refuses redirects. The worker checks the agent window while
 waiting and again on approval, before following the transcript. Approval
 expires after five minutes. A user launching Claude through the CLI starts

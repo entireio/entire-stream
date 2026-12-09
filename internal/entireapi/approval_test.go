@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ func TestBrowserApprovalDecision(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			polls := 0
 			mux := http.NewServeMux()
-			mux.HandleFunc("POST "+approvalPath, func(w http.ResponseWriter, r *http.Request) {
+			mux.HandleFunc("POST "+approvalPath(scope.Repo), func(w http.ResponseWriter, r *http.Request) {
 				var submitted ApprovalScope
 				if err := json.NewDecoder(r.Body).Decode(&submitted); err != nil || submitted != scope {
 					t.Errorf("submitted scope = %+v, err = %v", submitted, err)
@@ -55,7 +56,7 @@ func TestBrowserApprovalDecision(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			mux.HandleFunc("GET "+approvalPath+"/"+id, func(w http.ResponseWriter, r *http.Request) {
+			mux.HandleFunc("GET "+approvalPath(scope.Repo)+"/"+id, func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer token" {
 					t.Error("missing poll credential")
 				}
@@ -81,7 +82,8 @@ func TestBrowserApprovalDecision(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			err := awaitDecision(ctx, server.URL, "token", scope, func(link string) {
-				if link != "https://browser.example/stream-approvals/"+id {
+				u, err := url.Parse(link)
+				if err != nil || u.Host != "browser.example" || u.Path != "/stream-approvals/"+id || u.Query().Get("cell") != server.URL || u.Query().Get("repo") != scope.Repo {
 					t.Errorf("approval link = %q", link)
 				}
 			}, func() error { return nil }, time.Millisecond)
@@ -97,12 +99,12 @@ func TestBrowserApprovalPendingDeadline(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000001"
 	scope := ApprovalScope{Cell: testApprovalCell, Repo: "repo-a", Session: "session-a"}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST "+approvalPath, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST "+approvalPath(scope.Repo), func(w http.ResponseWriter, _ *http.Request) {
 		if err := json.NewEncoder(w).Encode(map[string]string{"id": id}); err != nil {
 			t.Error(err)
 		}
 	})
-	mux.HandleFunc("GET "+approvalPath+"/"+id, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET "+approvalPath(scope.Repo)+"/"+id, func(w http.ResponseWriter, _ *http.Request) {
 		if err := json.NewEncoder(w).Encode(struct {
 			ApprovalScope
 

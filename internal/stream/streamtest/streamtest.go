@@ -273,7 +273,7 @@ func NewIngest(t *testing.T) (*Ingest, string) {
 	mux := http.NewServeMux()
 	const approvalID = "00000000-0000-4000-8000-000000000001"
 	var scope map[string]string
-	mux.HandleFunc("POST /api/v1/live-stream-approvals", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/approvals", func(w http.ResponseWriter, r *http.Request) {
 		in.mu.Lock()
 		defer in.mu.Unlock()
 		if err := json.NewDecoder(r.Body).Decode(&scope); err != nil {
@@ -284,7 +284,7 @@ func NewIngest(t *testing.T) (*Ingest, string) {
 			t.Log(err)
 		}
 	})
-	mux.HandleFunc("GET /api/v1/live-stream-approvals/"+approvalID, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/v1/repos/{repo}/stream/approvals/"+approvalID, func(w http.ResponseWriter, _ *http.Request) {
 		in.mu.Lock()
 		defer in.mu.Unlock()
 		scope["status"] = in.approvalStatus
