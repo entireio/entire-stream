@@ -3,6 +3,7 @@ package entireapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,10 +11,27 @@ import (
 	"time"
 )
 
+const testApprovalCell = "https://cell.example"
+
+func TestApprovalOrigin(t *testing.T) {
+	for cell, want := range map[string]string{
+		"https://aws-us-east-2.api.entire.io": "https://aws-us-east-2.api.entire.io",
+		"https://cell.example/":               testApprovalCell,
+		"http://127.0.0.1:8080":               "http://127.0.0.1:8080",
+		"http://[::1]:8080":                   "http://[::1]:8080",
+		"http://cell.example":                 "", "https://user@cell.example": "", "https://cell.example/path": "", "https://cell.example?token=x": "",
+	} {
+		got, err := approvalOrigin(cell)
+		if got != want || (err != nil) != (want == "") {
+			t.Errorf("approvalOrigin(%q) = %q, %v; want %q", cell, got, err, want)
+		}
+	}
+}
+
 func TestBrowserApprovalDecision(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000001"
 	const changed = "changed"
-	scope := ApprovalScope{Cell: "https://cell.example", Repo: "repo-a", Session: "session-a"}
+	scope := ApprovalScope{Cell: testApprovalCell, Repo: "repo-a", Session: "session-a"}
 	for _, tc := range []struct{ name, field, value, wantErr string }{
 		{"approved after temporary outage", "", "", ""},
 		{"different session", "session", "session-b", changed},
@@ -30,7 +48,10 @@ func TestBrowserApprovalDecision(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&submitted); err != nil || submitted != scope {
 					t.Errorf("submitted scope = %+v, err = %v", submitted, err)
 				}
-				if err := json.NewEncoder(w).Encode(map[string]string{"id": id}); err != nil {
+				if r.Header.Get("Authorization") != "Bearer token" {
+					t.Error("missing cell credential")
+				}
+				if err := json.NewEncoder(w).Encode(map[string]string{"id": id, "browser_url": "https://browser.example/stream-approvals/" + id}); err != nil {
 					t.Error(err)
 				}
 			})
@@ -60,7 +81,7 @@ func TestBrowserApprovalDecision(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			err := awaitDecision(ctx, server.URL, "token", scope, func(link string) {
-				if link != server.URL+"/stream-approvals/"+id {
+				if link != "https://browser.example/stream-approvals/"+id {
 					t.Errorf("approval link = %q", link)
 				}
 			}, func() error { return nil }, time.Millisecond)
@@ -68,5 +89,34 @@ func TestBrowserApprovalDecision(t *testing.T) {
 				t.Fatalf("decision error = %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// A pending request that expires must never be treated as permission to upload.
+func TestBrowserApprovalPendingDeadline(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000001"
+	scope := ApprovalScope{Cell: testApprovalCell, Repo: "repo-a", Session: "session-a"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+approvalPath, func(w http.ResponseWriter, _ *http.Request) {
+		if err := json.NewEncoder(w).Encode(map[string]string{"id": id}); err != nil {
+			t.Error(err)
+		}
+	})
+	mux.HandleFunc("GET "+approvalPath+"/"+id, func(w http.ResponseWriter, _ *http.Request) {
+		if err := json.NewEncoder(w).Encode(struct {
+			ApprovalScope
+
+			Status string `json:"status"`
+		}{scope, "pending"}); err != nil {
+			t.Error(err)
+		}
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	err := awaitDecision(ctx, server.URL, "token", scope, func(string) {}, func() error { return nil }, time.Hour)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("pending approval: %v", err)
 	}
 }

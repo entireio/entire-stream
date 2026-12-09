@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 	"time"
 )
 
@@ -29,21 +28,29 @@ type ApprovalScope struct {
 func (creds *Resolver) WaitForApproval(ctx context.Context, scope ApprovalScope, pending func(string), validate func() error) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	// Hosted cells use the production web app. For other logins keep the
-	// token on the origin the CLI resolved, including local development.
-	origin := scope.Cell
-	u, err := url.Parse(scope.Cell)
+	// Create and poll only on the origin resolved by the login. The browser
+	// receives a separate, credential-free decision link.
+	origin, err := approvalOrigin(scope.Cell)
 	if err != nil {
-		return fmt.Errorf("parse approval destination: %w", err)
-	}
-	if u.Scheme == "https" && strings.HasSuffix(u.Hostname(), ".api.entire.io") {
-		origin = "https://entire.com"
+		return err
 	}
 	token, err := creds.Token(ctx)
 	if err != nil {
 		return fmt.Errorf("get approval credential: %w", err)
 	}
 	return awaitDecision(ctx, origin, token, scope, pending, validate, 2*time.Second)
+}
+
+// approvalOrigin accepts an HTTPS cell origin, or a loopback development server.
+func approvalOrigin(cell string) (string, error) {
+	u, err := url.Parse(cell)
+	if err != nil || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", errors.New("approval destination must be a cell origin")
+	}
+	if err := checkAPIURL(cell); err != nil {
+		return "", err
+	}
+	return u.Scheme + "://" + u.Host, nil
 }
 
 func awaitDecision(ctx context.Context, origin, token string, scope ApprovalScope, pending func(string), validate func() error, interval time.Duration) error {
@@ -53,7 +60,8 @@ func awaitDecision(ctx context.Context, origin, token string, scope ApprovalScop
 		return fmt.Errorf("encode approval scope: %w", err)
 	}
 	var created struct {
-		ID string `json:"id"`
+		ID         string `json:"id"`
+		BrowserURL string `json:"browser_url"`
 	}
 	endpoint := origin + approvalPath
 	if err := approvalRequest(ctx, client, http.MethodPost, endpoint, token, body, &created); err != nil {
@@ -62,7 +70,15 @@ func awaitDecision(ctx context.Context, origin, token string, scope ApprovalScop
 	if !approvalID.MatchString(created.ID) {
 		return errors.New("invalid approval request ID")
 	}
-	pending(origin + "/stream-approvals/" + created.ID)
+	link := origin + "/stream-approvals/" + created.ID
+	if created.BrowserURL != "" {
+		u, err := url.Parse(created.BrowserURL)
+		if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/stream-approvals/"+created.ID || checkAPIURL(created.BrowserURL) != nil {
+			return errors.New("invalid browser approval link")
+		}
+		link = created.BrowserURL
+	}
+	pending(link)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {

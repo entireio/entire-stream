@@ -1443,7 +1443,7 @@ the readiness pipe. The request expires after five minutes and binds the
 signed-in account, repository ID, cell and session ID. Only a CSRF-protected
 browser decision authorizes the worker to follow the transcript. While waiting
 it holds the session lock and rechecks the original window before uploading.
-A decline, timeout or unavailable approval service ends the worker.
+A decline, timeout or unavailable approval service ends the worker. After approval, the worker also closes the stream if it can no longer verify the interactive window record for that session. The CLI sends its bearer only to the login cell for creation and polling, using HTTPS outside loopback. The cell returns a browser link and authenticates to the web approval service with a separate per-cell credential.
 These checks apply when attaching to a running session. They don't stop a process that already runs
 arbitrary commands as the user: it can set the git config, run
 `init-agents` with its marker unset and a terminal faked, write a fake
