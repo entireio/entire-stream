@@ -247,7 +247,8 @@ type Ingest struct {
 	// before storing and acking it; one the client gives up on meanwhile
 	// (its request cancelled: livestream's Stop, which follows a flush
 	// given up on) stores nothing (DelayClose).
-	closeDelay time.Duration
+	approvalStatus string
+	closeDelay     time.Duration
 }
 
 // ingestEvent is one event of a request to the ingest.
@@ -268,8 +269,29 @@ func (in *Ingest) DelayClose(d time.Duration) {
 
 func NewIngest(t *testing.T) (*Ingest, string) {
 	t.Helper()
-	in := &Ingest{kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
+	in := &Ingest{approvalStatus: "approved", kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
 	mux := http.NewServeMux()
+	const approvalID = "00000000-0000-4000-8000-000000000001"
+	var scope map[string]string
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/approvals", func(w http.ResponseWriter, r *http.Request) {
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		if err := json.NewDecoder(r.Body).Decode(&scope); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(map[string]string{"id": approvalID}); err != nil {
+			t.Log(err)
+		}
+	})
+	mux.HandleFunc("GET /api/v1/repos/{repo}/stream/approvals/"+approvalID, func(w http.ResponseWriter, _ *http.Request) {
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		scope["status"] = in.approvalStatus
+		if err := json.NewEncoder(w).Encode(scope); err != nil {
+			t.Log(err)
+		}
+	})
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Events []ingestEvent `json:"events"`
@@ -439,4 +461,10 @@ func OptIn(t *testing.T, dir string) {
 	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "config", "--local", "entire-stream.ownsession", "true").CombinedOutput(); err != nil {
 		t.Fatalf("opt in: %v\n%s", err, out)
 	}
+}
+
+func (in *Ingest) SetApproval(status string) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.approvalStatus = status
 }

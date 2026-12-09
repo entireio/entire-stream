@@ -93,7 +93,16 @@ func runOwn(ctx context.Context, o codexOptions, own agentrun.Own, errout io.Wri
 	if err != nil {
 		return fail(fmt.Errorf("the Codex session to stream: %w", err))
 	}
-	s, err := agentrun.StartStreaming(ctx, o.Options, project, session.ID, status, "entire stream "+codexBinName+" (asked by Codex)")
+	s, err := agentrun.StartOwnStreaming(ctx, o.Options, project, own, status, "entire stream "+codexBinName+" (asked by Codex)", func() error {
+		pids, err := otherCodex(session.Dir)
+		if err != nil {
+			return err
+		}
+		if !session.Terminal() || len(pids) != 1 || pids[0] != own.AgentPID {
+			return errors.New("cannot confirm the terminal window for this Codex session")
+		}
+		return nil
+	})
 	if err != nil {
 		return fail(err)
 	}

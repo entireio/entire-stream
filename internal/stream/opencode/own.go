@@ -170,7 +170,7 @@ func runOwn(ctx context.Context, o openCodeOptions, own agentrun.Own, errout io.
 	if err != nil {
 		return fail(fmt.Errorf("the OpenCode session to stream: %w", err))
 	}
-	s, err := agentrun.StartStreaming(ctx, o.Options, project, session.ID, status, "entire stream "+openCodeBinName+" (asked by OpenCode)")
+	s, err := agentrun.StartOwnStreaming(ctx, o.Options, project, own, status, "entire stream "+openCodeBinName+" (asked by OpenCode)", func() error { return checkWindow(ctx, own.AgentPID) })
 	if err != nil {
 		return fail(err)
 	}

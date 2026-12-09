@@ -94,7 +94,7 @@ func TestOpenCodeRunByOpenCodeStreamsItsOwnSession(t *testing.T) {
 		return err == nil
 	})
 	out, _ := os.ReadFile(result + ".out") //nolint:errcheck // empty when missing
-	if !strings.HasPrefix(string(out), "Streaming this OpenCode session ("+streamtest.OpenCode2ID+") to Entire: live: session "+streamtest.OpenCode2ID) {
+	if !strings.Contains(string(out), "/stream-approvals/") {
 		t.Fatalf("printed %q", out)
 	}
 	id := streamtest.OpenCode2ID
@@ -133,7 +133,7 @@ func TestOpenCodeRunByItsServiceFindsTheWindowByItsFolder(t *testing.T) {
 	openWindow(t, o, repo)
 	waitForWindows(t, 1)
 	out, err := runAsOpenCode(t, repo)
-	if err != nil || !strings.HasPrefix(out, "Streaming this OpenCode session") {
+	if err != nil || !strings.Contains(out, "/stream-approvals/") {
 		t.Fatalf("err = %v, printed %q", err, out)
 	}
 	streamtest.WaitFor(t, "the session", func() bool { return len(in.Events(streamtest.OpenCode2ID)) >= 2 })
@@ -273,7 +273,7 @@ func TestOpenCodeRunUnderAnotherWindowsServerFollowsItsOwnWindow(t *testing.T) {
 		_, err := os.Stat(result)
 		return err == nil
 	})
-	if out, _ := os.ReadFile(result + ".out"); !strings.HasPrefix(string(out), "Streaming this OpenCode session") { //nolint:errcheck // empty when missing
+	if out, _ := os.ReadFile(result + ".out"); !strings.Contains(string(out), "/stream-approvals/") { //nolint:errcheck // empty when missing
 		t.Fatalf("printed %q", out)
 	}
 	id := streamtest.OpenCode2ID
@@ -302,11 +302,11 @@ func TestOpenCodeRunTwiceSignalledAndResumed(t *testing.T) {
 	quit := openWindow(t, o, repo)
 	waitForWindows(t, 1)
 	id := streamtest.OpenCode2ID
-	if out, err := runAsOpenCode(t, repo); err != nil || !strings.HasPrefix(out, "Streaming this OpenCode session") {
+	if out, err := runAsOpenCode(t, repo); err != nil || !strings.Contains(out, "/stream-approvals/") {
 		t.Fatalf("first: err = %v, printed %q", err, out)
 	}
 	streamtest.WaitFor(t, "the session so far", func() bool { return len(in.Events(id)) >= 2 })
-	if out, err := runAsOpenCode(t, repo); err != nil || !strings.HasPrefix(out, "This OpenCode session ("+id+") is already streaming") {
+	if out, err := runAsOpenCode(t, repo); err != nil || !strings.HasPrefix(out, "A stream worker already holds this OpenCode session ("+id+")") {
 		t.Fatalf("twice: err = %v, printed %q", err, out)
 	}
 	h, ok := agentrun.StreamedBy(repo, id)
@@ -323,9 +323,14 @@ func TestOpenCodeRunTwiceSignalledAndResumed(t *testing.T) {
 	if got := in.Stored(id); got[len(got)-1] == streamtest.KindClose {
 		t.Fatalf("the signal closed the stream: %v", got)
 	}
-	if out, err := runAsOpenCode(t, repo); err != nil || !strings.HasPrefix(out, "Streaming this OpenCode session") {
+	const following = "which asked; it closes when that process exits"
+	previous := strings.Count(streamtest.StatusLogs(t, repo), following)
+	if out, err := runAsOpenCode(t, repo); err != nil || !strings.Contains(out, "/stream-approvals/") {
 		t.Fatalf("again: err = %v, printed %q", err, out)
 	}
+	streamtest.WaitFor(t, "the resumed worker to follow the session", func() bool {
+		return strings.Count(streamtest.StatusLogs(t, repo), following) > previous
+	})
 	quit()
 	streamtest.WaitFor(t, "the session's close", func() bool {
 		got := in.Stored(id)

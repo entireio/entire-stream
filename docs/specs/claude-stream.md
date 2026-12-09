@@ -1424,11 +1424,9 @@ an agent runs can send the session, and the token, to another server or
 repository, or to a listener of its own. To stream an asked-for session to
 a local entire-api, log in to it (`entire login`, `--context`). It then
 locates the session, claims it and checks the
-credentials (`StartStreaming`), and writes `ok <live link line>` or `error
-<why>` to the pipe. The agent's command prints `Streaming this <Agent>
-session (<id>) to Entire: <link>` and `It closes when <program> quits. To
-stop streaming sooner: kill <pid> (asking again resumes it).`, or returns
-the error; with no word in 60 s (past `entire`'s worst case, two calls of
+credentials, then requests browser approval and writes `pending <approval URL>`
+or `error <why>` to the pipe. The command returns the approval link, the session log path (including the reason if approval fails), and the
+worker PID immediately; with no word in 60 s (past `entire`'s worst case, two calls of
 15 s) it kills the background run's process group and fails.
 
 `FollowOwn` streams the session as a resume does (an open stream from its
@@ -1465,12 +1463,13 @@ it reads) from streaming where its user didn't opt in, from an unattended
 session, to another server or a listener on this machine, or past the
 window that asked; the guide tells
 the agent to do it only when the user asks, and the agent's permission
-prompt for shell commands applies as for any command. In a clone that opted
-in, an injected ask in an attended session does stream (to the user's own
-Entire, the agent showing the link and how to stop it): the opt-in is
-eligibility, not approval of each stream; a per-stream approval outside
-the agent's reach was considered and left out (an extra step on every
-ask, for limited harm). They don't stop a process that already runs
+prompt for shell commands applies as for any command. In an opted-in clone the worker returns a browser approval link on
+the readiness pipe. The request expires after five minutes and binds the
+signed-in account, repository ID, cell and session ID. Only a CSRF-protected
+browser decision authorizes the worker to follow the transcript. While waiting
+it holds the session lock and rechecks the original window before uploading.
+A decline, timeout or unavailable approval service ends the worker. After approval, the worker also closes the stream if it can no longer verify the interactive window record for that session. The CLI sends its bearer only to the login cell for creation and polling, using HTTPS outside loopback. The cell stores the five-minute request and returns a browser link. The web app applies its existing signed-in session, CSRF and live-session feature checks. It forwards the owner’s credential over mTLS to the cell. Creating, reading and deciding require the same repository push permission as stream ingest. Only the web workload can reach the decision route.
+These checks apply when attaching to a running session. They don't stop a process that already runs
 arbitrary commands as the user: it can set the git config, run
 `init-agents` with its marker unset and a terminal faked, write a fake
 Claude record, or read the transcript itself.

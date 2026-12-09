@@ -203,15 +203,12 @@ before the agent starts. Each agent's details are in
 
 Started your agent without `entire stream`? In a clone where you've run
 `entire stream init-agents` (that opts it in, in its own git config, which
-no commit or clone carries), ask it to stream the session ("stream this session to Entire"), or run the command from its
-shell yourself (Claude Code: `!entire stream claude`). The agent runs
-`entire stream <agent>` with nothing after it, which streams the session
-you are in, from its start, then live, and returns at once with the link
-and how to stop it; you keep working in the same session, and it closes
-when you quit the agent. Elsewhere it is refused, so nothing an agent
-reads, and no file a repository ships, can start an upload where you
-haven't opted in. It is redacted on your machine like every stream
-(below).
+no commit or clone carries), ask your agent to stream this session to Entire.
+The agent runs `entire stream <agent>` and returns a five-minute approval link.
+Open it in your signed-in browser to review the session and destination.
+Approval shares the existing history and future messages. Declining or letting
+the link expire sends no transcript. The stream closes when you quit the agent.
+Local redaction applies as described below.
 
 | Agent | How the session is found | Closed when |
 | --- | --- | --- |

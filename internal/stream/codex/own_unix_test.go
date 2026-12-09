@@ -75,7 +75,7 @@ func TestCodexRunByCodexStreamsItsOwnSession(t *testing.T) {
 	repo, in := ownCodexEnv(t)
 	window := runningCodex(t, codexLink(t), repo)
 	out, err := runAsCodex(t, repo)
-	if err != nil || !strings.HasPrefix(out, "Streaming this Codex session ("+ownCodexID+") to Entire: live: session "+ownCodexID) {
+	if err != nil || !strings.Contains(out, "/stream-approvals/") {
 		t.Fatalf("err = %v, printed %q", err, out)
 	}
 	t.Cleanup(func() {
@@ -163,11 +163,11 @@ func TestCodexRunForAnIDESessionIsRefused(t *testing.T) {
 func TestCodexRunByCodexTwiceSignalledAndResumed(t *testing.T) {
 	repo, in := ownCodexEnv(t)
 	window := runningCodex(t, codexLink(t), repo)
-	if out, err := runAsCodex(t, repo); err != nil || !strings.HasPrefix(out, "Streaming this Codex session") {
+	if out, err := runAsCodex(t, repo); err != nil || !strings.Contains(out, "/stream-approvals/") {
 		t.Fatalf("first: err = %v, printed %q", err, out)
 	}
 	streamtest.WaitFor(t, "the session so far", func() bool { return len(in.Events(ownCodexID)) >= 2 })
-	if out, err := runAsCodex(t, repo); err != nil || !strings.HasPrefix(out, "This Codex session ("+ownCodexID+") is already streaming") {
+	if out, err := runAsCodex(t, repo); err != nil || !strings.HasPrefix(out, "A stream worker already holds this Codex session ("+ownCodexID+")") {
 		t.Fatalf("twice: err = %v, printed %q", err, out)
 	}
 	h, ok := agentrun.StreamedBy(repo, ownCodexID)
@@ -184,9 +184,14 @@ func TestCodexRunByCodexTwiceSignalledAndResumed(t *testing.T) {
 	if got := in.Stored(ownCodexID); got[len(got)-1] == streamtest.KindClose {
 		t.Fatalf("the signal closed the stream: %v", got)
 	}
-	if out, err := runAsCodex(t, repo); err != nil || !strings.HasPrefix(out, "Streaming this Codex session") {
+	const following = "which asked; it closes when that process exits"
+	previous := strings.Count(streamtest.StatusLogs(t, repo), following)
+	if out, err := runAsCodex(t, repo); err != nil || !strings.Contains(out, "/stream-approvals/") {
 		t.Fatalf("again: err = %v, printed %q", err, out)
 	}
+	streamtest.WaitFor(t, "the resumed worker to follow the session", func() bool {
+		return strings.Count(streamtest.StatusLogs(t, repo), following) > previous
+	})
 	_ = syscall.Kill(window, syscall.SIGKILL) //nolint:errcheck // it runs
 	streamtest.WaitFor(t, "the session's close", func() bool {
 		got := in.Stored(ownCodexID)
