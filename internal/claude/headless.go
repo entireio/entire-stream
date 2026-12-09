@@ -64,12 +64,13 @@ type Headless struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
 	// writing is held by the write in progress: one at a time, and a writer
-	// waiting for its turn gives up when the input closes or its context
+	// waiting for its turn gives up when writes are refused or its context
 	// ends. Closing the input never waits for it: a write blocked on a
 	// Claude that stopped reading fails instead.
-	writing   chan struct{}
-	closed    chan struct{} // closed with the input
-	closeOnce sync.Once
+	writing    chan struct{}
+	closed     chan struct{} // closed once writes are refused: with the input, or at Stop
+	refuseOnce sync.Once
+	closeOnce  sync.Once
 	// ending is closed as End begins: from then on only End's interrupt
 	// goes to Claude, and restarted is closed if a turn starts all the same.
 	ending      chan struct{}
@@ -161,6 +162,9 @@ func StartHeadless(cfg HeadlessConfig, on func(Output)) (*Headless, error) {
 			h.endedFirst.Store(true)
 		default:
 		}
+		// Claude is gone: its stdin closes now if Stop left it open, and a
+		// write blocked on a pipe a descendant holds fails.
+		h.closeInput()
 		// A child that inherited the pipes can hold them open after Claude
 		// exited: read them for DrainWait, then close the read ends.
 		drained := make(chan struct{})
@@ -357,12 +361,14 @@ func (h *Headless) write(ctx context.Context, v any, ending bool) error {
 	return nil
 }
 
+// refuse refuses every write from now on, one waiting its turn too;
+// Claude's stdin stays open.
+func (h *Headless) refuse() { h.refuseOnce.Do(func() { close(h.closed) }) }
+
 // closeInput closes Claude's stdin, at once: a write blocked on it fails.
 func (h *Headless) closeInput() {
-	h.closeOnce.Do(func() {
-		close(h.closed)
-		_ = h.stdin.Close() // Claude may be gone
-	})
+	h.refuse()
+	h.closeOnce.Do(func() { _ = h.stdin.Close() }) // Claude may be gone
 }
 
 // Send writes a prompt as the user typed it (a slash command too: Claude
@@ -410,11 +416,11 @@ func (h *Headless) answer(id string, response map[string]any) error {
 // or answer is written any more; an interrupt and its result if a turn
 // runs; then, when Claude has a prompt it was sent but started no turn for
 // (typed mid-turn, Claude holds it and would run it next, even past the
-// end of its input), Stop at once; otherwise stdin closed, and Stop if
-// Claude still runs after EndWait or starts a turn all the same; then Kill
-// after EndWait more. Each step is bounded: a write that blocks (Claude
-// stopped reading) delays it by EndWait at most, and closing stdin fails
-// that write. ctx cuts the waits short (straight to Stop). A Stop that
+// end of its input), Stop at once, stdin left open until Claude exited;
+// otherwise stdin closed, and Stop if Claude still runs after EndWait or
+// starts a turn all the same; then Kill after EndWait more. Each step is
+// bounded: a write that blocks (Claude stopped reading) delays it by
+// EndWait at most, and closing stdin (or Claude's exit) fails that write. ctx cuts the waits short (straight to Stop). A Stop that
 // fails goes straight to Kill; End then returns Stop's error with Kill's.
 func (h *Headless) End(ctx context.Context) error {
 	h.turnMu.Lock() // with track: a turn started from here on is a restart
@@ -472,11 +478,13 @@ func (h *Headless) Stop() error {
 	default:
 	}
 	h.stopped.Store(true)
-	// The signal before stdin's end: an end of input Claude saw first
-	// could start a turn for a prompt it holds.
-	err := h.kill(h.cfg.Stop)
-	h.closeInput()
-	return err
+	// No write from now on, but stdin closes only once Claude exited: a
+	// signal sent is not yet one acted on (SIGTERM is Claude's to handle,
+	// and even SIGKILL leaves a process's other threads running a moment),
+	// and an end of input Claude saw first would start a turn for a prompt
+	// it holds.
+	h.refuse()
+	return h.kill(h.cfg.Stop)
 }
 
 // kill sends Claude stop (nil: Process.Kill); a Claude that exited

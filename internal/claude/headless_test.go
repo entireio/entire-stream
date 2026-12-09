@@ -302,6 +302,42 @@ func TestHeadlessEndRunsNoUnstartedPrompt(t *testing.T) {
 	assertNoQueuedTurn(t, h, o, 0)
 }
 
+// A stop signal sent is not yet one acted on (Claude handles SIGTERM in its
+// own time; even SIGKILL leaves a process's other threads running a
+// moment): End keeps stdin open until Claude exited, or Claude, seeing its
+// input end first, would run the prompt it holds. The Stop here signals
+// nothing, so Claude runs until End's Kill: with stdin closed at the Stop,
+// the held prompt would run every time.
+func TestHeadlessEndKeepsStdinOpenPastTheStop(t *testing.T) {
+	for _, tc := range []struct {
+		mode  string
+		turns int
+	}{{"queue", 1}, {"lazy", 0}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			var stops atomic.Int32
+			h, o := startHelper(t, tc.mode, HeadlessConfig{EndWait: 200 * time.Millisecond,
+				Stop: func(*os.Process) error { stops.Add(1); return nil }})
+			if tc.turns > 0 {
+				if err := h.Send("work"); err != nil {
+					t.Fatal(err)
+				}
+				o.waitFor(t, OutInit)
+			}
+			if err := h.Send("queued"); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.End(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			<-h.Done()
+			if stops.Load() != 1 {
+				t.Fatalf("stops %d, want 1", stops.Load())
+			}
+			assertNoQueuedTurn(t, h, o, tc.turns)
+		})
+	}
+}
+
 // assertNoQueuedTurn checks that the prompt "queued" ran no turn (turns
 // started in all, before End), and that Claude was stopped, so its exit is
 // ours.
