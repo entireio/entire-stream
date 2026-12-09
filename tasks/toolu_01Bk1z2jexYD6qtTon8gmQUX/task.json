@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Bk1z2jexYD6qtTon8gmQUX",
+  "agent_id": "aeb3be6a68dcad198",
+  "task_description": "Audit console test-support code",
+  "token_usage": {
+    "input_tokens": 90,
+    "cache_creation_tokens": 248606,
+    "cache_read_tokens": 7856121,
+    "output_tokens": 44453,
+    "api_call_count": 45
+  },
+  "started_at": "2026-12-08T15:05:30.09421-08:00",
+  "completed_at": "2026-12-08T15:12:41.826484-08:00"
+}

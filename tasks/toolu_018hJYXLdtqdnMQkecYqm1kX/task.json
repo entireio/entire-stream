@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_018hJYXLdtqdnMQkecYqm1kX",
+  "agent_id": "aa24c1b61ef8ae49f",
+  "task_description": "API: migrations, heartbeat, hash, lows",
+  "token_usage": {
+    "input_tokens": 226,
+    "cache_creation_tokens": 1431519,
+    "cache_read_tokens": 15618789,
+    "output_tokens": 41553,
+    "api_call_count": 104
+  },
+  "started_at": "2026-12-08T16:29:53.824439-08:00",
+  "completed_at": "2026-12-08T16:36:04.735526-08:00"
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_012qYRnth2pfVuJm3xbsh8kw",
+  "agent_id": "a288675da63b656ae",
+  "task_description": "API: escaped IDs + prompt idempotency",
+  "token_usage": {
+    "input_tokens": 288,
+    "cache_creation_tokens": 949965,
+    "cache_read_tokens": 23246342,
+    "output_tokens": 73329,
+    "api_call_count": 136
+  },
+  "started_at": "2026-12-08T14:30:01.426978-08:00",
+  "completed_at": "2026-12-08T14:50:22.386358-08:00"
+}

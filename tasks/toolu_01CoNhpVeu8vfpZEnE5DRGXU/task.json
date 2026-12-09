@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01CoNhpVeu8vfpZEnE5DRGXU",
+  "agent_id": "a6ff1917459be8661",
+  "task_description": "API: permission resolve route + lows",
+  "token_usage": {
+    "input_tokens": 204,
+    "cache_creation_tokens": 944584,
+    "cache_read_tokens": 17770378,
+    "output_tokens": 50763,
+    "api_call_count": 97
+  },
+  "started_at": "2026-12-08T13:47:26.353155-08:00",
+  "completed_at": "2026-12-08T13:56:09.026845-08:00"
+}

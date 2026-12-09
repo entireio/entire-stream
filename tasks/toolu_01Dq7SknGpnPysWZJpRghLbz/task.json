@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Dq7SknGpnPysWZJpRghLbz",
+  "agent_id": "af2072c9fdd0bb9b0",
+  "task_description": "API: host/state/report, shared fix, lows",
+  "token_usage": {
+    "input_tokens": 198,
+    "cache_creation_tokens": 644814,
+    "cache_read_tokens": 14828205,
+    "output_tokens": 39816,
+    "api_call_count": 94
+  },
+  "started_at": "2026-12-08T15:47:58.523129-08:00",
+  "completed_at": "2026-12-08T15:58:09.641704-08:00"
+}

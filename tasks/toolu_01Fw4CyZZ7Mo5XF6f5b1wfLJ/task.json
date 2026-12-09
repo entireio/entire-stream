@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Fw4CyZZ7Mo5XF6f5b1wfLJ",
+  "agent_id": "afa412e5b0da85579",
+  "task_description": "Fix e2e rig cleanup race on core",
+  "token_usage": {
+    "input_tokens": 182,
+    "cache_creation_tokens": 164713,
+    "cache_read_tokens": 12138935,
+    "output_tokens": 52215,
+    "api_call_count": 89
+  },
+  "started_at": "2026-12-08T13:20:11.024677-08:00",
+  "completed_at": "2026-12-08T13:57:50.892052-08:00"
+}
