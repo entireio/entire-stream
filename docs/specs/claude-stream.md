@@ -1382,7 +1382,7 @@ Claude Code records
 each of its processes (`sessions/<pid>.json` under its home, read by
 `claude.ReadWindowRecord`): the window must have a record, naming the
 session the command was given, of a session someone types into
-(`interactive`, started from the terminal, `cli`), not `claude -p`, the SDK
+(`interactive`, with entrypoint `cli` or a local `claude-desktop` worker with a matching session ID), not `claude -p`, the SDK
 (`sdk-cli`) or a background agent (`bg`), which run unattended.
 
 The opt-in. A clone that didn't opt in is refused: the opt-in is

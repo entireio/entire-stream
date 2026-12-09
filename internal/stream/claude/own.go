@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	agent "github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
@@ -32,7 +34,7 @@ func ownSession(ctx context.Context, o claudeOptions, getenv func(string) string
 	// No claude above this command: the marker is a stale one, left in a
 	// terminal's environment (tmux or a shell started from Claude), and a
 	// person typed it: a launch, as ever.
-	pid := agentrun.AncestorPID(ctx, func(args string) bool { return agentrun.RunsProgram(args, claudeBinName) })
+	pid := agentrun.AncestorPID(ctx, runsClaude)
 	if pid == 0 {
 		return agentrun.Own{}, false, nil
 	}
@@ -41,6 +43,29 @@ func ownSession(ctx context.Context, o claudeOptions, getenv func(string) string
 		return agentrun.Own{}, true, fmt.Errorf("claude didn't say which session this is (no %s): %s", claudeIDEnv, claudeOwnUsage)
 	}
 	return agentrun.Own{SessionID: id, AgentPID: pid}, true, nil
+}
+
+// runsClaude also recognizes the native Mac worker. ps prints its path
+// without quotes, including the space in Application Support.
+func runsClaude(args string) bool {
+	if agentrun.RunsProgram(args, claudeBinName) {
+		return true
+	}
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	prefix := filepath.Join(home, "Library/Application Support/Claude/claude-code") + "/"
+	rel, ok := strings.CutPrefix(args, prefix)
+	if !ok {
+		return false
+	}
+	exe, _, _ := strings.Cut(rel, " ")
+	matched, err := filepath.Match("*/*/claude.app/Contents/MacOS/claude", exe)
+	return err == nil && matched
 }
 
 // cliVersionEnv is set by the Entire CLI for the plugins it runs: its
@@ -57,7 +82,7 @@ func refuseThroughAnOlderCLI(ctx context.Context, o claudeOptions, getenv func(s
 	if len(o.args) > 0 || cli == "" || getenv(claudeCodeEnv) != "" {
 		return nil
 	}
-	if agentrun.AncestorPID(ctx, func(args string) bool { return agentrun.RunsProgram(args, claudeBinName) }) == 0 {
+	if agentrun.AncestorPID(ctx, runsClaude) == 0 {
 		return nil
 	}
 	return fmt.Errorf("`entire stream claude` is run by Claude Code, but this Entire CLI (%s) doesn't pass on which session: update the Entire CLI to stream it, or quit Claude Code and resume the session streaming, `entire stream claude:<session id>` (`entire stream list` shows it)", cli)

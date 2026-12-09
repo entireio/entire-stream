@@ -27,9 +27,9 @@ type WindowRecord struct {
 }
 
 // Interactive reports whether the record is a session someone types into
-// in a terminal: kind interactive, started from the CLI.
+// in the terminal or in the local Claude Desktop Code view.
 func (r WindowRecord) Interactive() bool {
-	return r.Kind == "interactive" && r.Entrypoint == "cli"
+	return r.Kind == "interactive" && (r.Entrypoint == "cli" || (r.Entrypoint == "claude-desktop" && r.SessionID != ""))
 }
 
 // ReadWindowRecord is Claude Code's record of process pid under home; ok is

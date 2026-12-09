@@ -115,7 +115,7 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	// Nor through the Entire CLI: with its version set and an agent above
 	// the tests (they run in one), a launch reads as that agent's run whose
 	// marker an older CLI dropped.
-	for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX", "OPENCODE", "OPENCODE_SESSION_ID", "OPENCODE_PID", "PI_CODING_AGENT", "ENTIRE_CLI_VERSION"} {
+	for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX", "OPENCODE", "OPENCODE_SESSION_ID", "OPENCODE_PID", "PI_CODING_AGENT", "PI_SESSION_ID", "ENTIRE_CLI_VERSION"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv(apiEnv, api)
@@ -247,8 +247,9 @@ type Ingest struct {
 	// before storing and acking it; one the client gives up on meanwhile
 	// (its request cancelled: livestream's Stop, which follows a flush
 	// given up on) stores nothing (DelayClose).
-	approvalStatus string
-	closeDelay     time.Duration
+	sessionApproval map[string]string
+	approvalStatus  string
+	closeDelay      time.Duration
 }
 
 // ingestEvent is one event of a request to the ingest.
@@ -269,25 +270,35 @@ func (in *Ingest) DelayClose(d time.Duration) {
 
 func NewIngest(t *testing.T) (*Ingest, string) {
 	t.Helper()
-	in := &Ingest{approvalStatus: "approved", kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
+	in := &Ingest{sessionApproval: map[string]string{}, approvalStatus: "approved", kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
 	mux := http.NewServeMux()
-	const approvalID = "00000000-0000-4000-8000-000000000001"
-	var scope map[string]string
+	scopes := map[string]map[string]string{}
 	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/approvals", func(w http.ResponseWriter, r *http.Request) {
 		in.mu.Lock()
 		defer in.mu.Unlock()
+		var scope map[string]string
 		if err := json.NewDecoder(r.Body).Decode(&scope); err != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
+		approvalID := fmt.Sprintf("00000000-0000-4000-8000-%012x", len(scopes)+1)
+		scopes[approvalID] = scope
 		if err := json.NewEncoder(w).Encode(map[string]string{"id": approvalID}); err != nil {
 			t.Log(err)
 		}
 	})
-	mux.HandleFunc("GET /api/v1/repos/{repo}/stream/approvals/"+approvalID, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/v1/repos/{repo}/stream/approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		in.mu.Lock()
 		defer in.mu.Unlock()
+		scope := scopes[r.PathValue("id")]
+		if scope == nil {
+			http.NotFound(w, r)
+			return
+		}
 		scope["status"] = in.approvalStatus
+		if status := in.sessionApproval[scope["session"]]; status != "" {
+			scope["status"] = status
+		}
 		if err := json.NewEncoder(w).Encode(scope); err != nil {
 			t.Log(err)
 		}
@@ -467,4 +478,10 @@ func (in *Ingest) SetApproval(status string) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	in.approvalStatus = status
+}
+
+func (in *Ingest) SetSessionApproval(session, status string) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.sessionApproval[session] = status
 }

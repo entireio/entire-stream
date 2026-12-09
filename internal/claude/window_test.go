@@ -29,8 +29,11 @@ func TestReadWindowRecord(t *testing.T) {
 		t.Fatalf("record: %+v, ok %v, err %v", rec, ok, err)
 	}
 	for body, want := range map[string]bool{
-		`{"sessionId":"s1","kind":"interactive","entrypoint":"sdk-cli"}`: false, // claude -p
-		`{"sessionId":"s1","kind":"bg","entrypoint":"cli"}`:              false, // a background agent
+		`{"sessionId":"s1","kind":"interactive","entrypoint":"claude-desktop"}`: true,
+		`{"kind":"interactive","entrypoint":"claude-desktop"}`:                  false,
+		`{"sessionId":"s1","kind":"bg","entrypoint":"claude-desktop"}`:          false,
+		`{"sessionId":"s1","kind":"interactive","entrypoint":"sdk-cli"}`:        false, // claude -p
+		`{"sessionId":"s1","kind":"bg","entrypoint":"cli"}`:                     false, // a background agent
 	} {
 		write("43", body)
 		rec, _, err := ReadWindowRecord(home, 43)

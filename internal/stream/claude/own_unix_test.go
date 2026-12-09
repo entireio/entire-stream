@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,21 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
+
+func TestRunsClaudeDesktop(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Mac desktop worker")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	exe := filepath.Join(home, "Library/Application Support/Claude/claude-code/2.1.309/build/claude.app/Contents/MacOS/claude")
+	if !runsClaude(exe + " --output-format stream-json") {
+		t.Fatal("missed desktop worker")
+	}
+	if runsClaude("echo "+exe) || runsClaude(exe+"-helper") {
+		t.Fatal("matched a different process")
+	}
+}
 
 // ownID is the session the fake Claude runs.
 const ownID = "6c1f3a52-0d4e-4c8b-9a21-5b7e2f9d3c10"
@@ -557,5 +573,33 @@ func TestClaudeRunByClaudeRefusesATargetOverride(t *testing.T) {
 	}
 	if ids := e.in.IDs(); len(ids) != 0 {
 		t.Fatalf("streamed %v", ids)
+	}
+}
+
+func TestClaudeApprovalIsolatedInOneCheckout(t *testing.T) {
+	e := newOwnEnv(t)
+	e.in.SetApproval("pending")
+	first := openClaudeWindow(t)
+	if out, code := first.result(t); code != "0" {
+		t.Fatalf("first: %s", out)
+	}
+	const other = "51d8dceb-3cf0-4ef0-a299-cadb22d6bbce"
+	t.Setenv(claudeIDEnv, other)
+	streamtest.AppendTo(t, filepath.Join(filepath.Dir(e.transcript), other+".jsonl"), streamtest.ClaudeLine(e.dir, other, 1))
+	second := openWindowRecorded(t, interactiveRecord(other))
+	if out, code := second.result(t); code != "0" {
+		t.Fatalf("second: %s", out)
+	}
+	if ids := e.in.IDs(); len(ids) != 0 {
+		t.Fatalf("uploaded while pending: %v", ids)
+	}
+	e.in.SetSessionApproval(other, "declined")
+	e.in.SetSessionApproval(ownID, "approved")
+	streamtest.WaitFor(t, "declined worker to stop", func() bool { _, held := agentrun.StreamedBy(e.dir, other); return !held })
+	streamtest.WaitFor(t, "approved history", func() bool { return len(e.in.Events(ownID)) >= 4 })
+	streamtest.AppendTo(t, e.transcript, streamtest.ClaudeLine(e.dir, ownID, 4))
+	streamtest.WaitFor(t, "approved live turn", func() bool { return len(e.in.Events(ownID)) >= 5 })
+	if ids := e.in.IDs(); len(ids) != 1 || ids[0] != ownID {
+		t.Fatalf("uploaded sessions: %v", ids)
 	}
 }
