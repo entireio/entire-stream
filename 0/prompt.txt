@@ -1,0 +1,1 @@
+yes and should use the same auth check that we already have so we're reusing existing infra
