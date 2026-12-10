@@ -180,7 +180,7 @@ func (r contractRun) check(t *testing.T, c agentcontract.Checkout, db string) {
 	if n := userMessages(t, out); n != 1 {
 		t.Errorf("%s: export %s has %d user messages with the prompt, want 1", version, id, n)
 	}
-	f, err := openLogRead(c.Repo, id)
+	f, err := openLogRead(c.Repo, place{id: id})
 	if err != nil {
 		t.Fatalf("%s: %v", version, err)
 	}

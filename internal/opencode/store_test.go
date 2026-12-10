@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,7 +30,7 @@ func fixture(t *testing.T, name string) []byte {
 // returns how many messages it wrote and dropped.
 func update(t *testing.T, repo, id string, export []byte) (changed, drops int) {
 	t.Helper()
-	l, err := openLog(repo, id)
+	l, err := openLog(repo, place{id: id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +195,7 @@ func TestLogRecoversFromAWriteCutShort(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	update(t, repo, testID, fixture(t, "v1_1.json"))
-	l, err := openLog(repo, testID)
+	l, err := openLog(repo, place{id: testID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +221,7 @@ func TestLogRecoversFromTwoFailedWrites(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	update(t, repo, testID, fixture(t, "v1_1.json"))
-	l, err := openLog(repo, testID)
+	l, err := openLog(repo, place{id: testID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +255,7 @@ func TestLogWritesNoLineTwiceAfterAWriteCutShort(t *testing.T) {
 	}
 	for _, cut := range []int{first, first + 5} { // after a line, within the next
 		repo := t.TempDir()
-		l, err := openLog(repo, testID)
+		l, err := openLog(repo, place{id: testID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,17 +326,17 @@ func TestLogRefusesLinks(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(repo, ".entire", "tmp")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openLog(repo, testID); err == nil {
+	if _, err := openLog(repo, place{id: testID}); err == nil {
 		t.Fatal("a linked .entire/tmp was used")
 	}
 	repo = t.TempDir()
-	if err := createLog(repo, "ses_other"); err != nil {
+	if err := createLog(repo, place{id: "ses_other"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(elsewhere, "x"), logPath(Config{Repo: repo}, testID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openLog(repo, testID); err == nil {
+	if _, err := openLog(repo, place{id: testID}); err == nil {
 		t.Fatal("a linked log was opened")
 	}
 	if _, err := os.Stat(filepath.Join(elsewhere, "x")); err == nil {
@@ -355,5 +357,68 @@ func TestReadLineDropsALongLine(t *testing.T) {
 		if err != nil && !errors.Is(err, io.EOF) || string(got) != want {
 			t.Fatalf("readLine = %d bytes %.40q, %v; want %q", len(got), got, err, want)
 		}
+	}
+}
+
+// A subagent's log is in its root's folder of the log folder, where List
+// (the top folder's files) never sees it; its .parent is written once,
+// atomically, and read back; listChildren finds the subagents with a
+// .parent, a log or not.
+func TestChildLogs(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	child := place{root: testID, id: testChild}
+	if err := createLog(repo, child); err != nil {
+		t.Fatal(err)
+	}
+	l, err := openLog(repo, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := l.update(fixture(t, "v1_2.json")); err != nil {
+		t.Fatal(err)
+	}
+	l.close()
+	if _, err := os.Stat(filepath.Join(repo, ".entire", "tmp", "opencode", testID+".subagents", testChild+".redacted.jsonl")); err != nil {
+		t.Fatalf("no child log: %v", err)
+	}
+	if got, err := List(repo); err != nil || len(got) != 0 {
+		t.Fatalf("List = %+v, %v; want no session (a child is not one)", got, err)
+	}
+	if err := writeParent(repo, child, testID); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeParent(repo, place{root: testID, id: testChild2}, testID+":agent:"+testChild); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readParent(repo, child); err != nil || got != testID {
+		t.Fatalf("readParent = %q, %v", got, err)
+	}
+	ids, err := listChildren(repo, testID)
+	if err != nil || !slices.Equal(ids, []string{testChild, testChild2}) {
+		t.Fatalf("listChildren = %q, %v; want ses_c1 and ses_c2 (one without a log)", ids, err)
+	}
+	if ids, err := listChildren(repo, "ses_none"); err != nil || len(ids) != 0 {
+		t.Fatalf("listChildren of a root without children = %q, %v", ids, err)
+	}
+}
+
+// The child folder is refused when it is a symbolic link, as the log
+// folder is.
+func TestChildFolderNoSymlink(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == goosWindows {
+		t.Skip("symbolic links")
+	}
+	repo := t.TempDir()
+	dir := filepath.Join(repo, ".entire", "tmp", "opencode")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, testID+".subagents")); err != nil {
+		t.Fatal(err)
+	}
+	if err := createLog(repo, place{root: testID, id: testChild}); err == nil {
+		t.Fatal("a child log was created through a symbolic link")
 	}
 }

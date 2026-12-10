@@ -349,7 +349,7 @@ func (f *follower) discover() bool {
 // on the next change.
 func (f *follower) start() bool {
 	id, repo := f.s.ID, f.cfg.Repo
-	if err := createLog(repo, id); err != nil {
+	if err := createLog(repo, place{id: id}); err != nil {
 		f.refuse(" " + id + " (tried again on the next change): " + err.Error())
 		return false
 	}
@@ -358,7 +358,7 @@ func (f *follower) start() bool {
 		Agent:      AgentName,
 		CWD:        repo,
 		NewAdapter: func() sessionsource.Adapter { return newAdapter() },
-		Open:       func() (*os.File, error) { return openLogRead(repo, id) },
+		Open:       func() (*os.File, error) { return openLogRead(repo, place{id: id}) },
 		Edits:      editNaming(repo, f.s.Dir),
 	}
 	started, err := f.starter.Start(f.ctx, tr)
@@ -366,7 +366,7 @@ func (f *follower) start() bool {
 		f.refuse(" " + id + ": cannot start its stream (tried again on the next change): " + err.Error())
 		return false
 	}
-	log, err := openLog(repo, id)
+	log, err := openLog(repo, place{id: id})
 	if err != nil {
 		started.Stop()
 		f.refuse(" " + id + " (tried again on the next change): " + err.Error())
