@@ -136,8 +136,9 @@ func TestChildStreamID(t *testing.T) {
 		{testID, testChild, true},
 		{testID, "../x", false},
 		{testID, testChild + "\x1b[2J", false},
-		{testID, long, true}, // 120 characters
-		{long, long, false},  // 215: past entire-api's 128
+		{testID, long, true},    // 120 characters
+		{long, long, false},     // 215: past entire-api's 128
+		{testID, testID, false}, // a session is not its own subagent
 	} {
 		id, ok := childStreamID(tt.root, tt.child)
 		if ok != tt.ok {
@@ -155,6 +156,7 @@ func TestChildStreamID(t *testing.T) {
 		{testID + ":agent:" + testChild, testChild, true},
 		{"ses_other:agent:ses_c1", "", false},
 		{testID + ":agent:../x", "", false},
+		{testID + ":agent:" + testID, "", false},
 		{"", "", false},
 	} {
 		if l, ok := launcherOf(testID, tt.stream); l != tt.launcher || ok != tt.ok {
@@ -184,5 +186,10 @@ func TestSubagentNaming(t *testing.T) {
 	name, task = n.Describe("task", json.RawMessage(`{"prompt":"first line\nsecond"}`))
 	if name != "task" || task != "first line" {
 		t.Errorf("Describe without a type or description = %q, %q", name, task)
+	}
+	// A long prompt is cut at maxTaskRunes, whole runes kept.
+	_, task = n.Describe("task", json.RawMessage(`{"prompt":"`+strings.Repeat("é", 300)+`"}`))
+	if want := strings.Repeat("é", maxTaskRunes-1) + "…"; task != want {
+		t.Errorf("Describe of a 300-rune prompt = %q (%d bytes), want %d runes of é and …", task, len(task), maxTaskRunes-1)
 	}
 }

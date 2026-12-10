@@ -415,10 +415,21 @@ func TestChildFolderNoSymlink(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(t.TempDir(), filepath.Join(dir, testID+".subagents")); err != nil {
+	// A link to a sibling stays inside the log folder: only the check of
+	// the folder itself refuses it.
+	if err := os.Mkdir(filepath.Join(dir, "sibling"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sibling", testChild+".parent"), []byte(testID), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("sibling", filepath.Join(dir, testID+".subagents")); err != nil {
 		t.Fatal(err)
 	}
 	if err := createLog(repo, place{root: testID, id: testChild}); err == nil {
-		t.Fatal("a child log was created through a symbolic link")
+		t.Error("a child log was created through a symbolic link")
+	}
+	if ids, err := listChildren(repo, testID); err == nil {
+		t.Errorf("listChildren read through a symbolic link: %v", ids)
 	}
 }

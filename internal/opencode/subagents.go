@@ -116,11 +116,11 @@ func exportParent(export []byte) string {
 }
 
 // childStreamID is the stream ID of root session root's subagent child;
-// false when child isn't an OpenCode session ID or the ID would be longer
-// than entire-api takes.
+// false when child isn't an OpenCode session ID, is root itself, or the ID
+// would be longer than entire-api takes.
 func childStreamID(root, child string) (string, bool) {
 	id := root + childSep + child
-	return id, ValidID(child) && len(id) <= maxStreamID
+	return id, ValidID(child) && child != root && len(id) <= maxStreamID
 }
 
 // launcherOf is the OpenCode session a stream ID of root's streams: root

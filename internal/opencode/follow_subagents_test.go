@@ -60,6 +60,7 @@ func TestSubagentActivity(t *testing.T) {
 		{"exactly stuckAfter, calling, a change", child(func(c *tracked) { c.calling, c.changedAt, c.slowAt = true, ago(stuckAfter), ago(30*time.Second) }), true, false, false},
 		{"exactly stuckEvery since slowAt, a change", child(stuck(stuckEvery)), true, true, false},
 		{"at the end of its window", child(func(c *tracked) { c.activeUntil = now }), false, false, false},
+		{"at the end of its window, a change", child(func(c *tracked) { c.activeUntil = now }), true, false, false},
 	} {
 		if got := due(tt.c, now, tt.changed); got != tt.wantDue {
 			t.Errorf("%s: due = %v, want %v", tt.name, got, tt.wantDue)
@@ -257,6 +258,33 @@ func TestFollowRetriesASubagentsFirstExport(t *testing.T) {
 	waitFor(t, "the subagent's stream", func() bool { _, ok := st.transcript(childStream(testChild)); return ok })
 	close(end)
 	finished(t, done)
+}
+
+// A subagent whose export fails every time it is named is never started:
+// the closing summary says so once, as it does a refused one (said once,
+// when refused, not again at the end).
+func TestFollowSaysANeverStartedSubagent(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.exportsAs(t, testID, exportOf(testID, "", false,
+		taskPart("prt_t1", testChild, "running"),
+		taskPart("prt_t2", testChild2, "running")))
+	// No export-ses_c1.json: its export always fails.
+	o.exportsAs(t, testChild2, exportOf(testChild2, "ses_other", false))
+	st := &fakeStarter{}
+	end, done := startFollow(t, o, testID, st)
+	waitFor(t, "the failure's report", func() bool { return strings.Contains(o.reports.String(), "Cannot export OpenCode subagent "+testChild) })
+	o.touch(t) // named again: fails again
+	waitFor(t, "another export", func() bool { return o.exportsOf(testChild) >= 2 })
+	close(end)
+	finished(t, done)
+	r := o.reports.String()
+	if n := strings.Count(r, refusal(testID, testChild)); n != 1 {
+		t.Errorf("the never started subagent is said %d times, want once:\n%s", n, r)
+	}
+	if n := strings.Count(r, refusal(testID, testChild2)); n != 1 {
+		t.Errorf("the refused subagent is said %d times, want once:\n%s", n, r)
+	}
 }
 
 // A resumed run finds its subagents again: from the root's export and from

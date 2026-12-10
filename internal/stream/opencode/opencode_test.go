@@ -358,8 +358,20 @@ wait_log `+root+` 3
 	if err := json.Unmarshal(in.Events(childStream)[0], &open); err != nil || open.ParentSessionID != root {
 		t.Errorf("subagent's session.open parent = %q, %v", open.ParentSessionID, err)
 	}
-	if !slices.Contains(kinds, kindEdited) {
-		t.Errorf("the subagent's edit was not sent on its stream: %v", kinds)
+	count := func(kinds []string, kind string) int {
+		n := 0
+		for _, k := range kinds {
+			if k == kind {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count(kinds, kindEdited); n != 1 {
+		t.Errorf("the subagent's stream has %d files.edited, want its one edit: %v", n, kinds)
+	}
+	if n := count(in.Stored(root), kindEdited); n != 0 {
+		t.Errorf("the root's stream has %d files.edited, want none (the edit is the subagent's): %v", n, in.Stored(root))
 	}
 	spawned := false
 	for i, kind := range in.Stored(root) {
@@ -370,7 +382,7 @@ wait_log `+root+` 3
 	if !spawned {
 		t.Errorf("the root sent no subagent.spawned naming %s: %v", childStream, in.Stored(root))
 	}
-	if !strings.Contains(term.String(), "1 subagent") {
+	if !strings.Contains(term.String(), "(1 subagent's included)") {
 		t.Errorf("the closing line doesn't count the subagent:\n%s", term.String())
 	}
 }

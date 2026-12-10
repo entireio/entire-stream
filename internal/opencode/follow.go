@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -154,7 +155,7 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 		return err
 	}
 	defer func() { _ = w.Close() }()
-	f := &follower{ctx: ctx, cfg: cfg, clock: clk, starter: sessions, s: s, reported: map[string]bool{}, db: db, busy: busy, child: map[string]*tracked{}, skipped: map[string]bool{}}
+	f := &follower{ctx: ctx, cfg: cfg, clock: clk, starter: sessions, s: s, reported: map[string]bool{}, db: db, busy: busy, child: map[string]*tracked{}, skipped: map[string]bool{}, unstarted: map[string]string{}}
 	defer f.stop()
 	f.look(true)
 	if f.root == nil && !f.refused {
@@ -235,7 +236,10 @@ type follower struct {
 	children []*tracked          // the root's subagents followed, in the order found
 	child    map[string]*tracked // children by OpenCode session ID
 	skipped  map[string]bool     // subagents refused for good (said once)
-	looks    int                 // looks run, for tracked.looked
+	// unstarted are the subagents named whose export or start failed and
+	// that have not started since, with why, for the closing summary.
+	unstarted map[string]string
+	looks     int // looks run, for tracked.looked
 
 	// recheck: an export saw the database change under it; the next look
 	// is one of changes, its exports confirming ones.
@@ -279,6 +283,15 @@ type tracked struct {
 }
 
 func (t *tracked) id() string { return t.at.id }
+
+// what names t in reports: "OpenCode session <id>" for the root,
+// "OpenCode subagent <id>" for a subagent.
+func (t *tracked) what() string {
+	if t.parent != "" {
+		return "OpenCode subagent " + t.id()
+	}
+	return "OpenCode session " + t.id()
+}
 
 // isActive is whether subagent t is exported on every change at now:
 // within the window of its last change, or while a call launching it runs
@@ -430,9 +443,9 @@ func (f *follower) exportTracked(t *tracked) {
 func (f *follower) take(t *tracked, data []byte, err error, confirming bool, before string) {
 	var lines [][]byte
 	if err == nil {
-		// As the old update: an export it can't read, or a log it can't
-		// write, changes nothing (0, 0), and a database changed under it
-		// still asks for the confirming export.
+		// An export it can't read, or a log it can't write, changes
+		// nothing (0, 0), and a database changed under it still asks for
+		// the confirming export.
 		var changed, drops int
 		var perr error
 		lines, perr = transcript.OpenCodeSnapshotLines(data)
@@ -459,14 +472,10 @@ func (f *follower) take(t *tracked, data []byte, err error, confirming bool, bef
 	}
 	t.failed = err != nil
 	if err != nil {
-		what := "session " // as the old report, for the root
-		if t.parent != "" {
-			what = "subagent "
-		}
-		f.reportOnce("Cannot export OpenCode " + what + t.id() + " (tried again on its next change): " + err.Error())
+		f.reportOnce("Cannot export " + t.what() + " (tried again on its next change): " + err.Error())
 	}
 	if markErr := t.log.markFailed(t.failed); markErr != nil {
-		f.reportOnce("OpenCode session " + t.id() + ": " + markErr.Error())
+		f.reportOnce(t.what() + ": " + markErr.Error())
 	}
 	if err == nil {
 		if t.parent != "" {
@@ -571,8 +580,10 @@ func (f *follower) adopt(l *tracked, lines [][]byte) {
 //  4. The export is taken.
 //
 // A refusal is said once and the subagent is never followed. A failed
-// export or start is said once, leaves no file, and is tried again when
-// l names it again.
+// export or start is said once and tried again when l names it again; a
+// failed export leaves no file, a failed start can leave its .parent (and
+// its log), from which a resume starts it (seed). One never started is
+// said again in the closing summary (finish).
 func (f *follower) follow(l *tracked, child string) {
 	if f.skipped[child] {
 		return
@@ -581,6 +592,9 @@ func (f *follower) follow(l *tracked, child string) {
 	switch {
 	case !ValidID(child):
 		f.skip(child, f.refusal(fmt.Sprintf("%.40q", child))+": not an OpenCode session ID.")
+		return
+	case child == f.root.id():
+		f.skip(child, f.refusal(child)+": it is the session itself.")
 		return
 	case !ok:
 		f.skip(child, fmt.Sprintf("%s: its stream ID would pass entire-api's %d characters.", f.refusal(child), maxStreamID))
@@ -593,6 +607,7 @@ func (f *follower) follow(l *tracked, child string) {
 	data, err := export(f.ctx, f.cfg, child)
 	if err != nil {
 		if f.ctx.Err() == nil {
+			f.unstarted[child] = "its export failed"
 			f.reportOnce("Cannot export OpenCode subagent " + child + " (tried again when it is named again): " + err.Error())
 		}
 		return
@@ -603,10 +618,14 @@ func (f *follower) follow(l *tracked, child string) {
 	}
 	t := &tracked{at: place{root: f.root.id(), id: child}, stream: stream, parent: l.stream, launcher: l.id(), changedAt: f.clock.Now(), looked: f.looks}
 	if err := writeParent(f.cfg.Repo, t.at, t.parent); err != nil {
+		f.unstarted[child] = "it could not be started"
 		f.reportOnce("Cannot follow OpenCode subagent " + child + " (tried again when it is named again): " + err.Error())
 		return
 	}
 	if !f.startChild(t) {
+		if f.ctx.Err() == nil {
+			f.unstarted[child] = "it could not be started"
+		}
 		return
 	}
 	f.take(t, data, nil, false, before)
@@ -621,6 +640,7 @@ func (f *follower) startChild(t *tracked) bool {
 	}
 	f.children = append(f.children, t)
 	f.child[t.id()] = t
+	delete(f.unstarted, t.id())
 	f.cfg.Report("Streaming OpenCode subagent " + t.id() + " of " + t.launcher)
 	return true
 }
@@ -628,6 +648,7 @@ func (f *follower) startChild(t *tracked) bool {
 // skip refuses subagent child for good, saying msg once.
 func (f *follower) skip(child, msg string) {
 	f.skipped[child] = true
+	delete(f.unstarted, child)
 	f.reportOnce(msg)
 }
 
@@ -649,6 +670,10 @@ func (f *follower) seed() {
 			continue
 		}
 		stream, ok := childStreamID(f.root.id(), id)
+		if id == f.root.id() {
+			f.skip(id, f.refusal(id)+": it is the session itself.")
+			continue
+		}
 		if !ok {
 			f.skip(id, fmt.Sprintf("%s: its stream ID would pass entire-api's %d characters.", f.refusal(id), maxStreamID))
 			continue
@@ -673,9 +698,13 @@ func (f *follower) seed() {
 // log to append to it. Its error is the rest of the refusal's sentence,
 // after the session's ID.
 func (f *follower) open(t *tracked) error {
+	retry := " (tried again on the next change)"
+	if t.parent != "" {
+		retry = " (tried again when it is named again)"
+	}
 	repo := f.cfg.Repo
 	if err := createLog(repo, t.at); err != nil {
-		return fmt.Errorf(" (tried again on the next change): %w", err)
+		return fmt.Errorf("%s: %w", retry, err)
 	}
 	at := t.at
 	tr := sessionsource.Transcript{
@@ -690,12 +719,12 @@ func (f *follower) open(t *tracked) error {
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
-		return fmt.Errorf(": cannot start its stream (tried again on the next change): %w", err)
+		return fmt.Errorf(": cannot start its stream%s: %w", retry, err)
 	}
 	log, err := openLog(repo, t.at)
 	if err != nil {
 		started.Stop()
-		return fmt.Errorf(" (tried again on the next change): %w", err)
+		return fmt.Errorf("%s: %w", retry, err)
 	}
 	t.sess, t.log = started, log
 	return nil
@@ -722,6 +751,9 @@ func (f *follower) finish() {
 		if c.failed {
 			f.cfg.Report(f.refusal(c.id()) + "'s last changes: its last export failed (see above).")
 		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(f.unstarted)) {
+		f.cfg.Report(f.refusal(id) + ": " + f.unstarted[id] + " (see above).")
 	}
 	sessionsource.End(f.ctx, f.cfg.FinalFlush, f.cfg.Report, name, f.named(name))
 	f.cfg.Report(name + " ended")

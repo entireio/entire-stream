@@ -22,7 +22,16 @@ func parseRef(ref string) (agent, id string, err error) {
 	if known {
 		rest = id
 	}
-	if root, _, sub := strings.Cut(rest, ":agent:"); sub {
+	// A subagent's reference: its root is <agent>:<root> or a bare <root>
+	// (one with a colon is an unknown agent's, refused below).
+	if root, _, sub := strings.Cut(rest, ":agent:"); sub && (known || !strings.Contains(root, ":")) {
+		if root == "" {
+			use := "<agent>"
+			if known {
+				use = agent
+			}
+			return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", use)
+		}
 		named := agent
 		if !known { // by the ID's shape: OpenCode's, else Claude's (the first with subagents)
 			named = claude.Name

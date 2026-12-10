@@ -887,7 +887,11 @@ func (m *manualFollow) change(t *testing.T) {
 func (m *manualFollow) endFollow(t *testing.T) {
 	t.Helper()
 	close(m.end)
-	<-m.w.settle
+	select {
+	case <-m.w.settle:
+	case <-time.After(15 * time.Second):
+		t.Fatal("Follow did not wait for the database to settle")
+	}
 	close(m.w.settled)
 	finished(t, m.done)
 }

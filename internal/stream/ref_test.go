@@ -19,6 +19,9 @@ import (
 // The arguments the ref tests name.
 const resumeArg = "--resume"
 
+// suggestRoot is what a reference to ses_a's subagent suggests.
+const suggestRoot = "entire stream opencode:ses_a"
+
 // parseRef reads claude:, pi:, droid:, cursor:, codex: and opencode: references and
 // refuses the others.
 func TestParseRef(t *testing.T) {
@@ -34,11 +37,15 @@ func TestParseRef(t *testing.T) {
 		{ref: "opencode:ses_a", agent: opencode.Name, id: "ses_a"},
 		{ref: "gemini:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>"},
 		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x, codex:x or opencode:x"},
-		{ref: "opencode:ses_a:agent:ses_b", err: "entire stream opencode:ses_a"},
-		{ref: "ses_a:agent:ses_b", err: "entire stream opencode:ses_a"},
+		{ref: "opencode:ses_a:agent:ses_b", err: suggestRoot},
+		{ref: "ses_a:agent:ses_b", err: suggestRoot},
 		{ref: "x:agent:a1", err: "entire stream claude:x"},
 		{ref: "claude:x:agent:a1", err: "entire stream claude:x"},
 		{ref: "pi:", err: "missing the session ID"},
+		{ref: "gemini:x:agent:y", err: `unknown agent "gemini"`},
+		{ref: ":agent:x", err: "missing the session ID"},
+		{ref: "claude::agent:x", err: "missing the session ID: use claude:<session-id>"},
+		{ref: "ses_a:agent:ses_b:agent:ses_c", err: suggestRoot},
 	} {
 		agent, id, err := parseRef(tt.ref)
 		if tt.err != "" {
