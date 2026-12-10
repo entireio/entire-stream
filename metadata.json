@@ -1,0 +1,76 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9EMJAEPX53TJQQ7ZK59GD4H",
+  "strategy": "manual-commit",
+  "branch": "peyton/console-detach-split",
+  "checkpoints_count": 5,
+  "files_touched": [
+    ".github/workflows/ci.yml",
+    "AGENTS.md",
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "go.mod",
+    "internal/archtest/imports_test.go",
+    "internal/stream/claude/claude.go",
+    "internal/stream/claude/console.go",
+    "internal/stream/claude/console_test.go",
+    "internal/stream/claude/console_unix_test.go",
+    "internal/stream/console/detach_test.go",
+    "internal/stream/console/hostproc.go",
+    "internal/stream/console/hostproc_test.go",
+    "internal/stream/console/hostproc_unix.go",
+    "internal/stream/console/hostproc_unix_test.go",
+    "internal/stream/console/platform_windows.go",
+    "internal/stream/console/pty_darwin_test.go",
+    "internal/stream/console/pty_linux_test.go",
+    "internal/stream/console/startdetached.go",
+    "internal/stream/console/startdetached_test.go",
+    "internal/stream/console/view.go",
+    "internal/stream/console/view_pty_test.go",
+    "internal/stream/console/view_test.go",
+    "internal/stream/e2e/cleanup_unix_test.go",
+    "internal/stream/e2e/console_test.go",
+    "internal/stream/e2e/detach_test.go",
+    "internal/stream/e2e/doc.go",
+    "internal/stream/e2e/hostsignal_unix_test.go",
+    "internal/stream/e2e/main_test.go",
+    "internal/stream/e2e/process_unix_test.go",
+    "internal/stream/e2e/redaction_test.go",
+    "internal/stream/e2e/rig_test.go",
+    "internal/stream/e2e/tree_unix_test.go",
+    "internal/stream/list.go",
+    "internal/stream/stream_test.go",
+    "internal/stream/streamtest/fakes.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 75512,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5697400,
+    "output_tokens": 20295,
+    "api_call_count": 26
+  },
+  "redaction": {
+    "replacements": 5,
+    "layers": {
+      "betterleaks": 1,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
