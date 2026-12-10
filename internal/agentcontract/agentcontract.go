@@ -131,9 +131,10 @@ func firstLine(s string) string {
 
 // Env is the environment to run an agent with: this process's, with each
 // NAME=value of set replacing that variable, and each bare NAME removing
-// it. Claude, Pi and Droid run with no login or a dummy API key, even when
-// a real one is in the environment: the tests need only the session
-// written, not a model call.
+// it. Claude and Pi run with no login or a dummy API key, even when a real
+// one is in the environment: the tests need only the session written, not
+// a model call. (Droid, since 1.28, checks its key first: its test needs a
+// real one.)
 func Env(set ...string) []string {
 	env := os.Environ()
 	for _, kv := range set {

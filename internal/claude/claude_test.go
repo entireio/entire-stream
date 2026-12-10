@@ -248,7 +248,7 @@ func TestFollowStartsOnceAndChangesPerWrite(t *testing.T) {
 	}
 	f := follow(t, e.cfg, s, &fakeStarter{})
 	tr, sess := f.startedOnce(sessionID)
-	if tr.Agent != AgentName || tr.CWD != e.repo || tr.ParentSessionID != "" || tr.Subagents == nil {
+	if tr.Agent != AgentName || tr.CWD != e.repo || tr.ParentSessionID != "" || tr.Subagents == nil || tr.FormatTag != formatQueued {
 		t.Fatalf("transcript = %+v", tr)
 	}
 	for range 3 {

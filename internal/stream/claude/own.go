@@ -93,7 +93,10 @@ func checkWindow(home string, own agentrun.Own) error {
 	if !ok {
 		return fmt.Errorf("this Claude Code doesn't record which session claude (pid %d) runs, nor whether someone types into it: %s", own.AgentPID, claudeOwnUsage)
 	}
-	if rec.SessionID != "" && rec.SessionID != own.SessionID {
+	if rec.SessionID == "" {
+		return fmt.Errorf("claude (pid %d) window record has no session ID: %s", own.AgentPID, claudeOwnUsage)
+	}
+	if rec.SessionID != own.SessionID {
 		return fmt.Errorf("claude (pid %d) runs session %s, not %s, which this command was given: %s", own.AgentPID, rec.SessionID, own.SessionID, claudeOwnUsage)
 	}
 	if !rec.Interactive() {
@@ -142,8 +145,7 @@ func runOwn(ctx context.Context, o claudeOptions, own agentrun.Own, errout io.Wr
 	// Claude's /clear moves its window on to another session: this one then
 	// ends, as it does when Claude quits.
 	still := func() bool {
-		rec, ok, err := agent.ReadWindowRecord(home, own.AgentPID)
-		return err != nil || !ok || rec.SessionID == "" || rec.SessionID == own.SessionID
+		return checkWindow(home, own) == nil
 	}
 	err = agentrun.FollowOwn(ctx, own, status, logPath, still, func(ctx context.Context, end <-chan struct{}) error {
 		if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {
