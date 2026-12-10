@@ -1,0 +1,33 @@
+can you force push, you have my permission and then update the titles, descirptions, then test all these in new binary, then tell me eval scores
+
+---
+
+fix that one stale test name and then  rebase entire-api / entire-web
+
+---
+
+can you send me the links
+
+---
+
+2/3 and 3/3 don't have acceptable evals. same with b1 and b2. api and web trails have findings
+
+---
+
+yes
+
+---
+
+,,then how many trials would we have if we separate further
+
+---
+
+20 trails for v1 feels like a lot
+
+---
+
+yes check
+
+---
+
+yes

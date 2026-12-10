@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9EXRPCY9NESDGT9GD1BB1B6",
+  "session_id": "b2b2cd1b-2531-4595-81b4-2e4795ac055f",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-10T02:50:52.234472Z",
+  "branch": "peyton/console-foundations",
+  "checkpoints_count": 9,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "0c96aa0026a1",
+  "checkpoint_transcript_start": 409,
+  "transcript_lines_at_start": 409,
+  "token_usage": {
+    "input_tokens": 997649,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 43920816,
+    "output_tokens": 87054,
+    "api_call_count": 164
+  },
+  "session_token_usage": {
+    "input_tokens": 1724934,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 70962259,
+    "output_tokens": 190663,
+    "api_call_count": 312
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 1,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 0,
+      "entropy": 5,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 14
+  }
+}
