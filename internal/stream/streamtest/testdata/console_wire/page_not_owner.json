@@ -1,0 +1,14 @@
+{
+  "name": "page_not_owner",
+  "doc": "The page's writes and host/commands/claim are the session owner's only: a teammate with push gets 403 not_owner; a caller without push, the repo gate's 403 forbidden.",
+  "steps": [
+    {"as": "teammate", "request": {"method": "POST", "path": "console/stop", "body": {"turn_id": "t1"}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/not_owner", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "not_owner", "request_id": "{{string}}"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/not_owner", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "not_owner", "request_id": "{{string}}"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "wait": 0}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/not_owner", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "not_owner", "request_id": "{{string}}"}}},
+    {"as": "no_push", "request": {"method": "POST", "path": "console/permissions/r1/propose", "body": {"decision": "allow"}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/forbidden", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "forbidden", "request_id": "{{string}}"}}}
+  ]
+}
