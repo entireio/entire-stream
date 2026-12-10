@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -228,9 +229,9 @@ func TestSpawnScan(t *testing.T) {
 	if got := f.scan(&s); got != nil {
 		t.Fatalf("nothing new: %v", got)
 	}
-	// Two more, the same thread restated once: in order, each once.
+	// Three more, one restating a thread: each line's, in order.
 	f.appendText(spawnLineOf(t, threadB) + spawnLine + spawnLineOf(t, threadC))
-	if got := f.scan(&s); !slices.Equal(got, []string{threadB, threadC}) {
+	if got := f.scan(&s); !slices.Equal(got, []string{threadB, threadA, threadC}) {
 		t.Fatalf("more spawns: %v", got)
 	}
 }
@@ -267,11 +268,11 @@ func TestSpawnScanRereadsARewrittenFile(t *testing.T) {
 	if got := f.scan(&s); !slices.Equal(got, []string{threadA}) {
 		t.Fatalf("got %v", got)
 	}
-	// Rewritten shorter: read from its start; a thread already named
-	// isn't new.
+	// Rewritten shorter: read from its start, every spawn named again
+	// (the follower knows its children).
 	f.write(spawnLineOf(t, threadA) + spawnLineOf(t, threadB))
-	if got := f.scan(&s); !slices.Equal(got, []string{threadB}) {
-		t.Fatalf("after the rewrite: %v, want [%s]", got, threadB)
+	if got := f.scan(&s); !slices.Equal(got, []string{threadA, threadB}) {
+		t.Fatalf("after the rewrite: %v, want [%s %s]", got, threadA, threadB)
 	}
 }
 
@@ -376,19 +377,6 @@ func TestLocateChildNotYet(t *testing.T) {
 		{"compressed", func(cfg Config) {
 			writeRollout(t, cfg, childDay(t, thread, 0), childRolloutName(thread)+".zst", subagentMeta(thread, parent))
 		}},
-		{"a link to it", func(cfg Config) {
-			target := filepath.Join(t.TempDir(), "rollout.jsonl")
-			if err := os.WriteFile(target, []byte(subagentMeta(thread, parent)), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			dir := filepath.Join(cfg.CodexHome, "sessions", filepath.FromSlash(childDay(t, thread, 0)))
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(target, filepath.Join(dir, childRolloutName(thread))); err != nil {
-				t.Fatal(err)
-			}
-		}},
 	} {
 		cfg := rolloutConfig(t)
 		c.write(cfg)
@@ -407,21 +395,27 @@ func TestLocateChildRefuses(t *testing.T) {
 	thread, parent := threadB, threadA
 	for _, c := range []struct {
 		name, thread, meta, want string
+		launcher                 string // parent when ""
 	}{
-		{"not a thread ID", "../" + thread[3:], "", "not a Codex session ID"},
-		{"another session's ID", thread, subagentMeta(threadC, parent), "names session"},
-		{"not a subagent", thread, metaLine("/repo", `"source":"exec"`), "not a subagent"},
-		{"another parent", thread, subagentMeta(thread, threadC), otherParent},
-		{"a parent in neither field", thread, strings.ReplaceAll(subagentMeta(thread, parent), parent, ""), otherParent},
-		{"the parent fields disagree", thread, strings.Replace(subagentMeta(thread, parent), `"parent_thread_id":"`+parent, `"parent_thread_id":"`+threadC, 1), otherParent},
-		{"not a rollout", thread, `{"type":"event_msg","payload":{}}` + "\n", "not a Codex rollout"},
+		{"not a thread ID", "../" + thread[3:], "", "not a Codex session ID", ""},
+		{"not a launcher ID", thread, subagentMeta(thread, "x"), "launcher", "x"},
+		{"its own launcher", thread, subagentMeta(thread, thread), "launcher", thread},
+		{"another session's ID", thread, subagentMeta(threadC, parent), "names session", ""},
+		{"not a subagent", thread, metaLine("/repo", `"source":"exec"`), "not a subagent", ""},
+		{"another parent", thread, subagentMeta(thread, threadC), otherParent, ""},
+		{"a parent in neither field", thread, strings.ReplaceAll(subagentMeta(thread, parent), parent, ""), otherParent, ""},
+		{"the parent fields disagree", thread, strings.Replace(subagentMeta(thread, parent), `"parent_thread_id":"`+parent, `"parent_thread_id":"`+threadC, 1), otherParent, ""},
+		{"not a rollout", thread, `{"type":"event_msg","payload":{}}` + "\n", "not a Codex rollout", ""},
 	} {
 		cfg := rolloutConfig(t)
 		if c.meta != "" {
 			c.meta = strings.Replace(c.meta, `"id":"`+rolloutID+`"`, `"id":"`+thread+`"`, 1)
 			writeRollout(t, cfg, childDay(t, thread, 0), childRolloutName(thread), c.meta)
 		}
-		_, err := locateChild(cfg, c.thread, time.Time{}, parent)
+		if c.launcher == "" {
+			c.launcher = parent
+		}
+		_, err := locateChild(cfg, c.thread, time.Time{}, c.launcher)
 		if !errors.Is(err, errChildRefused) || errors.Is(err, ErrUnknownSession) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want refused (%q)", c.name, err, c.want)
 		}
@@ -444,5 +438,85 @@ func TestLocateChildRefusesALinkedSessionsFolder(t *testing.T) {
 	}
 	if _, err := locateChild(cfg, threadB, time.Time{}, threadA); !errors.Is(err, errChildRefused) {
 		t.Fatalf("err = %v, want the linked folder refused", err)
+	}
+}
+
+// refused checks that err refuses the subagent, never to be looked for
+// again.
+func refused(t *testing.T, what string, err error) {
+	t.Helper()
+	if !errors.Is(err, errChildRefused) || errors.Is(err, ErrUnknownSession) {
+		t.Errorf("%s: %v, want refused", what, err)
+	}
+}
+
+func TestLocateChildRefusesANonRegularFile(t *testing.T) {
+	t.Parallel()
+	thread, parent := threadB, threadA
+	// A link in the first day searched refuses, though the next day has
+	// the real file: the search stops at the first match.
+	cfg := rolloutConfig(t)
+	target := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(target, []byte(subagentMeta(thread, parent)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeRollout(t, cfg, childDay(t, thread, 1), childRolloutName(thread), subagentMeta(thread, parent))
+	dir := filepath.Join(cfg.CodexHome, "sessions", filepath.FromSlash(childDay(t, thread, 0)))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, childRolloutName(thread))); err != nil {
+		t.Fatal(err)
+	}
+	_, err := locateChild(cfg, thread, time.Time{}, parent)
+	refused(t, "a link", err)
+	// A folder by the rollout's name.
+	cfg = rolloutConfig(t)
+	if err := os.MkdirAll(filepath.Join(cfg.CodexHome, "sessions", filepath.FromSlash(childDay(t, thread, 0)), childRolloutName(thread)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err = locateChild(cfg, thread, time.Time{}, parent)
+	refused(t, "a folder", err)
+}
+
+func TestLocateChildRefusesABusyDayFolder(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	dir := filepath.Join(cfg.CodexHome, "sessions", filepath.FromSlash(childDay(t, threadB, 0)))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxRolloutEntries + 1 {
+		f, err := os.Create(filepath.Join(dir, strconv.Itoa(i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	_, err := locateChild(cfg, threadB, time.Time{}, threadA)
+	refused(t, "a busy day folder", err)
+}
+
+func TestLocateChildRetriesAnUnreadableDayFolder(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	cfg := rolloutConfig(t)
+	path := writeRollout(t, cfg, childDay(t, threadB, 0), childRolloutName(threadB), subagentMeta(threadB, threadA))
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:errcheck // readable again for TempDir's removal
+	_, err := locateChild(cfg, threadB, time.Time{}, threadA)
+	if !errors.Is(err, ErrUnknownSession) || errors.Is(err, errChildRefused) {
+		t.Fatalf("an unreadable day folder: %v, want looked at again", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := locateChild(cfg, threadB, time.Time{}, threadA); err != nil {
+		t.Fatalf("readable again: %v", err)
 	}
 }

@@ -122,13 +122,13 @@ func spawnedThreads(line []byte) []spawn {
 // spawnScan finds the subagents one rollout file spawns, reading each
 // complete line once as the file grows.
 type spawnScan struct {
-	off  int64           // bytes read, always up to a newline
-	seen map[string]bool // the threads named so far
+	off int64 // bytes read, always up to a newline
 }
 
 // update reads the file's (opened with open) complete lines from where the
-// last update stopped and returns the subagents they spawn that no earlier
-// line named, in order. A line longer than maxSpawnLine is skipped; a
+// last update stopped and returns the subagents they spawn, in order (a
+// thread restated, or named again after a rewrite, is returned again: the
+// follower knows its children). A line longer than maxSpawnLine is skipped; a
 // partial last line is read again once complete; a file rewritten shorter
 // is read from its start.
 func (s *spawnScan) update(open func() (*os.File, error)) ([]spawn, error) {
@@ -143,9 +143,6 @@ func (s *spawnScan) update(open func() (*os.File, error)) ([]spawn, error) {
 	if _, err := f.Seek(s.off, io.SeekStart); err != nil {
 		return nil, fmt.Errorf("codex: read the session's subagents: %w", err)
 	}
-	if s.seen == nil {
-		s.seen = map[string]bool{}
-	}
 	r := bufio.NewReaderSize(f, 64*1024)
 	var found []spawn
 	var line []byte // the line so far, unless it passed maxSpawnLine
@@ -158,12 +155,7 @@ func (s *spawnScan) update(open func() (*os.File, error)) ([]spawn, error) {
 		}
 		if err == nil { // a complete line
 			if n <= maxSpawnLine {
-				for _, sp := range spawnedThreads(line) {
-					if !s.seen[sp.thread] {
-						s.seen[sp.thread] = true
-						found = append(found, sp)
-					}
-				}
+				found = append(found, spawnedThreads(line)...)
 			}
 			s.off += n
 			line, n = line[:0], 0
@@ -190,14 +182,18 @@ var errChildRefused = errors.New("not streaming the Codex subagent")
 // ID holds (a UUIDv7), else around spawned, and the next day's, never
 // walking from the launcher's day (a resumed session can spawn weeks
 // later) and never through a link. The file's session_meta must name
-// thread, a subagent's, spawned by launcher.
+// thread, a subagent's, spawned by launcher. The first file by the name
+// found is the one: a link or another non-regular file by it is refused.
 //
-// Every error wraps either ErrUnknownSession, the file isn't written yet
-// or its session_meta isn't (look again later), or errChildRefused (never
-// look again).
+// Every error wraps either ErrUnknownSession (look again later: the file
+// or its session_meta isn't written yet, or a day folder can't be listed
+// for now) or errChildRefused (never look again).
 func locateChild(cfg Config, thread string, spawned time.Time, launcher string) (Rollout, error) {
 	if !ValidID(thread) {
 		return Rollout{}, fmt.Errorf("codex: %w %q: %w", errChildRefused, thread, ErrInvalidID)
+	}
+	if !ValidID(launcher) || launcher == thread {
+		return Rollout{}, fmt.Errorf("codex: %w %s: its launcher %q is not another Codex thread", errChildRefused, thread, printable(launcher))
 	}
 	var days []string
 	if at, ok := idTime(thread); ok {
@@ -212,16 +208,33 @@ func locateChild(cfg Config, thread string, spawned time.Time, launcher string) 
 	for _, day := range days {
 		entries, err := readDayFolder(cfg.CodexHome, day)
 		if err != nil {
-			return Rollout{}, fmt.Errorf("%w %s: %w", errChildRefused, thread, err)
+			return Rollout{}, listError(thread, err)
 		}
 		for _, e := range entries {
-			if firstFileID(e.Name()) != thread || !e.Type().IsRegular() {
+			if firstFileID(e.Name()) != thread {
 				continue
+			}
+			if !e.Type().IsRegular() {
+				path := filepath.Join(cfg.CodexHome, rolloutsFolder, filepath.FromSlash(day), e.Name())
+				return Rollout{}, fmt.Errorf("codex: %w %s: %s is not a regular file", errChildRefused, thread, printable(path))
 			}
 			return checkChild(cfg, thread, launcher, day, e.Name())
 		}
 	}
 	return Rollout{}, fmt.Errorf("codex: %w %s: its rollout isn't written yet", ErrUnknownSession, thread)
+}
+
+// listError is locateChild's error for a day folder it can't list: a
+// folder of more entries than it reads, or a link (localfs refuses one
+// with an error of its own, not the system's), is refused; the system's
+// errors (a folder unreadable for now, too many open files) are looked at
+// again.
+func listError(thread string, err error) error {
+	var sys *fs.PathError
+	if errors.Is(err, errTooManyEntries) || !errors.As(err, &sys) {
+		return fmt.Errorf("%w %s: %w", errChildRefused, thread, err)
+	}
+	return fmt.Errorf("%w %s: %w", ErrUnknownSession, thread, err)
 }
 
 // checkChild verifies the rollout name in day folder day is subagent
