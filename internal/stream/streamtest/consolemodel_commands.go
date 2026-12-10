@@ -12,13 +12,19 @@ import (
 	"time"
 )
 
+// modelCommand is one of the page's commands, or one of its prompts
+// (kind prompt: consolemodel_prompts.go).
 type modelCommand struct {
 	seq   int64
-	kind  string // decision, stop, end
+	kind  string // decision, stop, end; prompt
 	body  json.RawMessage
-	state string // waiting, delivered, expired
+	state string // waiting, delivered, expired; a prompt's: waiting, claimed, sent, read, cancelled
 	at    time.Time
 	req   string // a decision's request
+	// A prompt's text, why (cancelled), host (that claimed it) and turn
+	// (that read it).
+	text, why, host, turn string
+	updated               time.Time // a prompt's last change; zero: at
 }
 
 // maxWait is host/commands/claim's longest wait (seconds);
@@ -109,7 +115,7 @@ func (m *Model) wakePolls(s *modelSession) {
 func (m *Model) expireCommands(s *modelSession) {
 	for _, c := range s.commands {
 		switch {
-		case c.state != "waiting":
+		case c.state != "waiting" || c.kind == "prompt": // a prompt is closed by why (closePrompts)
 		case c.seq <= s.sent:
 			c.state = "delivered"
 		default:
@@ -147,7 +153,7 @@ func pendingRequest(s *modelSession, req string) bool {
 func (m *Model) listed(s *modelSession, from int64) (out []map[string]any, last int64) {
 	out = []map[string]any{}
 	for _, c := range s.commands {
-		if c.seq <= from || c.state != "waiting" || (c.kind == "decision" && !pendingRequest(s, c.req)) {
+		if c.seq <= from || c.state != "waiting" || c.kind == "prompt" || (c.kind == "decision" && !pendingRequest(s, c.req)) {
 			continue
 		}
 		out = append(out, map[string]any{"seq": c.seq, "kind": c.kind, "body": c.body, "created_at": c.at.UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -232,12 +238,16 @@ func (m *Model) pollAnswer(r *http.Request, data []byte) (int, any) {
 		}
 		m.passCursor(s, from)
 		m.expireUnlistedDecisions(s)
+		// B2: every pass claims the waiting prompts while the page may act
+		// (else cancels them); a pass that claimed answers at once.
+		claimedNow := m.claim(s, s.current)
 		list, last := m.listed(s, from)
 		if len(list) > 0 {
 			s.sent = max(s.sent, last)
 		}
-		answer := map[string]any{"$schema": "https://model/schemas/LiveHostCommandsOutputBody.json", "cursor": max(from, last), "commands": list}
-		if len(list) > 0 || !m.park(s, r, deadline) {
+		answer := map[string]any{"$schema": "https://model/schemas/LiveHostCommandsOutputBody.json", "cursor": max(from, last),
+			"claimed": s.claimedBy(hostID), "commands": list}
+		if claimedNow || len(list) > 0 || !m.park(s, r, deadline) {
 			return http.StatusOK, answer // the wait ran out or the request ended: what the pass had
 		}
 		after, hasAfter = from, true
@@ -276,7 +286,7 @@ func (m *Model) passCursor(s *modelSession, to int64) {
 		return
 	}
 	for _, c := range s.commands {
-		if c.seq > s.cursor && c.seq <= to && c.state == "waiting" {
+		if c.seq > s.cursor && c.seq <= to && c.state == "waiting" && c.kind != "prompt" {
 			c.state = "delivered"
 		}
 	}
@@ -295,57 +305,90 @@ func (m *Model) expireUnlistedDecisions(s *modelSession) {
 	}
 }
 
-// page is the page's writes (B1.4): console/stop,
+// page is the page's writes (B1.4, B2.4): console/prompts, console/stop,
 // console/permissions/{id}/propose, console/end, as the owner.
 func (m *Model) page(w http.ResponseWriter, r *http.Request) {
 	data, _ := io.ReadAll(r.Body) //nolint:errcheck // a test model
-	status, answer := m.pageAnswer(r, data)
+	status, answer, replayed := m.pageAnswer(r, data)
+	if replayed {
+		w.Header().Set("Idempotency-Replayed", "true")
+	}
 	m.writeAnswer(w, status, answer)
 }
 
-func (m *Model) pageAnswer(r *http.Request, data []byte) (int, any) {
+// pageBody is a page write's body, as huma reads it.
+type pageBody struct {
+	TurnID    *string `json:"turn_id"`
+	PromptSeq *int64  `json:"prompt_seq"`
+	Text      *string `json:"text"`
+	Decision  string  `json:"decision"`
+}
+
+// pageAnswer answers a page write, and whether it replayed an earlier
+// prompt's answer (Idempotency-Key: idempotentPrompt).
+func (m *Model) pageAnswer(r *http.Request, data []byte) (status int, answer any, replayed bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.noConsole || m.noCommands {
-		return http.StatusNotFound, nil
+		return http.StatusNotFound, nil, false
 	}
 	route, req := r.PathValue("route"), r.PathValue("request")
 	if req != "" {
 		route = "permissions"
-	} else if route != "stop" && route != "end" {
-		return http.StatusNotFound, nil // no such route (a decision is console/permissions/{id}/propose)
+	} else if route != "stop" && route != "end" && route != "prompts" {
+		return http.StatusNotFound, nil, false // no such route (a decision is console/permissions/{id}/propose)
 	}
 	// As entire-api: the caller's push, then the path and body (huma's
 	// 422), then the session and its owner. End takes no body.
 	p, status, refused := m.pusher(r)
 	if refused != nil {
-		return status, refused
+		return status, refused, false
 	}
-	var b struct {
-		TurnID   *string `json:"turn_id"`
-		Decision string  `json:"decision"`
-	}
+	var b pageBody
 	if route != "end" { // huma: a required body empty or not JSON is 400, one off the schema 422
 		if !json.Valid(data) {
-			return http.StatusBadRequest, refusal("")
+			return http.StatusBadRequest, refusal(""), false
 		}
 		if json.Unmarshal(data, &b) != nil {
-			return http.StatusUnprocessableEntity, refusal("")
+			return http.StatusUnprocessableEntity, refusal(""), false
 		}
 	}
 	switch route {
 	case "permissions":
 		if !requestIDPattern.MatchString(req) || (b.Decision != "allow" && b.Decision != "deny") { // the path's {request}, percent-decoded, as on resolve
-			return http.StatusUnprocessableEntity, refusal("")
+			return http.StatusUnprocessableEntity, refusal(""), false
 		}
-	case "stop":
-		if b.TurnID == nil || !keyPattern.MatchString(*b.TurnID) {
-			return http.StatusUnprocessableEntity, refusal("") // turn_id is required: the schema's 422
+	case "stop": // the schema's 422s: turn_id's pattern, prompt_seq's minimum
+		if (b.TurnID != nil && !keyPattern.MatchString(*b.TurnID)) || (b.PromptSeq != nil && *b.PromptSeq < 1) {
+			return http.StatusUnprocessableEntity, refusal(""), false
 		}
 	}
+	write := func() (int, any) { return m.pageWrite(r, p, route, b) }
+	if key := r.Header.Get("Idempotency-Key"); route == "prompts" && key != "" {
+		return m.idempotentPrompt(p, r.PathValue("session"), key, b.Text, write)
+	}
+	status, answer = write()
+	return status, answer, false
+}
+
+// pageWrite is a page write's answer past huma's checks (route's body b,
+// caller p): the session and its owner, the body beyond the schema, the
+// host, and the write.
+func (m *Model) pageWrite(r *http.Request, p, route string, b pageBody) (int, any) {
+	req := r.PathValue("request")
 	s, status, refused := m.owned(r, p)
 	if refused != nil {
 		return status, refused
+	}
+	// The route's checks of its body beyond the schema, after the owner's
+	// and before settling (entire-api's bodyErr).
+	switch {
+	case route == "stop" && (b.TurnID == nil) == (b.PromptSeq == nil):
+		return http.StatusUnprocessableEntity, refusal("") // exactly one of turn_id and prompt_seq
+	case route == "prompts" && (b.Text == nil || !validPromptText(*b.Text)): // absent too
+		e := refusal("invalid_body")
+		e["detail"] = "text"
+		return http.StatusBadRequest, e
 	}
 	m.settle(s)
 	h := s.current
@@ -356,7 +399,7 @@ func (m *Model) pageAnswer(r *http.Request, data []byte) (int, any) {
 		}
 		return http.StatusConflict, e
 	}
-	// Stop and Allow/Deny need the page to act; End is accepted in
+	// Prompts, Stop and Allow/Deny need the page to act; End is accepted in
 	// watch-only, but not from a host that can't take it (not_supported: a
 	// trail-A host, or a B1 host whose poll hasn't had its first 200).
 	if reason := or(h.webReason, "not_supported"); !h.web && (route != "end" || reason == "not_supported") {
@@ -369,7 +412,12 @@ func (m *Model) pageAnswer(r *http.Request, data []byte) (int, any) {
 		seq := m.queue(s, "end", map[string]any{}, "")
 		m.append(s, "command.end", map[string]int64{"seq": seq})
 		return http.StatusOK, map[string]any{"$schema": "https://model/schemas/LiveConsoleEndOutputBody.json", "seq": seq}
+	case "prompts":
+		return m.pagePrompt(s, *b.Text)
 	case "stop":
+		if b.PromptSeq != nil {
+			return m.stopPrompt(s, h, *b.PromptSeq)
+		}
 		if *b.TurnID != h.turn {
 			return http.StatusOK, map[string]any{"$schema": "https://model/schemas/LiveConsoleStopOutputBody.json", "seq": nil}
 		}

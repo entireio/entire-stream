@@ -432,6 +432,52 @@ func TestHostLatePageCommands(t *testing.T) {
 	<-r.drv.Done()
 }
 
+// An early answer with claimed prompts is not empty: the next poll goes at
+// once.
+func TestPollerClaimedIsNotEmpty(t *testing.T) {
+	t.Parallel()
+	r := runPoller(t, pollAnswer{c: livestream.HostCommands{Cursor: 0, Claimed: []livestream.HostPrompt{{Seq: 1, Text: "hi"}}}})
+	<-r.polls
+	select { // before the change the poller pauses a second on the fake clock: this times out
+	case <-r.polls: // parked on the second, with no pause between
+	case <-time.After(5 * time.Second):
+		t.Fatal("the poller paused after an answer with a claimed prompt")
+	}
+	check(t, "polls", r.asks(), "first wait=0", "after=0")
+}
+
+// A claimed prompt is taken once: every answer lists it until the host
+// reported it, and the host keeps a plain set of the seqs it took (no
+// pruning: one entry per page prompt for the session's life).
+func TestPageCommandsTakesEachPromptOnce(t *testing.T) {
+	t.Parallel()
+	var p pageCommands
+	for i, a := range []struct {
+		claimed []int64
+		want    []int64
+		kept    int
+	}{
+		{[]int64{5}, []int64{5}, 1},
+		{[]int64{5, 6}, []int64{6}, 2}, // 5 not reported yet: listed again
+		{[]int64{6}, nil, 2},           // 5 reported: no longer listed, still kept
+		{nil, nil, 2},
+		{[]int64{8, 7}, []int64{8, 7}, 4},
+		{[]int64{5, 8}, nil, 4}, // a seq taken once is never taken again
+	} {
+		var claimed []livestream.HostPrompt
+		for _, s := range a.claimed {
+			claimed = append(claimed, livestream.HostPrompt{Seq: s, Text: "x"})
+		}
+		var got []int64
+		for _, c := range p.take(claimed) {
+			got = append(got, c.Seq)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(a.want) || len(p.taken) != a.kept {
+			t.Fatalf("answer %d: taken %v (want %v), kept %d (want %d)", i, got, a.want, len(p.taken), a.kept)
+		}
+	}
+}
+
 // count is how many of got are want.
 func count(got []string, want string) int {
 	n := 0
@@ -494,19 +540,9 @@ func TestHostPageAnswersOnceInAcceptEditsAndAuto(t *testing.T) {
 	}
 }
 
-// takeAgentOps returns what was written to the agent since the last call,
-// as the agent's writer would take it.
-func (r *hostRig) takeAgentOps() []string {
-	ops := r.ops()
-	r.h.toAgent.mu.Lock()
-	r.h.toAgent.items = nil
-	r.h.toAgent.mu.Unlock()
-	return ops
-}
-
-// takeAnswers is takeAgentOps' answers.
+// takeAnswers is takeOps' answers.
 func (r *hostRig) takeAnswers() []string {
-	return slices.DeleteFunc(r.takeAgentOps(), func(s string) bool { return !strings.HasPrefix(s, opAnswer) })
+	return slices.DeleteFunc(r.takeOps(), func(s string) bool { return !strings.HasPrefix(s, opAnswer) })
 }
 
 // resolves are the permission resolves among sent, in order.
@@ -550,11 +586,11 @@ func TestHostPageStopRacingTheTurnsEnd(t *testing.T) {
 	turn = s.h.turnID
 	s.send(t)
 	s.do(stop(1, turn), evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}}, stop(2, turn))
-	check(t, "to the agent", s.takeAgentOps(), "interrupt   false")
+	check(t, "to the agent", s.takeOps(), "interrupt   false")
 	check(t, "turn ends", turnEnds(s.send(t)), `turn.end {"reason":"completed"}`)
 	s.do(evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}})
 	s.do(stop(3, s.h.turnID), stop(4, s.h.turnID), evReport{Report{Kind: ReportTurnEnd, Reason: TurnInterrupted}})
-	check(t, "the next turn stopped once", s.takeAgentOps(), "interrupt   false")
+	check(t, "the next turn stopped once", s.takeOps(), "interrupt   false")
 	check(t, "its end", turnEnds(s.send(t)), `turn.end {"by":"web","reason":"interrupted"}`)
 }
 
@@ -623,7 +659,7 @@ func TestHostSilencedTakesNoPageCommand(t *testing.T) {
 	t.Parallel()
 	r := newHostRig(t, true)
 	r.do(evPolling{true}) // a poll works; no turn reported a mode yet
-	r.do(evRefused{"commands", &livestream.HostError{StatusCode: 409, Code: livestream.CodeHostSuperseded}})
+	r.do(evRefused{testPollCall, &livestream.HostError{StatusCode: 409, Code: livestream.CodeHostSuperseded}})
 	r.do(evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}},
 		evReport{Report{Kind: ReportPermission, Permission: Permission{RequestID: "r1", Tool: testTool, Summary: "ls"}}})
 	r.do(evCommands{0, false, livestream.HostCommands{Cursor: 2, Commands: []livestream.HostCommand{

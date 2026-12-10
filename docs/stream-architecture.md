@@ -701,8 +701,8 @@ its own (this binary again) that drives it (prompts, permission answers,
 interrupts), shows it on every terminal attached to its per-user socket,
 streams its transcript as the passive command does, and reports it to
 entire-api's host routes for the session's page (which, in a mode that
-asks, can stop a turn, answer a request and end the session: web
-control).
+asks, can send prompts and slash commands, stop a turn, answer a request
+and end the session: web control).
 
 **Interface:** `Driver` (`Start`, `Prompt`, `Interrupt`, `Answer`, `End`,
 `Done`, `Exit`) and its `Report`s, which an agent's command implements
@@ -732,6 +732,9 @@ whether its polls work: off without `host/commands/claim` or at the
 third failure in a row; the gate `webControl` is a pure function of whether polling
 works now and the reported mode; a Stop or Allow/Deny over 30 s old,
 by its `age_ms`, isn't applied and is reported `command.expired`
+through the queue's kept path), the page's prompts (`prompts.go`: each
+claimed prompt taken once, refused or ended on, or held and written one
+at a time once the agent is idle, each its own turn, and reported
 through the queue's kept path), each
 terminal's reader and writer on the message list (one numbered list, the newest 5,000 entries plus the open
 permissions and the status; a slow terminal lags and is never dropped),

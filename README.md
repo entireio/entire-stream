@@ -190,6 +190,10 @@ entire stream claude:<session-id> --console       # reattach, or resume it under
 - While Claude asks for permissions (default, acceptEdits, plan or auto
   mode), you can stop a turn, answer a request or end the session from the
   page; in bypass the page watches only, but can still end the session.
+- You can also send prompts from the page: each waits until Claude is idle,
+  then runs as a turn of its own. From the page, only `/compact`, `/cost`,
+  `/model` and `/exit` are allowed as slash commands; all other slash
+  commands must be run in the terminal.
 - Unlike the other commands, it also applies your repository's redaction
   settings, and refuses to start when it can't.
 - Platforms: `--console` runs on macOS and Linux, and is refused elsewhere,

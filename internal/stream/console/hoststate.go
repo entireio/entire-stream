@@ -40,9 +40,13 @@ func (h *host) report(r Report) {
 	case ReportOutput:
 		h.msgs.add(wireMsg{Type: msgLine, Line: &Line{Kind: lineOutput, Text: r.Text}})
 	}
+	h.armCommandQuiet() // a page command's output goes on: its quiet starts again
 	h.dirty = true
 	h.sayControl() // a turn's mode may have turned control on
 }
+
+// fieldTurnID is the turn's field in the host's events.
+const fieldTurnID = "turn_id"
 
 func (h *host) turnStarted() {
 	id, err := livestream.NewID()
@@ -50,18 +54,20 @@ func (h *host) turnStarted() {
 		id = fmt.Sprintf("t%d", h.cfg.Clock.Now().UnixNano())
 	}
 	h.phase, h.turnID, h.interruptBy = phaseActive, id, ""
-	h.turned = true // the report just before set the mode, or none
-	body := map[string]string{"turn_id": id}
+	h.termPrompt = false // the turn took the terminal's prompt
+	h.turned = true      // the report just before set the mode, or none
+	body := map[string]string{fieldTurnID: id}
 	if h.mode != "" {
 		body["permission_mode"] = h.mode
 	}
 	h.event("turn.start", body)
+	h.pageTurnStarted()
 }
 
 func (h *host) turnEnded(reason TurnReason) {
 	h.expirePermissions("turn_end")
 	if h.phase == phaseActive {
-		body := map[string]string{"turn_id": h.turnID, "reason": string(reason)}
+		body := map[string]string{fieldTurnID: h.turnID, "reason": string(reason)}
 		if reason == TurnInterrupted && h.interruptBy != "" {
 			body["by"] = h.interruptBy
 		}
@@ -70,7 +76,9 @@ func (h *host) turnEnded(reason TurnReason) {
 			h.notice(noticeInterrupted)
 		}
 	}
+	h.pageTurnEnded()
 	h.phase, h.turnID, h.interruptBy = phaseIdle, "", ""
+	h.termPrompt = false
 }
 
 func (h *host) permissionAsked(p Permission) {

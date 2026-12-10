@@ -1,0 +1,23 @@
+{
+  "name": "new_host_closes_the_old_claims",
+  "doc": "A new host id closes the old host's claimed prompts (host_replaced): the new host's first poll lists none of them, and claims what the page sends it. The old host's poll is 409 host_superseded.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": true}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "for a"}},
+     "response": {"status": 200, "body": {"seq": 1, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [{"seq": 1, "text": "for a"}], "commands": []}}},
+    {"advance_s": 46},
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_b}}", "machine": "mini", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_b}}", "web": true}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_b}}", "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [], "commands": []}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 0, "wait": 0}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/host_superseded", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "host_superseded", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "for b"}},
+     "response": {"status": 200, "body": {"seq": 2, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_b}}", "after": 0, "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [{"seq": 2, "text": "for b"}], "commands": []}}}
+  ]
+}

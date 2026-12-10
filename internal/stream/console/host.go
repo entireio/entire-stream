@@ -45,6 +45,10 @@ type hostConfig struct {
 	// lower case, each with the line it answers instead; the agent never
 	// gets them, typed in any case.
 	Refuse map[string]string
+	// PageAllow are the typed slash commands the session's page may send
+	// (lower case, with leading "/"); any other slash command from the
+	// page is refused (fail-closed), except /exit which ends the session.
+	PageAllow []string
 	// Log writes a line to the session's status log.
 	Log func(string)
 	// Registered: the first registration (before the agent started) was
@@ -81,6 +85,11 @@ const (
 	noticeWebStop       = "The session's page stopped the turn."
 	noticeWebEnd        = "Ended from the session's page."
 	noticeWebLate       = "The %s from the session's page arrived too late, not applied."
+	noticeWebRefused    = "From the page: %s was refused: %s"
+	noticeWebAsking     = "From the page: a prompt was refused while a permission request waits for its answer."
+	noticeWebExit       = "The session's page sent /exit: ending the session."
+	noticePageUntaken   = "The session ended before %s took the page's prompt." // a page prompt shown, cut off by the end
+	noticeWebUnasked    = "%s runs this turn in bypassPermissions: the page's prompt was stopped; the page watches only in bypass."
 	noticeInterrupted   = "(interrupted)"
 	noticeLoginBack     = "Entire login works again."
 	noticeOnline        = "Back online with Entire."
@@ -109,7 +118,7 @@ type (
 	evOffline     struct{ down bool }
 	evLogin       struct{ expired, noLogin bool }
 	evNotice      struct{ text string }
-	evQuiet       struct{ at int }
+	evQuiet       struct{ kind quietKind } // a quiet wait's clock wait fired (quietDue)
 	evRevived     struct{}
 	evWriteFailed struct {
 		op  agentOp
@@ -124,6 +133,8 @@ type (
 	// evPolling is a change of whether the poll of the page's commands
 	// works (commandPoller.working).
 	evPolling struct{ working bool }
+	// evPromptWritten is the return of a page prompt's write to the agent.
+	evPromptWritten struct{ seq int64 }
 )
 
 // openPermission is a permission request waiting for its answer.
@@ -171,6 +182,11 @@ type host struct {
 	terminals                    int
 	lastErr                      *livestream.HostFailure
 	quiet                        bool // stopped reporting: another host, or a refusal for good
+	// termPrompt: a terminal's prompt (not a slash command: one may start
+	// no turn) went to the agent and no turn started or ended since: a
+	// page prompt waits for it (nextPagePrompt), so it isn't merged into
+	// the terminal's turn and credited with it. A failed write clears it.
+	termPrompt bool
 	// logFull: entire-api's control log of the session is full (413
 	// control_log_full): no more control events or permission requests,
 	// set on the queue's goroutine; logFullSaid: the terminals were told.
@@ -187,20 +203,24 @@ type host struct {
 	// a local command that starts none), once the agent reported
 	// something since the last prompt and then was quiet for
 	// endQuietBound (a slow start, before its first report, isn't
-	// quiet). reports counts the agent's reports: a quiet timer armed at
-	// one count ends the session only if none came since, nor a prompt.
+	// quiet). reports counts the agent's reports: the quiet wait armed at
+	// one count (quietArmed, the count plus one) ends the session only if
+	// none came since, nor a prompt.
 	endWhenIdle     bool
 	waiting         int
 	reports         int
 	reportsAtPrompt int
 	quietArmed      int
 	quietPassed     bool
-	finished        bool
-	dirty           bool
-	exitCode        int
-	nEvent          int
+	// quietWaits are the quiet waits: the ended input's and the current page
+	// prompt's, while no turn took it (armCommandQuiet).
+	quietWaits [2]quietWait
+	finished   bool
+	dirty      bool
+	exitCode   int
+	nEvent     int
 	// wg counts the goroutines the host starts (the queue, the writer, the
-	// exit watch, the heartbeat, the poller, the end, the quiet timer, the
+	// exit watch, the heartbeat, the poller, the end, the quiet waits, the
 	// terminals):
 	// a test waits on it to see none is left once the session ended.
 	wg sync.WaitGroup
@@ -370,6 +390,7 @@ func (h *host) run() int {
 
 func (h *host) handle(m any) {
 	defer h.endIfIdle()
+	defer h.nextPagePrompt() // before endIfIdle: a page prompt written now waits for its turn
 	switch m := m.(type) {
 	case evReport:
 		h.report(m.r)
@@ -408,7 +429,14 @@ func (h *host) handle(m any) {
 	case evRevived:
 		h.resendState() // entire-api may have settled the host offline unseen
 	case evQuiet:
-		h.quietPassed = h.quietPassed || (m.at == h.reports && m.at > h.reportsAtPrompt)
+		if !h.quietDue(m.kind) {
+			return
+		}
+		if m.kind == quietCommand {
+			h.commandQuietPassed()
+			return
+		}
+		h.quietPassed = h.quietPassed || (h.quietArmed == h.reports+1 && h.reports > h.reportsAtPrompt)
 	case evWriteFailed:
 		h.writeFailed(m.op, m.err)
 	case evPolling:
@@ -419,6 +447,8 @@ func (h *host) handle(m any) {
 		h.sayControl()
 	case evCommands:
 		h.commands(m.after, m.hasAfter, m.c)
+	case evPromptWritten:
+		h.promptWritten(m.seq)
 	}
 }
 
@@ -451,35 +481,91 @@ func (h *host) endIfIdle() {
 		h.end()
 	case h.reports > h.reportsAtPrompt && h.quietArmed != h.reports+1:
 		h.quietArmed = h.reports + 1
-		at := h.reports
-		h.wg.Go(func() {
-			select {
-			case <-h.cfg.Clock.After(endQuietBound):
-				h.post(evQuiet{at})
-			case <-h.ctx.Done():
-			}
-		})
+		h.armQuiet(quietEnd, endQuietBound)
 	}
 }
 
+// quietKind names one of the host's quiet waits.
+type quietKind int
+
+const (
+	quietEnd     quietKind = iota // an ended input's (endIfIdle)
+	quietCommand                  // a page prompt no turn took yet (armCommandQuiet)
+)
+
+// quietWait is a wait for the agent's quiet: due at a time each arm moves
+// later, with at most one clock wait pending, however many reports arm it:
+// a wait that fires before the due time waits again for the rest.
+type quietWait struct {
+	due     time.Time
+	pending bool
+}
+
+// armQuiet makes quiet wait k due d from now, starting its clock wait if
+// none is pending. The clock's wait is taken here, on the loop.
+func (h *host) armQuiet(k quietKind, d time.Duration) {
+	q := &h.quietWaits[k]
+	q.due = h.cfg.Clock.Now().Add(d)
+	if !q.pending {
+		q.pending = true
+		h.waitQuiet(k, d)
+	}
+}
+
+func (h *host) waitQuiet(k quietKind, d time.Duration) {
+	fired := h.cfg.Clock.After(d)
+	h.wg.Go(func() {
+		select {
+		case <-fired:
+			h.post(evQuiet{k})
+		case <-h.ctx.Done():
+		}
+	})
+}
+
+// quietDue is quiet wait k's clock wait fired: whether k is due, else it
+// waits again for the rest.
+func (h *host) quietDue(k quietKind) bool {
+	q := &h.quietWaits[k]
+	q.pending = false
+	if rest := q.due.Sub(h.cfg.Clock.Now()); rest > 0 {
+		q.pending = true
+		h.waitQuiet(k, rest)
+		return false
+	}
+	return true
+}
+
 // prompt writes text to the agent at once (mid-turn too: it joins the
-// running turn) and shows it; /exit (in any case) ends the session, and a
-// command the agent's command refuses is answered with its line instead.
+// running turn) and shows it; /exit (in any case, words after it ignored)
+// ends the session, and a command the agent's command refuses is answered
+// with its line instead.
 func (h *host) prompt(text string) {
 	if text == "" || h.ending {
 		return
 	}
-	if strings.EqualFold(text, "/exit") {
+	cmd := typedCommand(text)
+	if cmd == cmdExit {
 		h.end()
 		return
 	}
-	cmd, _, _ := strings.Cut(text, " ")
-	if line, refused := h.cfg.Refuse[strings.ToLower(cmd)]; refused {
+	if line, refused := h.cfg.Refuse[cmd]; refused {
 		h.notice(line)
 		return
 	}
-	h.msgs.add(wireMsg{Type: msgLine, Line: &Line{Kind: linePrompt, Text: text}})
-	h.toAgent.push(agentOp{kind: opPrompt, text: text})
+	h.sendPrompt(linePrompt, text, 0)
+}
+
+// sendPrompt writes a prompt to the agent: a terminal's (kind linePrompt,
+// webSeq 0) at once, mid-turn too, shown now; the page's (linePagePrompt,
+// its seq) only from nextPagePrompt, shown once its write returned
+// (promptWritten): one cut off by the end was never the agent's.
+func (h *host) sendPrompt(kind, text string, webSeq int64) {
+	if kind == linePrompt {
+		h.msgs.add(wireMsg{Type: msgLine, Line: &Line{Kind: kind, Text: text}})
+		h.termPrompt = h.termPrompt || typedCommand(text) == ""
+	}
+	h.toAgent.push(agentOp{kind: opPrompt, text: text, webSeq: webSeq})
 	h.waiting++                                         // a turn of its own may start, even sent mid-turn
 	h.reportsAtPrompt, h.quietPassed = h.reports, false // the quiet counts from the agent's next report
 }
@@ -560,6 +646,13 @@ func (h *host) terminalsChanged(delta int) {
 // refused is a call refused for good.
 func (h *host) refused(what string, err error) {
 	he, _ := errors.AsType[*livestream.HostError](err)
+	if h.quiet {
+		// Reporting stopped: the terminals were told why, once. The
+		// heartbeat, the poller and a call in flight may each be refused
+		// the same way after it.
+		h.cfg.Log(fmt.Sprintf("console: %s refused after reporting stopped: %v", what, err))
+		return
+	}
 	switch {
 	case he != nil && he.Code == livestream.CodeHostSuperseded:
 		h.goQuiet(err)
@@ -593,7 +686,9 @@ func (h *host) refused(what string, err error) {
 }
 
 // goQuiet stops reporting: the queue drops what waits, the heartbeat and
-// the poll stop; the page may act no more. The agent keeps running here.
+// the poll stop, and the page's held prompts are dropped (not reported:
+// the queue is stopped); the page may act no more. The agent keeps
+// running here.
 func (h *host) goQuiet(err error) {
 	if h.quiet {
 		return
@@ -607,6 +702,7 @@ func (h *host) goQuiet(err error) {
 		h.stopPoll()
 	}
 	h.polling, h.dirty = false, true // nothing the page sends now is taken (webControl)
+	h.page.held = nil
 	h.cfg.Log(fmt.Sprintf("console: stopped reporting to Entire: %v", err))
 }
 
@@ -663,6 +759,11 @@ func (h *host) finish() {
 	}
 	h.finished = true
 	h.expirePermissions("session_end")
+	if w := h.page.current; w != nil && w.written && w.turn == "" {
+		// shown as the page's, but no turn took it: the server cancels it
+		// (session_ended), and the terminal shouldn't read as if it ran
+		h.notice(fmt.Sprintf(noticePageUntaken, h.cfg.Agent))
+	}
 	if h.phase == phaseActive {
 		h.turnEnded(TurnInterrupted)
 	}
@@ -680,6 +781,7 @@ type agentOp struct {
 	kind   string
 	text   string
 	answer Answer
+	webSeq int64 // a page prompt's seq (0: the terminal's)
 }
 
 const (
@@ -703,8 +805,11 @@ func (h *host) writeToAgent() {
 		case opInterrupt:
 			err = h.cfg.Driver.Interrupt()
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			h.post(evWriteFailed{op, err})
+		case op.webSeq != 0:
+			h.post(evPromptWritten{op.webSeq})
 		}
 	}
 }
@@ -712,7 +817,15 @@ func (h *host) writeToAgent() {
 func (h *host) writeFailed(op agentOp, err error) {
 	switch op.kind {
 	case opPrompt:
+		if op.webSeq != 0 {
+			if !h.ending { // the end closed the agent's input: nothing was lost
+				h.msgs.add(wireMsg{Type: msgLine, Line: &Line{Kind: lineFailure, Text: "Not sent to " + h.cfg.Agent + " (from the page): " + op.text}})
+			}
+			h.promptFailed(op.webSeq)
+			return
+		}
 		h.msgs.add(wireMsg{Type: msgLine, Line: &Line{Kind: lineFailure, Text: "Not sent to " + h.cfg.Agent + ": " + op.text}})
+		h.termPrompt = false // it starts no turn
 	case opInterrupt:
 		h.interruptBy = "" // so the next Ctrl-C tries again
 		h.notice("Couldn't stop " + h.cfg.Agent + ": " + err.Error() + ".")

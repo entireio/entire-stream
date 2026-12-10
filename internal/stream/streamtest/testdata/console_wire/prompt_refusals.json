@@ -1,0 +1,31 @@
+{
+  "name": "prompt_refusals",
+  "doc": "A page prompt needs a host online with web control on, a text that is not blank and no pending permission request: a host that never reports control is web_off not_supported; a blank or absent text 400 invalid_body with detail text; a pending permission request 409 permission_pending, nothing stored, until it is answered; watch-only web_off with the host's reason; a silent host host_offline with its machine.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "hi"}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/web_off", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "web_off", "request_id": "{{string}}", "reason": "not_supported"}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "idle", "control": {"on": true}}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": " \n "}},
+     "response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_body", "title": "Bad Request", "status": 400, "detail": "text", "code": "invalid_body", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {}},
+     "response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_body", "title": "Bad Request", "status": 400, "detail": "text", "code": "invalid_body", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r1", "open": {"tool": "Bash", "summary": "git push"}}},
+     "response": {"status": 200, "body": {"request_id": "r1", "state": "pending"}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "hi"}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/permission_pending", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "permission_pending", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/permissions/r1/resolve", "body": {"host_id": "{{host_a}}", "decision": "allow", "via": "terminal"}},
+     "response": {"status": 200, "body": {"request_id": "r1", "state": "allowed"}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "hi"}},
+     "response": {"status": 200, "body": {"seq": 1, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "idle", "control": {"on": false, "reason": "bypass"}}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "hi"}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/web_off", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "web_off", "request_id": "{{string}}", "reason": "bypass"}}},
+    {"advance_s": 46},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "hi"}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/host_offline", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "host_offline", "request_id": "{{string}}", "machine": "mbp"}}}
+  ]
+}

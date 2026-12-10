@@ -156,7 +156,7 @@ func TestViewPromptsStatusAndExit(t *testing.T) {
 		t.Fatalf("y with one open sent %+v", m)
 	}
 	r.say(perm("r1", "allowed"), "  #1 Bash: allowed")
-	if m := r.typeLine("/cost"); m.Type != msgPrompt || m.Text != "/cost" {
+	if m := r.typeLine(testCost); m.Type != msgPrompt || m.Text != testCost {
 		t.Fatalf("a slash command sent %+v", m)
 	}
 	r.say(wireMsg{Type: msgLine, Line: &Line{Kind: linePrompt, Text: "/cost"}}, "> /cost") // no line editor: the echo is all it shows
@@ -397,5 +397,30 @@ func TestCtrlWatch(t *testing.T) {
 	}
 	if interrupts != 2 {
 		t.Fatalf("%d interrupts, want 2", interrupts)
+	}
+}
+
+// /detach is a typed command as the others are: any case, words after it,
+// a tab.
+func TestViewDetachIsATypedCommand(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{"/DETACH", "/detach now", "/detach\tplease"} {
+		r := newViewRig(t)
+		if m := r.typeLine(line); m.Type != msgDetach {
+			t.Fatalf("%q sent %+v", line, m)
+		}
+	}
+}
+
+// The page's prompt is shown as the page's, line breaks as ⏎ and control
+// characters escaped: what the page sends can't rewrite the terminal.
+func TestViewShowsPagePrompts(t *testing.T) {
+	t.Parallel()
+	r := newViewRig(t)
+	r.say(wireMsg{Type: msgLine, Line: &Line{Kind: linePagePrompt, Text: "one\ntwo"}}, "From the page: one⏎two")
+	r.say(wireMsg{Type: msgLine, Line: &Line{Kind: linePagePrompt, Text: "a\u2028b\u2029c\r\nd"}}, "From the page: a⏎b⏎c⏎d")
+	r.say(wireMsg{Type: msgLine, Line: &Line{Kind: linePagePrompt, Text: "x\x1b[2K\ry"}}, `From the page: x^[[2K\ry`)
+	if out := r.out.String(); strings.ContainsAny(out, "\x1b\r") {
+		t.Fatalf("control characters reached the terminal: %q", out)
 	}
 }

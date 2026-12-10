@@ -1,0 +1,26 @@
+{
+  "name": "prompt_idempotency_key",
+  "doc": "A page prompt may carry an Idempotency-Key, scoped to the credential that sends it (every step here uses the owner's one token): a retry with the same key and text (its answer lost) answers the first answer with Idempotency-Replayed: true and queues no second prompt, so the host's claim lists one; the same key with another text is 409 conflict; a refused attempt keeps nothing, so its retry runs; without a key every post queues.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"request": {"method": "POST", "path": "console/prompts", "headers": {"Idempotency-Key": "k0"}, "body": {"text": "early"}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/web_off", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "web_off", "request_id": "{{string}}", "reason": "not_supported"}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "idle", "control": {"on": true}}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "console/prompts", "headers": {"Idempotency-Key": "k0"}, "body": {"text": "early"}},
+     "response": {"status": 200, "headers": {"Idempotency-Replayed": ""}, "body": {"seq": 1, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "console/prompts", "headers": {"Idempotency-Key": "k1"}, "body": {"text": "fix the build"}},
+     "response": {"status": 200, "headers": {"Idempotency-Replayed": ""}, "body": {"seq": 2, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "console/prompts", "headers": {"Idempotency-Key": "k1"}, "body": {"text": "fix the build"}},
+     "response": {"status": 200, "headers": {"Idempotency-Replayed": "true"}, "body": {"seq": 2, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "console/prompts", "headers": {"Idempotency-Key": "k1"}, "body": {"text": "something else"}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/conflict", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "conflict", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [{"seq": 1, "text": "early"}, {"seq": 2, "text": "fix the build"}], "commands": []}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "again"}},
+     "response": {"status": 200, "body": {"seq": 3, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "again"}},
+     "response": {"status": 200, "body": {"seq": 4, "state": "waiting"}}}
+  ]
+}

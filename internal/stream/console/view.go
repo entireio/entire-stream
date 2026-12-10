@@ -269,7 +269,7 @@ func (v *view) typed(text string) {
 	switch {
 	case text == "":
 		return
-	case strings.EqualFold(text, "/detach"):
+	case typedCommand(text) == "/detach":
 		v.send(wireMsg{Type: msgDetach})
 		return
 	}
@@ -501,6 +501,8 @@ func (v *view) showLine(l *Line) {
 			return
 		}
 		v.print("> " + printable(asTyped(l.Text)))
+	case linePagePrompt: // never one this terminal typed
+		v.print("From the page: " + printable(asTyped(l.Text)))
 	case lineTool:
 		v.print(indent + "* " + printable(l.Text))
 	case lineNotice:
@@ -517,8 +519,13 @@ func (v *view) showLine(l *Line) {
 // asTyped is a prompt as the line editor shows it while typed: each line
 // break of a paste as pasteBreak (⏎), not an escaped \n.
 func asTyped(prompt string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(prompt, "\r\n", "\n"), "\n", pasteBreak)
+	return typedBreaks.Replace(prompt)
 }
+
+// typedBreaks are a prompt's line breaks: CRLF and LF, and the Unicode
+// line and paragraph separators (U+2028, U+2029), which a page's text may
+// carry: each one pasteBreak.
+var typedBreaks = strings.NewReplacer("\r\n", pasteBreak, "\n", pasteBreak, "\u2028", pasteBreak, "\u2029", pasteBreak)
 
 // withFix is a failure and its fix ("": none) as the terminal says them:
 // the fix a sentence of its own, ending with a period (endSentence).

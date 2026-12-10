@@ -1,0 +1,18 @@
+{
+  "name": "ended_closes_prompts",
+  "doc": "phase ended closes the page's open prompts (session_ended): the claimed one is gone from claimed, and a prompt after it is refused host_offline.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": true}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "one"}},
+     "response": {"status": 200, "body": {"seq": 1, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [{"seq": 1, "text": "one"}], "commands": []}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "ended"}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 0, "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [], "commands": []}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "two"}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/host_offline", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "host_offline", "request_id": "{{string}}", "machine": "mbp"}}}
+  ]
+}

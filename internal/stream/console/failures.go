@@ -144,7 +144,8 @@ func (f Failure) Message(n Names) (what, fix string) {
 		return "This repo isn't on Entire yet", "Onboard it with 'entire repo mirror add /gh/OWNER/REPO', then try again"
 	case FailAlreadyRunning:
 		if f.Superseded {
-			return "A newer host took this session over: " + n.Agent + " keeps running here, but Entire no longer shows it", ""
+			return "A newer host took this session over: " + n.Agent + " keeps running here, but Entire no longer shows it.",
+				"Reattach to the newer host with " + reattach + " on the machine it runs on"
 		}
 		return "running on " + f.Machine + ": reattach there with " + reattach + ", or End it from the session's page", ""
 	}

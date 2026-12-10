@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	agent "github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/stream/console"
@@ -172,5 +173,32 @@ func TestConsoleRefusedWithoutPeerCheck(t *testing.T) {
 	}
 	if out.Len() != 0 || errout.Len() != 0 {
 		t.Fatalf("the refused console printed %q / %q", out.String(), errout.String())
+	}
+}
+
+// The page may only send explicitly allowlisted slash commands (/compact,
+// /cost, /model; /exit ends the session). Setup- or permission-changing
+// commands and any unknown slash commands are refused fail-closed.
+func TestPageAllowedCommands(t *testing.T) {
+	t.Parallel()
+	for _, cmd := range pageAllowedCommands {
+		if cmd != strings.ToLower(cmd) || !strings.HasPrefix(cmd, "/") || len(cmd) < 2 ||
+			strings.ContainsFunc(cmd, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }) {
+			t.Errorf("%q can't match a typed command", cmd)
+		}
+		if refusedCommands[cmd] != "" {
+			t.Errorf("%s is in both refusedCommands and pageAllowedCommands", cmd)
+		}
+	}
+	for _, cmd := range []string{"/compact", "/cost", "/model"} {
+		if !slices.Contains(pageAllowedCommands, cmd) {
+			t.Errorf("%s is not in pageAllowedCommands", cmd)
+		}
+	}
+	for _, cmd := range []string{"/add-dir", "/config", "/settings", "/mcp", "/hooks", "/login", "/logout",
+		"/permissions", "/allowed-tools", "/resume", "/plugin", "/plugins", "/agents", "/statusline", "/clear"} {
+		if slices.Contains(pageAllowedCommands, cmd) {
+			t.Errorf("%s must not be in pageAllowedCommands", cmd)
+		}
 	}
 }
