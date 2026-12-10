@@ -855,3 +855,218 @@ func TestFollowTimingActiveExportsAnUnseenChange(t *testing.T) {
 	m.cancel()
 	finished(t, m.done)
 }
+
+// drain runs the exports Follow asks for (each timer it arms, the clock
+// moved by its gap) until it asks for none for a second while idle.
+func (m *manualFollow) drain(t *testing.T) {
+	t.Helper()
+	for {
+		select {
+		case d := <-m.clk.armed:
+			m.clk.Advance(d)
+		case <-time.After(time.Second):
+			if !m.o.isBusy() {
+				return
+			}
+		case err := <-m.done:
+			t.Fatalf("Follow returned %v", err)
+		}
+	}
+}
+
+// change changes the database, says so, and runs the exports it brings.
+func (m *manualFollow) change(t *testing.T) {
+	t.Helper()
+	m.o.touch(t)
+	m.w.notify(t)
+	m.drain(t)
+}
+
+// endFollow ends Follow as the agent's exit does, once the database
+// settled.
+func (m *manualFollow) endFollow(t *testing.T) {
+	t.Helper()
+	close(m.end)
+	<-m.w.settle
+	close(m.w.settled)
+	finished(t, m.done)
+}
+
+// A finished subagent gets one more export after its window, on a poll
+// with the database quiet; then changes export the root only; a new call
+// naming it (a reused subagent, its call completed when first seen)
+// exports it again.
+func TestFollowTimingFinishedSubagent(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.instrument(t)
+	o.exportsAs(t, testID, exportOf(testID, "", true, taskPart("prt_t1", testChild, "completed")))
+	o.exportsAs(t, testChild, exportOf(testChild, testID, true, textPart("done")))
+	m := startManual(t, o, nil)
+	m.firstLook(t)
+	m.drain(t)
+	n := o.exportsOf(testChild)
+	if n == 0 {
+		t.Fatal("the subagent was not exported")
+	}
+	m.clk.Advance(active)
+	m.clk.Tick(t)
+	m.drain(t)
+	if got := o.exportsOf(testChild); got != n+1 {
+		t.Fatalf("after its window the subagent was exported %d more times, want its final export", got-n)
+	}
+	for range 3 {
+		before := o.exportsOf(testID)
+		m.change(t)
+		if o.exportsOf(testID) == before {
+			t.Fatal("a change did not export the root")
+		}
+	}
+	if got := o.exportsOf(testChild); got != n+1 {
+		t.Fatalf("a finished subagent was exported %d more times on changes", got-n-1)
+	}
+	o.exportsAs(t, testID, exportOf(testID, "", true, taskPart("prt_t1", testChild, "completed"), taskPart("prt_t2", testChild, "completed")))
+	m.change(t)
+	if got := o.exportsOf(testChild); got <= n+1 {
+		t.Fatal("a reused subagent was not exported")
+	}
+	m.endFollow(t)
+}
+
+// A background subagent (its call completed at launch, the subagent shows
+// only its prompt) stays exported on changes after its window, because
+// its work isn't done: its late reply is streamed. At the end, an active
+// subagent is exported once more.
+func TestFollowTimingBackgroundSubagent(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.instrument(t)
+	o.exportsAs(t, testID, exportOf(testID, "", true, taskPart("prt_t1", testChild, "completed")))
+	o.exportsAs(t, testChild, exportOf(testChild, testID, false))
+	m := startManual(t, o, nil)
+	m.firstLook(t)
+	m.drain(t)
+	m.clk.Advance(active)
+	m.clk.Tick(t)
+	m.drain(t)
+	n := o.exportsOf(testChild)
+	m.change(t) // its prompt still: exported, being active
+	if got := o.exportsOf(testChild); got != n+1 {
+		t.Fatalf("an unfinished subagent was exported %d times on a change, want 1", got-n)
+	}
+	o.exportsAs(t, testChild, exportOf(testChild, testID, true, textPart("late reply")))
+	m.change(t)
+	log := filepath.Join(childDir(o.cfg.Repo), testChild+".redacted.jsonl")
+	if b, err := os.ReadFile(log); err != nil || !strings.Contains(string(b), "late reply") {
+		t.Fatalf("the late reply is not in the subagent's log (%v)", err)
+	}
+	before := o.exportsOf(testChild)
+	m.endFollow(t)
+	if o.exportsOf(testChild) == before {
+		t.Error("the end did not export an active subagent")
+	}
+}
+
+// A subagent stuck running (its call and its own tool never finish, and
+// nothing changes in it) is exported on every change for 5 minutes; then
+// it gets its final export, and after that at most one export a minute
+// while the database changes. The end doesn't export it again.
+func TestFollowTimingStuckSubagent(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.instrument(t)
+	o.exportsAs(t, testID, exportOf(testID, "", false, taskPart("prt_t1", testChild, "running")))
+	o.exportsAs(t, testChild, exportOf(testChild, testID, false, `{"id":"prt_b","type":"tool","callID":"c","tool":"bash","state":{"status":"running","input":{"command":"sleep 1000"}}}`))
+	m := startManual(t, o, nil)
+	m.firstLook(t)
+	m.drain(t)
+	m.clk.Advance(active)
+	m.clk.Tick(t) // active through its call: no export asked
+	m.drain(t)
+	n := o.exportsOf(testChild)
+	step := func(by time.Duration, want int, what string) {
+		t.Helper()
+		m.clk.Advance(by)
+		m.change(t)
+		if got := o.exportsOf(testChild) - n; got != want {
+			t.Fatalf("%s: exported %d times in all, want %d", what, got, want)
+		}
+	}
+	step(0, 1, "a change while launching")
+	step(stuckAfter, 2, "its final export, 5 minutes on")
+	step(stuckEvery/2, 2, "a change within the minute")
+	step(stuckEvery/2, 3, "a change a minute on")
+	before := o.exportsOf(testChild)
+	m.endFollow(t)
+	if got := o.exportsOf(testChild); got != before {
+		t.Errorf("the end exported a final-exported stuck subagent %d times", got-before)
+	}
+}
+
+// With several sessions whose exports all see the database change under
+// them (opencode's own touch), each is confirmed once: no export asks for
+// another after the confirming ones.
+func TestFollowTimingConfirmsSubagentsOnce(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.instrument(t)
+	o.exportsAs(t, testID, exportOf(testID, "", true, taskPart("prt_t1", testChild, "completed")))
+	o.exportsAs(t, testChild, exportOf(testChild, testID, false)) // working: active on changes
+	m := startManual(t, o, nil)
+	m.firstLook(t)
+	m.drain(t)
+	m.clk.Advance(active)
+	m.clk.Tick(t)
+	m.drain(t)
+	o.write(t, "touch", "") // every export now touches the database, as opencode's does
+	root, child := o.exportsOf(testID), o.exportsOf(testChild)
+	m.change(t)
+	if r, c := o.exportsOf(testID)-root, o.exportsOf(testChild)-child; r != 2 || c != 2 {
+		t.Fatalf("a change exported the root %d and the subagent %d times, want each twice (once confirming)", r, c)
+	}
+	m.endFollow(t)
+}
+
+// writeDuring makes the export of session during replace root's export
+// with next and touch the database, once: root's write landing while
+// another session is exported. Call it after instrument.
+func (o *fakeOpenCode) writeDuring(t *testing.T, during, root, next string) {
+	t.Helper()
+	o.write(t, "next-"+root+".json", next)
+	script, err := os.ReadFile(o.cfg.Bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wal := o.cfg.database() + "-wal"
+	cat := "\tcat \"$D/export-$1.json\"\n"
+	script = bytes.Replace(script, []byte(cat), []byte(cat+
+		"\tif [ \"$1\" = '"+during+"' ] && [ -f \"$D/next-"+root+".json\" ]; then mv \"$D/next-"+root+".json\" \"$D/export-"+root+".json\"; printf x >> '"+wal+"'; fi\n"), 1)
+	if err := os.WriteFile(o.cfg.Bin, script, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settleExecutable(t, o.cfg.Bin)
+}
+
+// A root's write that lands while a subagent is being exported (the root
+// past its window) is exported on the next look, not left for the next
+// database change: the subagent's export saw the database change under it,
+// so the next look is one of changes for every session.
+func TestFollowTimingAnotherSessionsWrite(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.instrument(t)
+	o.exportsAs(t, testID, exportOf(testID, "", true, taskPart("prt_t1", testChild, "completed")))
+	o.exportsAs(t, testChild, exportOf(testChild, testID, false)) // working: exported on changes
+	m := startManual(t, o, nil)
+	m.firstLook(t)
+	m.drain(t)
+	m.clk.Advance(active)
+	m.clk.Tick(t)
+	m.drain(t)
+	o.writeDuring(t, testChild, testID, exportOf(testID, "", true, taskPart("prt_t1", testChild, "completed"), textPart("late root")))
+	m.change(t)
+	if !strings.Contains(string(readLog(t, o.cfg.Repo, testID)), "late root") {
+		t.Fatal("the root's write during the subagent's export waits for the next change")
+	}
+	m.endFollow(t)
+}
