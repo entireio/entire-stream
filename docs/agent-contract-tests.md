@@ -47,8 +47,8 @@ call of the `task` tool (OpenCode 2: `subagent`) and holds the subagent's
 first request while the test checks, during the call:
 
 1. The root's export (the listed session whose export names no parent)
-   has exactly one `task` call naming a subagent session, running, with
-   a valid OpenCode ID.
+   has exactly one `task` call naming a subagent session, running (a
+   background call fails the test), with a valid OpenCode ID.
 2. The subagent's export names the root as its parent (`info.parentID`).
 
 After the run, the call is completed and names the same subagent, and the

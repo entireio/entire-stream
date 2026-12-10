@@ -1241,39 +1241,43 @@ of one of its subagents, its `task` calls (OpenCode 2's `subagent`, as
 `transcript.OpenCodeSnapshotLines` normalizes it) that name a subagent
 session (`state.metadata.sessionId`) are read, in any status. A subagent
 not followed yet is exported; its export must name the launcher as its
-parent (`info.parentID`); then, in `.entire/tmp/opencode/<root>.subagents/`,
-`<child>.parent` is written (the launcher's stream ID, once), the log
-`<child>.redacted.jsonl` created, and the stream started as
-`<root>:agent:<child>`, a child of the launcher's stream (a subagent's own
-subagents too: all flat under the root, each `Transcript.Subagents` naming
-them so). Not an OpenCode ID, a stream ID over 128 characters, past 256
-subagents a session, or another parent: reported once, never followed. A
-first export that fails leaves no file; it, or a start that fails, is
-reported and tried again when its launcher names it again. Each export
-runs `opencode`, so a subagent is exported on the database's changes only while it is active: for 10 s after an export
-that changed it (every 2 s then, as the root), while a call naming it is
-pending or running, or while its own export shows work not done (a tool
-part pending or running, a last message the user's or an assistant's not
-completed). The last two hold for at most 5 minutes with nothing changing
-in it; past that it is exported at most once a minute while the database
-changes. A call naming it not seen before (a new call, a reuse through
-`task_id`, a background call done at launch) makes it active again. Once
-inactive it is exported once more. A failed export is reported, marked
-(`<child>.export-failed`) and tried again on the next change. A subagent
-whose launching message is undone stays followed. When `opencode` exits,
-the root and each subagent not exported since it was last active get a last
-export, and all close together; the closing line counts the subagents. On
-a resume, the subagents in the child folder whose `.parent` names the
-root or one of its subagents are started again with that parent (so their
-`session.open` is the first run's), each exported once; one whose `.parent`
-is unreadable or names another session is reported and skipped. `list`
-shows root sessions only. The log is
-trusted as the session's own (a resumed session's is streamed
+parent (`info.parentID`); then, in
+`.entire/tmp/opencode/<root>.subagents/`, `<child>.parent` is written (the
+launcher's stream ID, once), the log `<child>.redacted.jsonl` created, and
+the stream started as `<root>:agent:<child>`, a child of the launcher's
+stream (a subagent's own subagents too: all flat under the root, each
+`Transcript.Subagents` naming them so). Not an OpenCode ID, a stream ID
+over 128 characters, past 256 subagents a session, or another parent:
+reported once, never followed. A failed first export leaves no file; an
+export or start that fails is reported and tried again when its launcher
+names it again, and a failed start can leave `.parent` and the log, from
+which a resume starts it. Each export runs `opencode`, so a subagent is
+exported on the database's changes only while it is active: for 10 s after
+an export that changed it (every 2 s then, as the root), while a call
+naming it is pending or running, or while its own export shows work not
+done (a tool part pending or running, a last message the user's or an
+assistant's not completed). The last two hold for at most 5 minutes with
+nothing changing in it; past that it is exported at most once a minute
+while the database changes. A call naming it not seen before (a new call,
+a reuse through `task_id`, a background call done at launch) makes it
+active again. Once inactive it is exported once more. A failed export is
+reported, marked (`<child>.export-failed`) and tried again on the next
+change. A subagent whose launching message is undone stays followed. When
+`opencode` exits, the root and each subagent not exported since it was
+last active, or whose last export failed, get a last export, and all close
+together; the closing line counts the subagents, and the closing summary
+names each subagent whose last export failed and each never started
+because its export or start failed. On a resume, the subagents in the
+child folder whose `.parent` names the root or one of its subagents are
+started again with that parent (so their `session.open` is the first
+run's), each exported once; one whose `.parent` is unreadable or names
+another session is reported and skipped. `list` shows root sessions only.
+The log is trusted as the session's own (a resumed session's is streamed
 again from its first line), so when git tracks a file in
 `.entire/tmp/opencode/` (one committed to the repository, which may plant
 a session's log for whoever clones it), `entire stream opencode` and
-`list` refuse OpenCode's sessions there until the tracked
-files are removed (`git rm -r .entire/tmp/opencode` removes those only).
+`list` refuse OpenCode's sessions there until the tracked files are
+removed (`git rm -r .entire/tmp/opencode` removes those only).
 
 Of each agent's arguments, `entire stream` reads only the options that
 choose the session or put its files elsewhere (above), each as a whole

@@ -1034,15 +1034,6 @@ Missing features, gaps for less common options, and robustness.
     under test. Where: `internal/stream/opencode` (`opencode_test.go`) and
     `internal/opencode/contract_test.go`.
 
-- **127. A subagent never exported isn't in the closing summary.**
-    _(OpenCode)_ What: name, in the closing summary, a subagent whose
-    export never succeeded. Why: such a subagent never started (it has no
-    stream), so the summary names neither it nor its failure;
-    only the "Cannot export OpenCode subagent" status line, said once,
-    reports it, and the summary keeps only the lines that start with "Not
-    streaming". Where: `opencode` (`follow.go`, `finish`: a
-    `NotStreaming` line for each subagent named but never followed).
-
 ## Low
 
 Edge cases, checks and tidying.
