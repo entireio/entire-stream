@@ -112,6 +112,7 @@ var layers = []layer{
 	// another agent's.
 	{pkg: module + "/internal/stream/claude", allowed: []string{
 		module + "/internal/stream/agentrun",
+		module + "/internal/stream/console",
 		module + "/internal/claude",
 		cobra,
 	}},

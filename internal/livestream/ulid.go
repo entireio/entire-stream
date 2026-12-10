@@ -90,6 +90,11 @@ func ulidTime(s string) (uint64, bool) {
 	return ms >> 2, true // 10 characters are 50 bits; the time is the top 48
 }
 
+// NewULID returns a monotonic Crockford base32 ULID for the current time.
+func NewULID() (string, error) {
+	return ulids.next(time.Now())
+}
+
 // nextAfter returns a new ULID that sorts after prev (a ULID or ""), even
 // when prev was made by an earlier process whose clock was ahead: a new
 // stream must supersede the one it replaces.

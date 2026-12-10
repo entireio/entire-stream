@@ -54,13 +54,19 @@ const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
 type claudeOptions struct {
 	agentrun.Options
 
-	args []string
+	follow       string
+	consoleStdio bool
+	agentVersion string
+	args         []string
 }
 
 // claudeFlags defines `entire stream claude`'s flags on o.
 func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream claude", claudeUsage, claudeAbout, errout)
 	o.Define(flags) // agentrun.Options'
+	flags.StringVar(&o.follow, "follow", "", "follow an already-running Claude session by ID without launching Claude")
+	flags.BoolVar(&o.consoleStdio, "console-stdio", false, "with --follow, serve the NDJSON console host bridge on stdin/stdout")
+	flags.StringVar(&o.agentVersion, "agent-version", "", "with --console-stdio, report this Claude Code version")
 	return flags
 }
 
@@ -85,6 +91,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	}
 	if err != nil {
 		return fmt.Errorf("parse stream claude flags: %w", err)
+	}
+	if o.follow != "" {
+		return runFollow(ctx, o, in, out, errout)
 	}
 	claudeBin, err := exec.LookPath(claudeBinName)
 	if err != nil {

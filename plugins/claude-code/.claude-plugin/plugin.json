@@ -1,0 +1,9 @@
+{
+  "name": "entire-stream",
+  "version": "0.1.0",
+  "description": "Stream and control Claude Code sessions live on entire.com (/entire stream | console | off)",
+  "author": {
+    "name": "Entire"
+  },
+  "license": "MIT"
+}

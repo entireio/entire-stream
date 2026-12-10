@@ -61,7 +61,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"-h":             {run("-h"), top, topFlags},
 		"help":           {run("help"), top, topFlags},
 		"help pi":        {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
-		"claude -h":      {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
+		"claude -h":      {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, []string{"agent-version", "console-stdio", contextFlag, "follow"}},
 		"pi -h":          {run("pi", "-h"), []string{piUsage, "--continue", logs}, streaming},
 		"codex -h":       {run("codex", "-h"), []string{codexUsage, "resume <session-id>", "resume --last", "saves in its home", logs}, streaming},
 		"opencode -h":    {run("opencode", "-h"), []string{openCodeUsage, "-- --session <session-id>", "-- --continue", ".entire/tmp/opencode/", "Log: .entire/tmp/logs/opencode-"}, streaming},

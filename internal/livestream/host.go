@@ -51,6 +51,9 @@ const (
 	// request: the session's control log is at its caps (50,000 events,
 	// 32 MiB), for good. Heartbeats and state still go.
 	CodeControlLogFull = "control_log_full"
+	// CodeInvalidCursor refuses a poll's after (below the stored cursor, or
+	// beyond what was sent to this host): poll again without it.
+	CodeInvalidCursor = "invalid_cursor"
 	// CodeRepoGroupIDRequired refuses a console route addressed by anything
 	// but the repo's repo_ group id (ErrRepoGroupIDRequired).
 	CodeRepoGroupIDRequired = "repo_group_id_required"
@@ -66,7 +69,12 @@ const (
 	MaxHostEvents  = 100
 	maxHostAnswer  = 64 << 10
 	hostCallBudget = 15 * time.Second
+	// maxCommandsAnswer bounds host/commands/claim's answer: 100 commands.
+	maxCommandsAnswer = 1 << 20
 )
+
+// hostIDField names the host's id in a heartbeat's body.
+const hostIDField = "host_id"
 
 // routeHeartbeat is the heartbeat's host route.
 const routeHeartbeat = "heartbeat/send"
@@ -93,8 +101,8 @@ var errGroupLookup = errors.New("read the repo's group id")
 // won't change.
 var errNoRepoGroup = errors.New("the server's repo metadata names no repo group (no repo_ id)")
 
-// errAnswerTooLarge is an answer over maxHostAnswer: sending again won't
-// shrink it.
+// errAnswerTooLarge is an answer over the call's limit (maxHostAnswer,
+// maxCommandsAnswer): sending again won't shrink it.
 var errAnswerTooLarge = errors.New("an answer too large to read")
 
 // ErrTokenRefused is ProbeToken's answer to a 401.
@@ -172,9 +180,10 @@ type HostAgent struct {
 
 // HostRegister is host/register's body.
 type HostRegister struct {
-	HostID  string     `json:"host_id"`
-	Machine string     `json:"machine"`
-	Agent   *HostAgent `json:"agent,omitempty"`
+	HostID  string       `json:"host_id"`
+	Machine string       `json:"machine"`
+	Agent   *HostAgent   `json:"agent,omitempty"`
+	Control *HostControl `json:"control,omitempty"`
 }
 
 // HostRegistration is host/register's answer.
@@ -182,6 +191,23 @@ type HostRegistration struct {
 	HostID string `json:"host_id"`
 	Web    bool   `json:"web"`
 }
+
+// HostControl is whether the session's page may control the session (Stop,
+// Allow/Deny, End and, from trail B2, prompts): On, or why not. Sent on
+// host/register and host/state/report (entire-api's Appendix B1); an older
+// server ignores it.
+type HostControl struct {
+	On     bool   `json:"on"`
+	Reason string `json:"reason,omitempty"` // a Control* reason; "" when On
+}
+
+// Why the page may not control the session.
+const (
+	ControlBypass         = "bypass"           // the agent runs without asking
+	ControlWaitingForMode = "waiting_for_mode" // no turn has reported a mode yet
+	ControlUnknownMode    = "unknown_mode"     // a mode the page doesn't act in
+	ControlNotSupported   = "not_supported"    // the host can't take the page's commands (yet)
+)
 
 // HostSubagent is a running subagent in host/state/report.
 type HostSubagent struct {
@@ -206,7 +232,8 @@ type HostFailure struct {
 
 // HostState is host/state/report's body: the whole state, sent on every
 // change. TurnID nil is no turn (null); PermissionMode "" keeps the stored
-// one; LastError nil clears it (null); Agent nil keeps the stored one.
+// one; LastError nil clears it (null); Agent nil keeps the stored one;
+// Control nil keeps the stored one (a trail-B host always sends it).
 type HostState struct {
 	HostID            string         `json:"host_id"`
 	Phase             string         `json:"phase"` // active, idle, ended
@@ -217,6 +244,7 @@ type HostState struct {
 	BackgroundTasks   []HostTask     `json:"background_tasks"`
 	LastError         *HostFailure   `json:"last_error"`
 	Agent             *HostAgent     `json:"agent,omitempty"`
+	Control           *HostControl   `json:"control,omitempty"`
 }
 
 // HostEvent is one control event a host appends; Key makes a retry add it
@@ -267,6 +295,71 @@ type PermissionResolve struct {
 	Expired  string `json:"expired,omitempty"`
 }
 
+// A page command's kind (host/commands/claim).
+const (
+	CommandDecision = "decision" // {request_id, decision}
+	CommandStop     = "stop"     // {turn_id} or {prompt_seq} (StopBody)
+	CommandEnd      = "end"      // {}
+)
+
+// HostCommand is one command the session's page sent. AgeMS is how long
+// ago the server took it (milliseconds, by the server's clock): a host
+// doesn't apply a Stop or Allow/Deny that waited too long, and reports it
+// (EventCommandExpired).
+type HostCommand struct {
+	Seq   int64           `json:"seq"`
+	Kind  string          `json:"kind"`
+	Body  json.RawMessage `json:"body"`
+	AgeMS int64           `json:"age_ms"`
+}
+
+// EventCommandExpired is the host's report (a host/events kind) of a page
+// command it won't apply, {seq, why}: CommandLate, it waited too long.
+const (
+	EventCommandExpired = "command.expired"
+	CommandLate         = "late"
+)
+
+// HostCommands is host/commands/claim's answer: the waiting commands after the
+// poll's after (each repeated until the cursor passes it), and Cursor, the
+// next poll's after.
+type HostCommands struct {
+	Cursor int64 `json:"cursor"`
+	// Claimed are the page's prompts this host claimed and hasn't reported
+	// (trail B2): listed on every answer until a prompt.* report of the
+	// seq; the host writes each once.
+	Claimed  []HostPrompt  `json:"claimed"`
+	Commands []HostCommand `json:"commands"`
+}
+
+// HostPrompt is a page prompt the host claimed.
+type HostPrompt struct {
+	Seq  int64  `json:"seq"`
+	Text string `json:"text"`
+}
+
+// StopBody is a stop command's body: the running turn's id (B1), or a page
+// prompt's seq (B2: the turn that took it in), exactly one.
+type StopBody struct {
+	TurnID    string `json:"turn_id,omitempty"`
+	PromptSeq int64  `json:"prompt_seq,omitempty"`
+}
+
+// The host's prompt reports (host/events kinds) and why a prompt it
+// claimed was cancelled.
+const (
+	EventPromptSent      = "prompt.sent"      // {seq}
+	EventPromptRead      = "prompt.read"      // {seq, turn_id}
+	EventPromptCancelled = "prompt.cancelled" // {seq, why}
+
+	PromptWriteFailed = "write_failed"
+	PromptRefused     = "refused"
+	PromptWebOff      = "web_off"
+	PromptBypass      = "bypass"
+	PromptExit        = "exit"
+	PromptStopped     = "stopped" // the page's Stop of a prompt not written yet
+)
+
 // RegisterHost makes r.HostID session sessionID's host. A server without
 // the console routes is ErrConsoleUnsupported; one whose cell doesn't hold
 // the repo, after a target refresh, ErrRepoElsewhere; another host online
@@ -284,7 +377,7 @@ func (c *Client) RegisterHost(ctx context.Context, sessionID string, r HostRegis
 
 // Heartbeat tells the server host hostID still runs session sessionID.
 func (c *Client) Heartbeat(ctx context.Context, sessionID, hostID string) error {
-	return wrapHost("heartbeat", c.hostPost(ctx, sessionID, routeHeartbeat, map[string]string{"host_id": hostID}, nil))
+	return wrapHost("heartbeat", c.hostPost(ctx, sessionID, routeHeartbeat, map[string]string{hostIDField: hostID}, nil))
 }
 
 // PostHostState sends the host's whole state.
@@ -340,6 +433,36 @@ func (c *Client) ResolvePermission(ctx context.Context, sessionID, hostID, reque
 	return c.permission(ctx, sessionID, "permissions/"+url.PathEscape(requestID)+"/resolve", "resolve permission "+requestID, body)
 }
 
+// PollCommands long-polls session sessionID's page commands for host
+// hostID (POST host/commands/claim): after the last answer's Cursor
+// (hasAfter false on the host's first poll: the server starts at its
+// stored cursor), waiting up to wait (whole seconds, at most 20). Its
+// budget is wait plus the host calls' own. A server without
+// host/commands/claim (404 without a console code, or 405) is
+// ErrConsoleUnsupported; a cell that doesn't hold the repo, after the
+// target's refresh, ErrRepoElsewhere, which is not that.
+func (c *Client) PollCommands(ctx context.Context, sessionID, hostID string, after int64, hasAfter bool, wait time.Duration) (HostCommands, error) {
+	body := struct {
+		HostID string `json:"host_id"`
+		After  *int64 `json:"after,omitempty"`
+		Wait   int    `json:"wait"`
+	}{HostID: hostID, Wait: int(wait / time.Second)}
+	if hasAfter {
+		body.After = &after
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return HostCommands{}, fmt.Errorf("encode the poll: %w", err)
+	}
+	var out HostCommands
+	err = c.hostSend(ctx, sessionID, hostCallSpec{http.MethodPost, "commands/claim", payload, wait + hostCallBudget, maxCommandsAnswer}, &out)
+	if he, ok := errors.AsType[*HostError](err); ok && !errors.Is(err, ErrRepoElsewhere) &&
+		(codeless404(he.StatusCode, response{code: he.Code}) || he.StatusCode == http.StatusMethodNotAllowed) {
+		return out, fmt.Errorf("poll the console's commands: %w (%w)", ErrConsoleUnsupported, err)
+	}
+	return out, wrapHost("poll the console's commands", err)
+}
+
 func (c *Client) permission(ctx context.Context, sessionID, route, what string, body any) (string, error) {
 	var out struct {
 		State string `json:"state"`
@@ -375,11 +498,12 @@ func (c *Client) ProbeToken(ctx context.Context, sessionID, hostID, token string
 			return err
 		}
 	}
-	payload, err := json.Marshal(map[string]string{"host_id": hostID})
+	payload, err := json.Marshal(map[string]string{hostIDField: hostID})
 	if err != nil {
 		return fmt.Errorf("encode the probe: %w", err)
 	}
-	status, data, after, err := c.hostDo(ctx, apiURL, group, token, sessionID, routeHeartbeat, payload)
+	status, data, after, err := c.hostDo(ctx, apiURL, group, token, sessionID,
+		hostCallSpec{http.MethodPost, routeHeartbeat, payload, hostCallBudget, maxHostAnswer})
 	switch {
 	case err != nil:
 		return err
@@ -391,6 +515,15 @@ func (c *Client) ProbeToken(ctx context.Context, sessionID, hostID, token string
 	return nil
 }
 
+// hostCallSpec is one host call's request: its method and route, its body (nil: none), its time budget and the
+// most answer it reads.
+type hostCallSpec struct {
+	method, route string
+	payload       []byte
+	budget        time.Duration
+	limit         int
+}
+
 // hostPost POSTs body to the host route of session sessionID, under the
 // repo's group id, and decodes a 2xx answer into out (nil ignores it).
 func (c *Client) hostPost(ctx context.Context, sessionID, route string, body, out any) error {
@@ -398,12 +531,18 @@ func (c *Client) hostPost(ctx context.Context, sessionID, route string, body, ou
 	if err != nil {
 		return fmt.Errorf("encode request: %w", err)
 	}
+	return c.hostSend(ctx, sessionID, hostCallSpec{http.MethodPost, route, payload, hostCallBudget, maxHostAnswer}, out)
+}
+
+// hostSend sends one host call, under the repo's group id, and decodes a
+// 2xx answer into out (nil ignores it), with hostCall's rules.
+func (c *Client) hostSend(ctx context.Context, sessionID string, spec hostCallSpec, out any) error {
 	group, err := c.repoGroup(ctx)
 	if err != nil {
 		return err
 	}
 	data, err := c.hostCall(ctx, func(apiURL, _, token string) (int, []byte, time.Duration, error) {
-		return c.hostDo(ctx, apiURL, group, token, sessionID, route, payload)
+		return c.hostDo(ctx, apiURL, group, token, sessionID, spec)
 	})
 	if err != nil || out == nil || len(bytes.TrimSpace(data)) == 0 {
 		return err
@@ -471,7 +610,8 @@ const repoGroupPrefix = "repo_"
 // entire-api's v1 surface: the repo's metadata isn't on v0 with the
 // stream's routes.
 func (c *Client) metaDo(ctx context.Context, apiURL, repoID, token string) (int, []byte, time.Duration, error) {
-	return c.doRequest(ctx, http.MethodGet, strings.TrimRight(apiURL, "/")+"/api/v1/repos/"+url.PathEscape(repoID), token, nil)
+	return c.doRequest(ctx, strings.TrimRight(apiURL, "/")+"/api/v1/repos/"+url.PathEscape(repoID), token,
+		hostCallSpec{method: http.MethodGet, budget: hostCallBudget, limit: maxHostAnswer})
 }
 
 // hostCall sends one call with send, given the target and a token, and
@@ -528,30 +668,30 @@ func (c *Client) hostCall(ctx context.Context, send func(apiURL, repoID, token s
 	}
 }
 
-// hostDo sends one POST to host route route (its path under host/, any
-// ID in it already escaped) of session sessionID, the repo being group
-// (its repo_ group id).
-func (c *Client) hostDo(ctx context.Context, apiURL, group, token, sessionID, route string, payload []byte) (int, []byte, time.Duration, error) {
+// hostDo sends one host call of session sessionID, the repo being group
+// (its repo_ group id); spec.route is its path under host/, any ID in it
+// already escaped.
+func (c *Client) hostDo(ctx context.Context, apiURL, group, token, sessionID string, spec hostCallSpec) (int, []byte, time.Duration, error) {
 	u := strings.TrimRight(apiURL, "/") + "/api/v1/repos/" + url.PathEscape(group) +
-		"/stream/sessions/" + url.PathEscape(sessionID) + "/host/" + route
-	return c.doRequest(ctx, http.MethodPost, u, token, payload)
+		"/stream/sessions/" + url.PathEscape(sessionID) + "/host/" + spec.route
+	return c.doRequest(ctx, u, token, spec)
 }
 
-// doRequest sends one request of the host calls (payload nil: no body) and
-// returns its status, body (at most maxHostAnswer bytes) and Retry-After.
-func (c *Client) doRequest(ctx context.Context, method, u, token string, payload []byte) (int, []byte, time.Duration, error) {
-	ctx, cancel := context.WithTimeout(ctx, hostCallBudget)
+// doRequest sends spec's request to u (spec.route unused) and returns its
+// status, body (at most spec.limit bytes) and Retry-After.
+func (c *Client) doRequest(ctx context.Context, u, token string, spec hostCallSpec) (int, []byte, time.Duration, error) {
+	ctx, cancel := context.WithTimeout(ctx, spec.budget)
 	defer cancel()
 	var body io.Reader
-	if payload != nil {
-		body = bytes.NewReader(payload)
+	if spec.payload != nil {
+		body = bytes.NewReader(spec.payload)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, body)
+	req, err := http.NewRequestWithContext(ctx, spec.method, u, body)
 	if err != nil {
 		return 0, nil, 0, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	if payload != nil {
+	if spec.payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
@@ -560,12 +700,12 @@ func (c *Client) doRequest(ctx context.Context, method, u, token string, payload
 		return 0, nil, 0, fmt.Errorf("send request: %w", err)
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, maxHostAnswer+1))
+	data, err := io.ReadAll(io.LimitReader(res.Body, int64(spec.limit)+1))
 	if err != nil {
 		return 0, nil, 0, fmt.Errorf("read answer (%d): %w", res.StatusCode, err)
 	}
-	if len(data) > maxHostAnswer {
-		return 0, nil, 0, fmt.Errorf("%w (%d): over %d bytes", errAnswerTooLarge, res.StatusCode, maxHostAnswer)
+	if len(data) > spec.limit {
+		return 0, nil, 0, fmt.Errorf("%w (%d): over %d bytes", errAnswerTooLarge, res.StatusCode, spec.limit)
 	}
 	var after time.Duration
 	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {
