@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Unab3bRJKCSCreZ6o2CBXe",
+  "agent_id": "af93cadddbc6ef440",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review Task 8 e2e test",
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 67931,
+    "cache_read_tokens": 230922,
+    "output_tokens": 3025,
+    "api_call_count": 4
+  },
+  "started_at": "2026-12-09T19:17:17.877147-08:00",
+  "completed_at": "2026-12-09T19:17:55.364495-08:00"
+}
