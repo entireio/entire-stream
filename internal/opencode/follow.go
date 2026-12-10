@@ -273,6 +273,8 @@ func due(t *tracked, now time.Time, changed bool) bool {
 		return true
 	case isActive(t, now):
 		return changed
+	case t.failed:
+		return changed // retried on the next change, not on a poll
 	case !t.final:
 		return true // its final export, since it was last active
 	case t.calling || t.unfinished: // stuck
@@ -292,7 +294,9 @@ func wake(t *tracked, now time.Time) bool {
 }
 
 // exported notes subagent t's export at now: its final one when it is no
-// longer active, the time of it when it is stuck.
+// longer active, the time of it when it is stuck. It must be called after
+// the export's changes are taken (activeUntil, changedAt updated), or an
+// export that changed something would count as the final one.
 func exported(t *tracked, now time.Time) {
 	if isActive(t, now) {
 		t.final = false

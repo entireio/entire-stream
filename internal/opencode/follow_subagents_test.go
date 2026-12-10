@@ -26,6 +26,9 @@ func TestSubagentActivity(t *testing.T) {
 	stuck := func(slow time.Duration) func(*tracked) {
 		return func(c *tracked) { c.calling, c.changedAt, c.slowAt = true, ago(6*time.Minute), ago(slow) }
 	}
+	stuckWorking := func(slow time.Duration) func(*tracked) {
+		return func(c *tracked) { c.unfinished, c.changedAt, c.slowAt = true, ago(6*time.Minute), ago(slow) }
+	}
 	for _, tt := range []struct {
 		name          string
 		c             *tracked
@@ -44,7 +47,15 @@ func TestSubagentActivity(t *testing.T) {
 		{"stuck, no change after a minute", child(stuck(61 * time.Second)), false, false, false},
 		{"done, a change", child(nil), true, false, false},
 		{"done, not final-exported", child(func(c *tracked) { c.final = false }), false, true, true},
-		{"done, its export failed", child(func(c *tracked) { c.final, c.failed = false, true }), false, true, false},
+		{"done, its export failed", child(func(c *tracked) { c.final, c.failed = false, true }), false, false, false},
+		{"failed, not final-exported, a change", child(func(c *tracked) { c.final, c.failed = false, true }), true, true, false},
+		{"failed after its final export, a change", child(func(c *tracked) { c.failed = true }), true, true, false},
+		{"failed after its final export, no change", child(func(c *tracked) { c.failed = true }), false, false, false},
+		{"stuck working, a change within a minute", child(stuckWorking(30 * time.Second)), true, false, false},
+		{"stuck working, a change after a minute", child(stuckWorking(61 * time.Second)), true, true, false},
+		{"exactly stuckAfter, calling, a change", child(func(c *tracked) { c.calling, c.changedAt, c.slowAt = true, ago(stuckAfter), ago(30*time.Second) }), true, false, false},
+		{"exactly stuckEvery since slowAt, a change", child(stuck(stuckEvery)), true, true, false},
+		{"at the end of its window", child(func(c *tracked) { c.activeUntil = now }), false, false, false},
 	} {
 		if got := due(tt.c, now, tt.changed); got != tt.wantDue {
 			t.Errorf("%s: due = %v, want %v", tt.name, got, tt.wantDue)
@@ -66,6 +77,10 @@ func TestSubagentActivity(t *testing.T) {
 	c = child(func(c *tracked) { stuck(time.Hour)(c); c.final = false })
 	if exported(c, now); !c.final || !c.slowAt.Equal(now) {
 		t.Errorf("a stuck subagent's export: final %v, slowAt %v; want final, now", c.final, c.slowAt)
+	}
+	c = child(func(c *tracked) { stuckWorking(time.Hour)(c); c.final = false })
+	if exported(c, now); !c.final || !c.slowAt.Equal(now) {
+		t.Errorf("a stuck working subagent's export: final %v, slowAt %v; want final, now", c.final, c.slowAt)
 	}
 	c = child(func(c *tracked) { c.final = false })
 	if exported(c, now); !c.final || !c.slowAt.Equal(ago(time.Hour)) {
