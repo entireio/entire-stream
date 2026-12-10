@@ -145,8 +145,7 @@ func runOwn(ctx context.Context, o claudeOptions, own agentrun.Own, errout io.Wr
 	// Claude's /clear moves its window on to another session: this one then
 	// ends, as it does when Claude quits.
 	still := func() bool {
-		rec, ok, err := agent.ReadWindowRecord(home, own.AgentPID)
-		return err != nil || !ok || rec.SessionID == "" || rec.SessionID == own.SessionID
+		return checkWindow(home, own) == nil
 	}
 	err = agentrun.FollowOwn(ctx, own, status, logPath, still, func(ctx context.Context, end <-chan struct{}) error {
 		if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {

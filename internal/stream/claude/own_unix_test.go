@@ -414,27 +414,36 @@ func TestClaudeHandOffSetByHandIsChecked(t *testing.T) {
 
 // Claude's /clear moves the window on to another session (its record names
 // it): the stream of this one closes while Claude runs on.
-func TestClaudeClearClosesTheStream(t *testing.T) {
-	e := newOwnEnv(t)
-	w := openClaudeWindow(t)
-	if out, code := w.result(t); code != "0" {
-		t.Fatalf("exit %s, printed %q", code, out)
-	}
-	streamtest.WaitFor(t, "the transcript so far", func() bool { return len(e.in.Events(ownID)) >= 4 })
-	record := filepath.Join(e.home, "sessions", strconv.Itoa(w.cmd.Process.Pid)+".json")
-	if err := os.WriteFile(record, []byte(interactiveRecord("0d0d0d0d-0000-4000-8000-000000000000")), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	streamtest.WaitFor(t, "the session's close", func() bool {
-		got := e.in.Stored(ownID)
-		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
-	})
-	streamtest.WaitFor(t, "the background run to end", func() bool {
-		_, streamed := agentrun.StreamedBy(e.dir, ownID)
-		return !streamed
-	})
-	if !strings.Contains(streamtest.StatusLogs(t, e.dir), "moved on to another session: closing this one") {
-		t.Errorf("status log:\n%s", streamtest.StatusLogs(t, e.dir))
+func TestClaudeWindowStopsAuthorizingStream(t *testing.T) {
+	for name, nextRecord := range map[string]string{
+		"cleared":           interactiveRecord("0d0d0d0d-0000-4000-8000-000000000000"),
+		"unreadable record": "{",
+		"no session":        interactiveRecord(""),
+		"unattended":        `{"sessionId":"` + ownID + `","kind":"bg","entrypoint":"cli"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newOwnEnv(t)
+			w := openClaudeWindow(t)
+			if out, code := w.result(t); code != "0" {
+				t.Fatalf("exit %s, printed %q", code, out)
+			}
+			streamtest.WaitFor(t, "the transcript so far", func() bool { return len(e.in.Events(ownID)) >= 4 })
+			record := filepath.Join(e.home, "sessions", strconv.Itoa(w.cmd.Process.Pid)+".json")
+			if err := os.WriteFile(record, []byte(nextRecord), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			streamtest.WaitFor(t, "the session's close", func() bool {
+				got := e.in.Stored(ownID)
+				return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
+			})
+			streamtest.WaitFor(t, "the background run to end", func() bool {
+				_, streamed := agentrun.StreamedBy(e.dir, ownID)
+				return !streamed
+			})
+			if !strings.Contains(streamtest.StatusLogs(t, e.dir), "moved on to another session: closing this one") {
+				t.Errorf("status log:\n%s", streamtest.StatusLogs(t, e.dir))
+			}
+		})
 	}
 }
 
