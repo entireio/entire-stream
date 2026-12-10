@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01P5hcUCG3AVtjPAqnqpzJB1",
+  "agent_id": "a4f67a887ebae28f5",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review Codex subagents plan",
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 149835,
+    "cache_read_tokens": 2119650,
+    "output_tokens": 24982,
+    "api_call_count": 19
+  },
+  "started_at": "2026-12-10T15:02:49.239856-08:00",
+  "completed_at": "2026-12-10T15:06:49.005673-08:00"
+}
