@@ -470,7 +470,10 @@ module version this binary was built with, from `runtime/debug.ReadBuildInfo`:
 `sessionsource/6 cli@v0.11.6=>/path/to/cli` (so a binary built from another
 local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
-bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`.
+bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`;
+a change an agent package makes to what its adapter reads bumps that agent's
+`Transcript.FormatTag` instead (Claude's `claude/2`, Pi's `pi/2`), so only
+that agent's streams start again.
 
 ### Size caps
 
@@ -815,7 +818,29 @@ so a session is found and checked without hooks.
   seen, so they end with the root), flushes them concurrently within
   `Config.FinalFlush` (default 5 s) and stops them. Cancelling `ctx` only
   stops every stream: it stays open for a resume. A nil `end` never closes.
-- Adapter: `transcript.NewClaudeAdapter()`; `Agent` is `"Claude Code"`
+- Adapter: `claude.NewAdapter()`, the CLI's `transcript.NewClaudeAdapter()`
+  with one change (`queued.go`): a prompt the user typed while Claude was
+  mid-turn is a user message where Claude took it. Claude Code (2.1.295 on)
+  absorbs such a prompt into the running turn and writes no user entry for
+  it, only an attachment line after the tool result it reached Claude with:
+  `{"type":"attachment","uuid":…,"timestamp":…,"attachment":{"type":
+  "queued_command","prompt":…,"commandMode":"prompt",…}}` (between
+  `queue-operation` `enqueue` and `remove`, reason `absorbed_mid_turn`).
+  The CLI's adapter drops attachments, so the page showed the answer with
+  no prompt before it. The adapter reads that line as the user entry
+  `{"type":"user","uuid":…,"timestamp":…,"message":{"role":"user",
+  "content":<prompt>}}` (still one line, so the line-derived keys after it
+  don't change; the time is when the prompt was typed). A prompt of
+  content blocks (pasted text) keeps only its text and image blocks, so it
+  can't add, say, a tool result to another tool call; one with none left
+  is dropped as before. A `queued_command`
+  of another `commandMode` (a task notification, which no one typed) is
+  still dropped; a prompt Claude takes as its own turn is a user entry
+  already. `claude.Export` makes the same change to a whole transcript, so
+  `stream-replay --check` compares the snapshot with `transcript.Convert`
+  of it. The stream format's tag is `claude/2`: a stream recorded before
+  (untagged) starts again once from seq 1 rather than resume with its
+  later events renumbered. `Agent` is `"Claude Code"`
   (`claude.AgentName`), `CWD` the checkout root.
 - Edits: the root and each subagent get the same `Transcript.Edits`
   (`files.edited`, above): Claude's edit tools, the checkout root as given

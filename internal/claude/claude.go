@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/entireio/cli/transcript"
-
 	"github.com/entireio/entire-stream/internal/sessionsource"
 	"github.com/entireio/entire-stream/internal/trigger"
 )
@@ -325,9 +323,10 @@ func (f *follower) start(t *tracked) {
 		SessionID:  t.id,
 		Agent:      AgentName,
 		CWD:        f.cfg.Repo,
-		NewAdapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() },
+		NewAdapter: NewAdapter,
 		Open:       func() (*os.File, error) { return st.openRead(name) },
 		Edits:      f.edits,
+		FormatTag:  formatQueued,
 	}
 	if t.child {
 		tr.ParentSessionID = f.root.id

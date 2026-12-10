@@ -44,6 +44,7 @@ import (
 
 	"github.com/entireio/cli/transcript"
 
+	"github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/opencode"
@@ -62,7 +63,9 @@ type agent struct {
 }
 
 var agents = map[string]agent{
-	"claude": {name: "Claude Code", label: "claude-code", adapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() }},
+	// A Claude transcript is read as entire stream claude reads it: a prompt
+	// Claude took mid-turn (a queued_command attachment) is a user message.
+	"claude": {name: "Claude Code", label: "claude-code", adapter: claude.NewAdapter, export: claude.Export},
 	"pi":     {name: "Pi", label: "pi", adapter: func() sessionsource.Adapter { return transcript.NewPiAdapter() }},
 	"droid":  {name: "Factory AI Droid", label: "factoryai-droid", adapter: func() sessionsource.Adapter { return transcript.NewDroidAdapter() }},
 	"cursor": {name: "Cursor", label: "cursor", adapter: func() sessionsource.Adapter { return transcript.NewCursorAdapter() }},
