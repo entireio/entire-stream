@@ -1,0 +1,83 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9EM3S4JSCM46F0ZN3QQJKBH",
+  "strategy": "manual-commit",
+  "branch": "peyton/console-core",
+  "checkpoints_count": 5,
+  "files_touched": [
+    "docs/stream-architecture.md",
+    "internal/archtest/imports_test.go",
+    "internal/stream/agentrun/credentials_test.go",
+    "internal/stream/agentrun/list.go",
+    "internal/stream/agentrun/runlog.go",
+    "internal/stream/agentrun/runlog_test.go",
+    "internal/stream/agentrun/status.go",
+    "internal/stream/agentrun/status_test.go",
+    "internal/stream/agentrun/stream.go",
+    "internal/stream/console/agentproc_start_unix.go",
+    "internal/stream/console/agentproc_unix.go",
+    "internal/stream/console/callqueue.go",
+    "internal/stream/console/driver.go",
+    "internal/stream/console/failures.go",
+    "internal/stream/console/failures_test.go",
+    "internal/stream/console/fifo.go",
+    "internal/stream/console/handshake.go",
+    "internal/stream/console/host.go",
+    "internal/stream/console/host_test.go",
+    "internal/stream/console/hostproc_unix.go",
+    "internal/stream/console/hoststate.go",
+    "internal/stream/console/hoststate_test.go",
+    "internal/stream/console/msglist.go",
+    "internal/stream/console/peer_darwin.go",
+    "internal/stream/console/peer_linux.go",
+    "internal/stream/console/peer_other.go",
+    "internal/stream/console/peer_unix.go",
+    "internal/stream/console/peer_unix_test.go",
+    "internal/stream/console/platform_windows.go",
+    "internal/stream/console/process_unix.go",
+    "internal/stream/console/registry.go",
+    "internal/stream/console/registry_test.go",
+    "internal/stream/console/run.go",
+    "internal/stream/console/rundir.go",
+    "internal/stream/console/rundir_unix.go",
+    "internal/stream/console/rundir_unix_test.go",
+    "internal/stream/console/server.go",
+    "internal/stream/console/server_test.go",
+    "internal/stream/console/server_unix_test.go",
+    "internal/stream/console/shutdown_test.go",
+    "internal/stream/console/shutdown_unix_test.go",
+    "internal/stream/console/socketlock_unix.go",
+    "internal/stream/console/supported.go",
+    "internal/stream/console/supported_test.go",
+    "internal/stream/console/wire.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 518247,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 9415935,
+    "output_tokens": 49236,
+    "api_call_count": 80
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 1,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
