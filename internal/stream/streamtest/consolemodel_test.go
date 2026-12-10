@@ -318,7 +318,7 @@ type pageClient struct {
 
 // send makes one call; safe from any goroutine (no t.Fatal).
 func (c pageClient) send(method, path, body string) (int, string, error) {
-	req, err := http.NewRequestWithContext(c.t.Context(), method, c.url+"/api/v0/repos/"+RepoGroupID+"/stream/sessions/"+modelSessionID+"/"+path, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(c.t.Context(), method, c.url+"/api/v1/repos/"+RepoGroupID+"/stream/sessions/"+modelSessionID+"/"+path, strings.NewReader(body))
 	if err != nil {
 		return 0, "", err
 	}
