@@ -1284,11 +1284,17 @@ Everything else comes from the environment:
   `entire` are run from `PATH`; `list` runs nothing of Codex or OpenCode
   (OpenCode's rows come from the session logs).
 - Codex's home is `$CODEX_HOME`, else `~/.codex`. Entire's dispatcher
-  passes a plugin only an allowlist of variables (`PATH`, `HOME`, `TERM`,
-  locale, proxies, `ENTIRE_*`, …): `CODEX_HOME`, `OPENAI_API_KEY`,
-  `CODEX_*`, `EDITOR` and the like don't reach `entire stream codex`'s
-  codex unless `ENTIRE_PLUGIN_ENV` forwards them (for
-  example `ENTIRE_PLUGIN_ENV='CODEX_*,OPENAI_API_KEY,EDITOR'`; follow-up 93).
+  passes a plugin an allowlist of variables (`PATH`, `HOME`, `TERM`,
+  locale, proxies, `ENTIRE_*`, and since `cli/1913` the exact agent
+  session-ID, marker and session-directory variables such as `CODEX_HOME`,
+  `CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `FACTORY_HOME_OVERRIDE`,
+  `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`,
+  `PI_SESSION_ID`, and `CURSOR_CONVERSATION_ID`): credentials and other
+  variables (`OPENAI_API_KEY`, `EDITOR`, etc.) still need `ENTIRE_PLUGIN_ENV`
+  to reach a launched agent (for example
+  `ENTIRE_PLUGIN_ENV='OPENAI_API_KEY,EDITOR'`; follow-up 93). On an older
+  Entire CLI before `cli/1913`, the session-directory and session-ID
+  variables also require `ENTIRE_PLUGIN_ENV`.
 - Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
   dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
@@ -1380,9 +1386,11 @@ and cloud sessions, and long-running sessions).
   dispatches to the agent package's `Attach`.
 - With no reference, it checks the caller's session environment variables
   (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`,
-  `PI_SESSION_ID`, `CURSOR_CONVERSATION_ID`); if exactly one is set, it
-  attaches to that session, otherwise it fails and asks for an explicit
-  `<agent>:<session-id>`.
+  `PI_SESSION_ID`, `CURSOR_CONVERSATION_ID`, forwarded by Entire CLI's
+  plugin allowlist since `cli/1913`); if exactly one is set, it attaches to
+  that session, otherwise (including on an older Entire CLI that doesn't
+  forward them) it fails and asks for an explicit `<agent>:<session-id>` or
+  an updated CLI.
 - With `--detach`, it starts a detached copy of `entire stream attach`
   (`agentrun.DetachAttach`), waits up to 60 s for `StartStreaming` to claim
   the session and return the live link on stdout, prints the live link and
