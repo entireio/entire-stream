@@ -857,7 +857,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it (codex, opencode, pi, cursor, droid the same)
 entire stream claude:<session-id> [--context NAME] [-- claude-args…]  start streaming a listed session (codex:, opencode:, pi:, cursor:, droid: too)
-entire stream attach [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent
+entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent
 entire stream list [--unstreamed]                          sessions streamed from this checkout, as claude:<id>, codex:<id>, … (--unstreamed: those never streamed instead)
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
@@ -1369,11 +1369,11 @@ win.
 
 ### `entire stream attach`
 
-`entire stream attach [--context NAME] [<agent>:<session-id>]` streams an
-already-running Claude, Codex, OpenCode, Pi, Droid or Cursor session in this
-checkout without launching or controlling its agent (so it works for
-sessions started outside `entire stream`, desktop apps, console and cloud
-sessions, and long-running sessions).
+`entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]`
+streams an already-running Claude, Codex, OpenCode, Pi, Droid or Cursor
+session in this checkout without launching or controlling its agent (so it
+works for sessions started outside `entire stream`, desktop apps, console
+and cloud sessions, and long-running sessions).
 
 - With `<agent>:<session-id>` (from `entire stream list --unstreamed` or
   `entire stream list`), it validates the reference via `parseRef` and
@@ -1383,15 +1383,22 @@ sessions, and long-running sessions).
   `PI_SESSION_ID`, `CURSOR_CONVERSATION_ID`); if exactly one is set, it
   attaches to that session, otherwise it fails and asks for an explicit
   `<agent>:<session-id>`.
-- It locates the session in this checkout, claims the session's stream lock
-  via `agentrun.StartStreaming` (refusing already-streamed sessions with
-  `*agentrun.SessionStreamedError`), prints the live link to stdout, and
-  follows the transcript in the foreground (`agentrun.Attach`, `end == nil`)
-  through the same pipeline and built-in redaction rules as a launched run.
-- `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` stops following and exits
-  without closing the stream on the server (the agent may still be running);
-  attaching again resumes from the last acked event with no lost or
-  duplicated events.
+- With `--detach`, it starts a detached copy of `entire stream attach`
+  (`agentrun.DetachAttach`), waits up to 60 s for `StartStreaming` to claim
+  the session and return the live link on stdout, prints the live link and
+  `kill <pid>` stop hint, and exits 0 immediately so an agent asked in chat
+  ("stream this to Entire") can return the link and continue the session.
+  The detached worker ignores `SIGHUP` and stops cleanly on `SIGTERM`.
+- Without `--detach`, it locates the session in this checkout, claims the
+  session's stream lock via `agentrun.StartStreaming` (refusing
+  already-streamed sessions with `*agentrun.SessionStreamedError`), prints
+  the live link to stdout, and follows the transcript in the foreground
+  (`agentrun.Attach`, `end == nil`) through the same pipeline and built-in
+  redaction rules as a launched run.
+- `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` (foreground) stops following
+  and exits without closing the stream on the server (the agent may still
+  be running); attaching again resumes from the last acked event with no
+  lost or duplicated events.
 
 ### `entire stream list`
 

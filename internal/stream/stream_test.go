@@ -65,7 +65,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"pi -h":          {run("pi", "-h"), []string{piUsage, "--continue", logs}, streaming},
 		"codex -h":       {run("codex", "-h"), []string{codexUsage, "resume <session-id>", "resume --last", "saves in its home", logs}, streaming},
 		"opencode -h":    {run("opencode", "-h"), []string{openCodeUsage, "-- --session <session-id>", "-- --continue", ".entire/tmp/opencode/", "Log: .entire/tmp/logs/opencode-"}, streaming},
-		"attach -h":      {run(attachCmd, "-h"), []string{attachUsage, "CLAUDE_CODE_SESSION_ID", "entire stream list --unstreamed"}, streaming},
+		"attach -h":      {run(attachCmd, "-h"), []string{attachUsage, "CLAUDE_CODE_SESSION_ID", "entire stream list --unstreamed", "--detach"}, strings.Fields(contextFlag + " detach")},
 		"list -h":        {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "codex:<session-id>", "opencode:<session-id>", liveArg}, strings.Fields(contextFlag + " json live touching unstreamed")},
 		"version -h":     {run("version", "-h"), []string{versionUsage, logs}, nil},
 		"agent-guide -h": {run(agentGuideCmd, "-h"), []string{"entire stream agent-guide", "Writes nothing"}, nil},

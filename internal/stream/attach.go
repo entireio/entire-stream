@@ -20,7 +20,7 @@ import (
 
 const (
 	attachCmd   = "attach"
-	attachUsage = "entire stream attach [--context NAME] [<agent>:<session-id>]"
+	attachUsage = "entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]"
 )
 
 // attachAbout describes `entire stream attach` in its -h.
@@ -34,13 +34,15 @@ uses the caller's session environment variable when one is set
 (CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, OPENCODE_SESSION_ID,
 PI_SESSION_ID or CURSOR_CONVERSATION_ID).
 
-Press Ctrl-C to stop streaming without closing the session; attach again
-to resume from the last acked event.
+With --detach, starts streaming in the background, prints the live link
+and PID, and returns immediately (useful from inside an agent session).
+Otherwise runs in the foreground; press Ctrl-C to stop streaming without
+closing the session, and attach again to resume from the last acked event.
 
 Examples:
   entire stream attach claude:<session-id>
   entire stream attach codex:<session-id>
-  entire stream attach
+  entire stream attach --detach
 `
 
 // callerSessionEnvs maps the session-ID environment variables agents set
@@ -79,8 +81,10 @@ func attachFromEnv() (agent, id string, err error) {
 // checkout without launching or controlling its agent.
 func runAttach(ctx context.Context, args []string, out, errout io.Writer) error {
 	var o agentrun.Options
+	var detach bool
 	flags := agentrun.NewFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.Define(flags)
+	flags.BoolVar(&detach, "detach", false, "run in the background, print the live link, and return")
 	pos, err := parseInterleaved(flags, args)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -103,20 +107,33 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 	default:
 		return fmt.Errorf("attach takes at most one <agent>:<session-id> reference, got %d", len(pos))
 	}
+	if detach && !agentrun.IsDetached() {
+		childArgs := []string{attachCmd}
+		if o.Context != "" {
+			childArgs = append(childArgs, "--context", o.Context)
+		}
+		childArgs = append(childArgs, agentName+":"+id)
+		return agentrun.DetachAttach(ctx, agentrun.DetachAttachConfig{Args: childArgs, Out: out})
+	}
+	var runErr error
 	switch agentName {
 	case claude.Name:
-		return claude.Attach(ctx, o, id, out, errout)
+		runErr = claude.Attach(ctx, o, id, out, errout)
 	case codex.Name:
-		return codex.Attach(ctx, o, id, out, errout)
+		runErr = codex.Attach(ctx, o, id, out, errout)
 	case opencode.Name:
-		return opencode.Attach(ctx, o, id, out, errout)
+		runErr = opencode.Attach(ctx, o, id, out, errout)
 	case pi.Name:
-		return pi.Attach(ctx, o, id, out, errout)
+		runErr = pi.Attach(ctx, o, id, out, errout)
 	case droid.Name:
-		return droid.Attach(ctx, o, id, out, errout)
+		runErr = droid.Attach(ctx, o, id, out, errout)
 	case cursor.Name:
-		return cursor.Attach(ctx, o, id, out, errout)
+		runErr = cursor.Attach(ctx, o, id, out, errout)
 	default:
-		return fmt.Errorf("unknown agent %q", agentName)
+		runErr = fmt.Errorf("unknown agent %q", agentName)
 	}
+	if runErr != nil && agentrun.IsDetached() && out != nil {
+		fmt.Fprintf(out, "error %s\n", strings.ReplaceAll(runErr.Error(), "\n", " "))
+	}
+	return runErr
 }

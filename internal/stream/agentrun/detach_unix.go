@@ -1,0 +1,21 @@
+//go:build unix
+
+package agentrun
+
+import (
+	"os/signal"
+	"syscall"
+)
+
+// detachedAttr puts a detached attach worker in its own session: out of the
+// caller's process group (no SIGINT from Ctrl-C, no SIGHUP when the shell
+// tool exits) and without a controlling terminal.
+func detachedAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{Setsid: true}
+}
+
+// ignoreDetachedSignals ignores SIGHUP (terminal/shell tool exit) and
+// SIGPIPE (the parent closes the stdout startup pipe after reading the link).
+func ignoreDetachedSignals() {
+	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
+}
