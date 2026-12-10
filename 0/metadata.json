@@ -1,0 +1,150 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9H102QR7NN003VGQZTW4MJH",
+  "session_id": "779121f8-5b8b-4c2d-98a0-534bb1823325",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-10T22:25:50.226022Z",
+  "branch": "peyton/codex-contract-login",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "3d3d448069ae",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 11255,
+    "cache_read_tokens": 4609041,
+    "output_tokens": 6875,
+    "api_call_count": 13
+  },
+  "session_token_usage": {
+    "input_tokens": 822,
+    "cache_creation_tokens": 1870670,
+    "cache_read_tokens": 97387333,
+    "output_tokens": 341171,
+    "api_call_count": 405,
+    "subagent_tokens": {
+      "input_tokens": 1394,
+      "cache_creation_tokens": 3924089,
+      "cache_read_tokens": 80667413,
+      "output_tokens": 497810,
+      "api_call_count": 691
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 20,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 2,
+      "credential_key": 0,
+      "credential_value": 4,
+      "credentialed_uri": 0,
+      "entropy": 14,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_01HJQvBwePigAgwbm383JU19",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:brainstorming"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "393cf10e7b45",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 419,
+        "end": 420,
+        "entry_ids": [
+          "c8d8b432-3cc8-436c-a975-ea8ad7247812"
+        ],
+        "tool_use_id": "toolu_01HJQvBwePigAgwbm383JU19"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01HJQvBwePigAgwbm383JU19"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:brainstorming",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01NyB2iBE6PACyxdAZq8eRL9",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:writing-plans"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "393cf10e7b45",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 1063,
+        "end": 1064,
+        "entry_ids": [
+          "7eb569e7-a8d5-4916-8ca1-88a4c65c5828"
+        ],
+        "tool_use_id": "toolu_01NyB2iBE6PACyxdAZq8eRL9"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01NyB2iBE6PACyxdAZq8eRL9"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:writing-plans",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_018kLECgr2rUeVpkcih3qjFn",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:subagent-driven-development"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "393cf10e7b45",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 1893,
+        "end": 1894,
+        "entry_ids": [
+          "91ce6157-43b6-4fc6-ad95-da0064c13ece"
+        ],
+        "tool_use_id": "toolu_018kLECgr2rUeVpkcih3qjFn"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_018kLECgr2rUeVpkcih3qjFn"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:subagent-driven-development",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 66
+  }
+}
