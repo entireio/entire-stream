@@ -30,7 +30,7 @@ Each file is one flow:
 - `as`: `owner` (default), `teammate` (pull and push on the repo, not the
   owner), `no_push` (pull only).
 - `request.path` is relative to
-  `/api/v0/repos/{repo_group_id}/stream/sessions/{session_id}/`, where
+  `/api/v1/repos/{repo_group_id}/stream/sessions/{session_id}/`, where
   `{repo_group_id}` is the repo's public id, `repo_` followed by its group
   ULID (a placement ULID is refused there: 400 `repo_group_id_required`).
 - A stream step, `{"stream": {"path": "console/events"}, "snapshot": {…}}`,
