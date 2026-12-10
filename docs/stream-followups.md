@@ -1372,12 +1372,17 @@ Edge cases, checks and tidying.
     whose `childSessionId` has no stream. Where: `opencode`
     (`subagents.go`, `subagentNaming`, told the follower's refusals).
 
-- **122. An OpenCode subagent whose export keeps failing.** _(OpenCode)_
-    What: back off, or give up after some failures, when a subagent's
-    export keeps failing (one deleted, say). Why: a failed subagent is
-    exported again on every change of the database while it is due, one
-    `opencode` run (about 0.4 s, at most 30 s) each time. Where: `opencode`
-    (`follow.go`, `due`).
+- **122. An OpenCode subagent whose export or start keeps failing.**
+    _(OpenCode)_ What: back off, or give up after some failures, when a
+    subagent's export or start keeps failing (one deleted, say), and bound
+    the closing summary's lines for subagents never started. Why: a failed
+    subagent is exported again on every change of the database while it is
+    due, and one never started (`unstarted`, its first export or its start
+    failed) every time its launcher is exported, one `opencode` run (about
+    0.4 s, at most 30 s) each time; and each never started gets its own
+    `NotStreaming` line at the end, so many can pass the 32 serious lines
+    `agentrun`'s `Status` keeps, crowding out other ones. Where: `opencode`
+    (`follow.go`, `due`, `follow` and `finish`).
 
 - **123. A resume exports every seeded OpenCode subagent at once.**
     _(OpenCode)_ What: export the subagents seeded from the child folder

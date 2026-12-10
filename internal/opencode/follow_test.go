@@ -264,7 +264,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 // once Follow's first look is done (it waits for a session or started
 // one): a change the test makes while that look's opencode runs would be
 // taken for the run's own (follow-up 106).
-func follow(t *testing.T, o *fakeOpenCode, s Session, st *fakeStarter) (end chan struct{}, done chan error) {
+func follow(t *testing.T, o *fakeOpenCode, s Session, st Starter) (end chan struct{}, done chan error) {
 	t.Helper()
 	end, done = make(chan struct{}), make(chan error, 1)
 	go func() { done <- Follow(t.Context(), o.cfg, s, st, end) }()

@@ -236,8 +236,9 @@ type follower struct {
 	children []*tracked          // the root's subagents followed, in the order found
 	child    map[string]*tracked // children by OpenCode session ID
 	skipped  map[string]bool     // subagents refused for good (said once)
-	// unstarted are the subagents named whose export or start failed and
-	// that have not started since, with why, for the closing summary.
+	// unstarted are the subagents named or seeded whose export or start
+	// failed and that have not started since, with why, for the closing
+	// summary.
 	unstarted map[string]string
 	looks     int // looks run, for tracked.looked
 
@@ -302,8 +303,10 @@ func isActive(t *tracked, now time.Time) bool {
 }
 
 // due is whether subagent t is exported by a look at now; changed: the
-// database changed, or the look is forced (the end's).
-func due(t *tracked, now time.Time, changed bool) bool {
+// database changed, or the look is forced (the end's); ending: the look is
+// the end's, which exports a stuck one whatever its last export's time, so
+// its last changes are not lost.
+func due(t *tracked, now time.Time, changed, ending bool) bool {
 	switch {
 	case t.again:
 		return true
@@ -314,7 +317,7 @@ func due(t *tracked, now time.Time, changed bool) bool {
 	case !t.final:
 		return true // its final export, since it was last active
 	case t.calling || t.unfinished: // stuck
-		return changed && now.Sub(t.slowAt) >= stuckEvery
+		return changed && (ending || now.Sub(t.slowAt) >= stuckEvery)
 	}
 	return false
 }
@@ -421,7 +424,7 @@ func (f *follower) look(force bool) {
 	// Each child once a look; children found meanwhile join as the list is
 	// walked.
 	for i := 0; i < len(f.children); i++ { //nolint:intrange // the list grows as it is walked
-		if c := f.children[i]; c.looked != f.looks && due(c, f.clock.Now(), force || changed) {
+		if c := f.children[i]; c.looked != f.looks && due(c, f.clock.Now(), force || changed, f.ending) {
 			f.exportTracked(c)
 		}
 	}
@@ -623,19 +626,20 @@ func (f *follower) follow(l *tracked, child string) {
 		return
 	}
 	if !f.startChild(t) {
-		if f.ctx.Err() == nil {
-			f.unstarted[child] = "it could not be started"
-		}
 		return
 	}
 	f.take(t, data, nil, false, before)
 }
 
-// startChild opens subagent t and adds it to the children; a failure is
-// said once.
+// startChild opens subagent t and adds it to the children. A failure is
+// said once as a retry (never as a stream that stopped, which a later start
+// could not undo) and noted for the closing summary (unstarted).
 func (f *follower) startChild(t *tracked) bool {
 	if err := f.open(t); err != nil {
-		f.reportOnce("Cannot stream OpenCode subagent " + t.id() + err.Error())
+		if f.ctx.Err() == nil {
+			f.unstarted[t.id()] = "it could not be started"
+			f.reportOnce("Cannot stream OpenCode subagent " + t.id() + " yet" + err.Error())
+		}
 		return false
 	}
 	f.children = append(f.children, t)
@@ -657,8 +661,10 @@ func (f *follower) skip(child, msg string) {
 // first run's. One whose launching call was undone since is still
 // streamed and closed with the root. One whose .parent names no session
 // of the root's, or that passes the cap or the ID length, is said once
-// and skipped. Each is exported on the first look (not yet final): one
-// export per subagent on a resume.
+// and skipped. One whose start fails is said once, tried again when a
+// launcher names it, and named in the closing summary until it starts.
+// Each is exported on the first look (not yet final): one export per
+// subagent on a resume.
 func (f *follower) seed() {
 	ids, err := listChildren(f.cfg.Repo, f.root.id())
 	if err != nil {
@@ -669,11 +675,11 @@ func (f *follower) seed() {
 		if f.child[id] != nil {
 			continue
 		}
-		stream, ok := childStreamID(f.root.id(), id)
 		if id == f.root.id() {
 			f.skip(id, f.refusal(id)+": it is the session itself.")
 			continue
 		}
+		stream, ok := childStreamID(f.root.id(), id)
 		if !ok {
 			f.skip(id, fmt.Sprintf("%s: its stream ID would pass entire-api's %d characters.", f.refusal(id), maxStreamID))
 			continue
@@ -719,6 +725,9 @@ func (f *follower) open(t *tracked) error {
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
+		if t.parent != "" { // a retry's wording: see startChild
+			return fmt.Errorf("%s: its stream did not start: %w", retry, err)
+		}
 		return fmt.Errorf(": cannot start its stream%s: %w", retry, err)
 	}
 	log, err := openLog(repo, t.at)

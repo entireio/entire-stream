@@ -974,7 +974,8 @@ func TestFollowTimingBackgroundSubagent(t *testing.T) {
 // A subagent stuck running (its call and its own tool never finish, and
 // nothing changes in it) is exported on every change for 5 minutes; then
 // it gets its final export, and after that at most one export a minute
-// while the database changes. The end doesn't export it again.
+// while the database changes. The end exports it once more, within the
+// minute, so its last changes are not lost.
 func TestFollowTimingStuckSubagent(t *testing.T) {
 	t.Parallel()
 	o := newFakeOpenCode(t, "1.18.33")
@@ -1000,10 +1001,13 @@ func TestFollowTimingStuckSubagent(t *testing.T) {
 	step(stuckAfter, 2, "its final export, 5 minutes on")
 	step(stuckEvery/2, 2, "a change within the minute")
 	step(stuckEvery/2, 3, "a change a minute on")
+	step(stuckEvery/2, 3, "a change within the minute again")
+	// The end exports it once more, within the minute: the changes it
+	// made since its last export are not lost.
 	before := o.exportsOf(testChild)
 	m.endFollow(t)
-	if got := o.exportsOf(testChild); got != before {
-		t.Errorf("the end exported a final-exported stuck subagent %d times", got-before)
+	if got := o.exportsOf(testChild); got != before+1 {
+		t.Errorf("the end exported a stuck subagent %d times, want once", got-before)
 	}
 }
 

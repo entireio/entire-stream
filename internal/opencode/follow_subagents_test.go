@@ -1,12 +1,16 @@
 package opencode
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
 // The activity rule: when a subagent is exported (due, on a look; changed:
@@ -62,11 +66,27 @@ func TestSubagentActivity(t *testing.T) {
 		{"at the end of its window", child(func(c *tracked) { c.activeUntil = now }), false, false, false},
 		{"at the end of its window, a change", child(func(c *tracked) { c.activeUntil = now }), true, false, false},
 	} {
-		if got := due(tt.c, now, tt.changed); got != tt.wantDue {
+		if got := due(tt.c, now, tt.changed, false); got != tt.wantDue {
 			t.Errorf("%s: due = %v, want %v", tt.name, got, tt.wantDue)
 		}
 		if got := wake(tt.c, now); got != tt.wake {
 			t.Errorf("%s: wake = %v, want %v", tt.name, got, tt.wake)
+		}
+	}
+	// The end's look (forced) exports a stuck subagent whatever its last
+	// export's time, and still not a done, final-exported one.
+	for _, tt := range []struct {
+		name string
+		c    *tracked
+		want bool
+	}{
+		{"stuck, within a minute", child(stuck(30 * time.Second)), true},
+		{"stuck working, within a minute", child(stuckWorking(30 * time.Second)), true},
+		{"done", child(nil), false},
+		{"done, its export failed", child(func(c *tracked) { c.failed = true }), true},
+	} {
+		if got := due(tt.c, now, true, true); got != tt.want {
+			t.Errorf("the end, %s: due = %v, want %v", tt.name, got, tt.want)
 		}
 	}
 	// The root: a poll asks for its export in its window only.
@@ -109,7 +129,7 @@ func childDir(repo string) string {
 func refusal(root, child string) string { return NotStreaming + " " + root + "'s subagent " + child }
 
 // startFollow follows session root (listed in the checkout), started with st.
-func startFollow(t *testing.T, o *fakeOpenCode, root string, st *fakeStarter) (end chan struct{}, done chan error) {
+func startFollow(t *testing.T, o *fakeOpenCode, root string, st Starter) (end chan struct{}, done chan error) {
 	t.Helper()
 	o.sessions(t, root, o.cfg.Repo)
 	s, err := Locate(t.Context(), o.cfg, root)
@@ -284,6 +304,69 @@ func TestFollowSaysANeverStartedSubagent(t *testing.T) {
 	}
 	if n := strings.Count(r, refusal(testID, testChild2)); n != 1 {
 		t.Errorf("the refused subagent is said %d times, want once:\n%s", n, r)
+	}
+}
+
+// childFailingStarter fails a subagent's start fails times (always when
+// negative), and starts every other.
+type childFailingStarter struct {
+	fakeStarter
+
+	fails int
+}
+
+func (f *childFailingStarter) Start(ctx context.Context, tr sessionsource.Transcript) (sessionsource.Session, error) {
+	f.mu.Lock()
+	if tr.ParentSessionID != "" && f.fails != 0 {
+		f.fails--
+		f.mu.Unlock()
+		return nil, errors.New("the stream's lock is held")
+	}
+	f.mu.Unlock()
+	return f.fakeStarter.Start(ctx, tr)
+}
+
+// A subagent's stream that can't start is a retry, not a stopped stream:
+// its report never says "cannot start its stream" (the status's serious
+// lines, which a subagent's start never drops). Started on a retry, it is
+// not in the closing summary; never started, it is there once.
+func TestFollowRetriesASubagentsStart(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		fails   int
+		started bool
+	}{
+		{"fails once", 1, true},
+		{"always fails", -1, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			o := newFakeOpenCode(t, "1.18.33")
+			o.exportsAs(t, testID, exportOf(testID, "", false, taskPart("prt_t1", testChild, "running")))
+			o.exportsAs(t, testChild, exportOf(testChild, testID, false))
+			st := &childFailingStarter{fails: tt.fails}
+			end, done := startFollow(t, o, testID, st)
+			waitFor(t, "the failure's report", func() bool { return strings.Contains(o.reports.String(), "Cannot stream OpenCode subagent "+testChild) })
+			n := o.exportsOf(testChild)
+			waitFor(t, "the retry", func() bool { o.touch(t); return o.exportsOf(testChild) > n })
+			if tt.started {
+				waitFor(t, "the subagent's stream", func() bool { _, ok := st.transcript(childStream(testChild)); return ok })
+			}
+			close(end)
+			finished(t, done)
+			r := o.reports.String()
+			if strings.Contains(r, "cannot start its stream") {
+				t.Errorf("a subagent's start failure reads as a stopped stream:\n%s", r)
+			}
+			want := 0
+			if !tt.started {
+				want = 1
+			}
+			if got := strings.Count(r, refusal(testID, testChild)); got != want {
+				t.Errorf("the subagent is said not streaming %d times, want %d:\n%s", got, want, r)
+			}
+		})
 	}
 }
 

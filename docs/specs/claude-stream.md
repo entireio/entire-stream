@@ -1263,21 +1263,23 @@ a reuse through `task_id`, a background call done at launch) makes it
 active again. Once inactive it is exported once more. A failed export is
 reported, marked (`<child>.export-failed`) and tried again on the next
 change. A subagent whose launching message is undone stays followed. When
-`opencode` exits, the root and each subagent not exported since it was
-last active, or whose last export failed, get a last export, and all close
-together; the closing line counts the subagents, and the closing summary
-names each subagent whose last export failed and each never started
-because its export or start failed. On a resume, the subagents in the
-child folder whose `.parent` names the root or one of its subagents are
-started again with that parent (so their `session.open` is the first
-run's), each exported once; one whose `.parent` is unreadable or names
-another session is reported and skipped. `list` shows root sessions only.
-The log is trusted as the session's own (a resumed session's is streamed
-again from its first line), so when git tracks a file in
-`.entire/tmp/opencode/` (one committed to the repository, which may plant
-a session's log for whoever clones it), `entire stream opencode` and
-`list` refuse OpenCode's sessions there until the tracked files are
-removed (`git rm -r .entire/tmp/opencode` removes those only).
+`opencode` exits, the root gets a last export, and so does each subagent
+not exported since it was last active, stuck (however recent its last
+export), or whose last export failed; all close together; the closing line
+counts the subagents, and the closing summary names each subagent whose
+last export failed and each never started because its export or start
+failed (a seeded one's start too). On a resume, the subagents in the child
+folder whose `.parent` names the root or one of its subagents are started
+again with that parent (so their `session.open` is the first run's), each
+exported once; one whose `.parent` is unreadable or names another session
+is reported and skipped, and one whose start fails is reported and tried
+again when a launcher names it. `list` shows root sessions only. The log
+is trusted as the session's own (a resumed session's is streamed again
+from its first line), so when git tracks a file in `.entire/tmp/opencode/`
+(one committed to the repository, which may plant a session's log for
+whoever clones it), `entire stream opencode` and `list` refuse OpenCode's
+sessions there until the tracked files are removed (`git rm -r
+.entire/tmp/opencode` removes those only).
 
 Of each agent's arguments, `entire stream` reads only the options that
 choose the session or put its files elsewhere (above), each as a whole
