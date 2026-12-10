@@ -24,7 +24,7 @@ import (
 // The ingest doesn't use them.
 //
 // The console's routes are addressed by the repo's public id, its repo_
-// group id (/api/v0/repos/repo_<group ULID>/stream/sessions/…): entire-api
+// group id (/api/v1/repos/repo_<group ULID>/stream/sessions/…): entire-api
 // refuses anything else with 400 repo_group_id_required. The target names
 // the repo's placement (`entire repo view --json`'s repoId), which the
 // ingest keeps using; the group comes from the repo's metadata, read once
@@ -532,7 +532,7 @@ func (c *Client) hostCall(ctx context.Context, send func(apiURL, repoID, token s
 // ID in it already escaped) of session sessionID, the repo being group
 // (its repo_ group id).
 func (c *Client) hostDo(ctx context.Context, apiURL, group, token, sessionID, route string, payload []byte) (int, []byte, time.Duration, error) {
-	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(group) +
+	u := strings.TrimRight(apiURL, "/") + "/api/v1/repos/" + url.PathEscape(group) +
 		"/stream/sessions/" + url.PathEscape(sessionID) + "/host/" + route
 	return c.doRequest(ctx, http.MethodPost, u, token, payload)
 }
