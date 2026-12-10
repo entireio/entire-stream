@@ -41,6 +41,7 @@ func (h *host) report(r Report) {
 		h.msgs.add(wireMsg{Type: msgLine, Line: &Line{Kind: lineOutput, Text: r.Text}})
 	}
 	h.dirty = true
+	h.sayControl() // a turn's mode may have turned control on
 }
 
 func (h *host) turnStarted() {
@@ -49,6 +50,7 @@ func (h *host) turnStarted() {
 		id = fmt.Sprintf("t%d", h.cfg.Clock.Now().UnixNano())
 	}
 	h.phase, h.turnID, h.interruptBy = phaseActive, id, ""
+	h.turned = true // the report just before set the mode, or none
 	body := map[string]string{"turn_id": id}
 	if h.mode != "" {
 		body["permission_mode"] = h.mode
@@ -202,6 +204,23 @@ func (h *host) event(kind string, body any) {
 	})
 }
 
+// keptEvent queues control event kind with body through the queue's
+// kept path (add, not addEvent): a report the page's state of something
+// waits on is never dropped in an outage, and goes past a full log's
+// check here (entire-api decides). key is the event's own (a retry, or
+// the same report again, adds it once).
+func (h *host) keptEvent(key, kind string, body any) {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return
+	}
+	ev := livestream.HostEvent{Key: key, Kind: kind, Body: data, At: h.cfg.Clock.Now()}
+	h.callAPI(kind+" "+key, func(ctx context.Context) error {
+		_, err := h.cfg.API.PostHostEvents(ctx, h.cfg.SessionID, h.cfg.HostID, []livestream.HostEvent{ev})
+		return err
+	})
+}
+
 // callAPI queues a call unless the host stopped reporting.
 func (h *host) callAPI(what string, call func(context.Context) error) {
 	if !h.quiet {
@@ -246,7 +265,7 @@ func (h *host) flushState() {
 	}
 	st := livestream.HostState{HostID: h.cfg.HostID, Phase: h.phase, PermissionMode: h.mode, TerminalsAttached: max(h.terminals, 0),
 		Subagents: append([]livestream.HostSubagent{}, h.subagents...), BackgroundTasks: append([]livestream.HostTask{}, h.tasks...),
-		LastError: h.lastErr, Agent: h.agent()}
+		LastError: h.lastErr, Agent: h.agent(), Control: h.control()}
 	if h.turnID != "" {
 		id := h.turnID
 		st.TurnID = &id

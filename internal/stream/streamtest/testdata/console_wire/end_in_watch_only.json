@@ -1,0 +1,16 @@
+{
+  "name": "end_in_watch_only",
+  "doc": "End is allowed while the page watches only (bypass): the host's poll lists end {}; the host then reports ended, and End is refused host_offline.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "control": {"on": false, "reason": "bypass"}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 200, "body": {"seq": 1}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": [{"seq": 1, "kind": "end", "body": {}, "created_at": "{{timestamp}}", "age_ms": 0}]}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "ended"}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/host_offline", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "host_offline", "request_id": "{{string}}", "machine": "mbp"}}}
+  ]
+}

@@ -1,7 +1,8 @@
 # Console wire fixtures
 
-Request/response flows for the agent console's host routes, replayed against
-the real handlers by `TestIntegrationConsoleWireFixtures`
+Request/response flows for the agent console's host routes and the page's
+writes, replayed against the real handlers by
+`TestIntegrationConsoleWireFixtures`
 (`internal/httpapi/live_session_console_wire_test.go`). entire-stream copies
 this directory byte for byte into
 `internal/stream/streamtest/testdata/console_wire/` (with a `SOURCE` file
@@ -38,6 +39,15 @@ Each file is one flow:
   frame, the snapshot, against `snapshot` (the same matching as a body) and
   closes it. The stream writes nothing, so a stream step changes no later
   answer: a silent host shows offline in it before any write records it.
+- `request.method` is any method; `GET` steps carry no `body`. `request.path`
+  may carry a query string. The host polls with
+  `POST host/commands/claim {"host_id": …, "after": n, "wait": 0}`:
+  fixtures poll with `wait` 0, so every answer is immediate; the long-poll's
+  waiting is pinned by `live_session_console_commands_route_test.go`.
+- Page routes (`console/stop`, `console/permissions/{request_id}/propose`,
+  `console/end`) default to the owner, like every step without `as` (the
+  page's BFF forwards the owner's token).
+- `null` in an expected body matches only `null` (`{"seq": null}`).
 - Variables, substituted everywhere: `{{host_a}}` (a host ULID minted an
   hour ahead of the server's clock), `{{host_b}}` (an hour behind),
   `{{host_c}}` (on time).

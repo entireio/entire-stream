@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -26,9 +27,9 @@ import (
 // repoMeta), recorded apart and by default naming testGroup, and the host
 // routes (POST /api/v0/repos/{repo_group_id}/stream/sessions/{session_id}/
 // host/{route}, route being the rest of the path as sent, escapes kept:
-// register, heartbeat/send, state/report, events, permissions and
-// permissions/{request_id}/resolve); any other method or path is a 404, as
-// entire-api's.
+// register, heartbeat/send, state/report, events, permissions,
+// permissions/{request_id}/resolve and commands/claim); any other method or
+// path is a 404, as entire-api's.
 type hostModel struct {
 	mu       sync.Mutex
 	answers  map[string][]hostAnswer // by route
@@ -43,7 +44,9 @@ type hostAnswer struct {
 }
 
 type hostRequest struct {
-	route, token, body, path string
+	route, token, body string
+	method, query      string
+	path               string
 }
 
 // testGroup is the repo group the model's metadata names: the console's
@@ -63,7 +66,8 @@ func (m *hostModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.mu.Lock()
-	req := hostRequest{route, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), string(data), r.URL.EscapedPath()}
+	req := hostRequest{route: route, token: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "),
+		body: string(data), method: r.Method, query: r.URL.RawQuery, path: r.URL.EscapedPath()}
 	a := hostAnswer{status: http.StatusNotFound}
 	if route == "meta" {
 		m.metas = append(m.metas, req)
@@ -91,7 +95,7 @@ func (m *hostModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // the console's host routes on v0 (live_session_console.go).
 var (
 	metaRoute = regexp.MustCompile(`^/api/v1/repos/[^/]+$`)
-	hostRoute = regexp.MustCompile(`^/api/v0/repos/[^/]+/stream/sessions/[^/]+/host/(register|heartbeat/send|state/report|events|permissions|permissions/[^/]+/resolve)$`)
+	hostRoute = regexp.MustCompile(`^/api/v0/repos/[^/]+/stream/sessions/[^/]+/host/(register|heartbeat/send|state/report|events|permissions|permissions/[^/]+/resolve|commands/claim)$`)
 )
 
 func (m *hostModel) sent() []hostRequest {
@@ -442,6 +446,116 @@ func TestOversizeAnswerIsNotRetried(t *testing.T) {
 	err := c.PostHostState(t.Context(), "s1", livestream.HostState{HostID: hostA, Phase: "ended"})
 	if err == nil || livestream.Retryable(err) {
 		t.Fatalf("err = %v, retryable %v", err, livestream.Retryable(err))
+	}
+}
+
+// control goes on host/register and on every host/state/report: on, or
+// off with its reason.
+func TestHostControlOnTheWire(t *testing.T) {
+	t.Parallel()
+	m, _, c := newHostModel(t, map[string][]hostAnswer{
+		"register":     {{status: http.StatusOK, body: `{"host_id":"` + hostA + `","web":false}`}},
+		"state/report": {{status: http.StatusNoContent}},
+	})
+	off := &livestream.HostControl{Reason: livestream.ControlWaitingForMode}
+	if _, err := c.RegisterHost(t.Context(), "s1", livestream.HostRegister{HostID: hostA, Machine: "mbp", Control: off}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PostHostState(t.Context(), "s1", livestream.HostState{HostID: hostA, Phase: "idle", Control: &livestream.HostControl{On: true}}); err != nil {
+		t.Fatal(err)
+	}
+	sent := m.sent()
+	if !strings.Contains(sent[0].body, `"control":{"on":false,"reason":"waiting_for_mode"}`) {
+		t.Fatalf("register %s", sent[0].body)
+	}
+	if !strings.Contains(sent[1].body, `"control":{"on":true}`) {
+		t.Fatalf("state %s", sent[1].body)
+	}
+}
+
+// commandsRoute is host/commands/claim's route as the test model records
+// it.
+const commandsRoute = "commands/claim"
+
+// PollCommands is a POST of host/commands/claim with a JSON body: host_id,
+// wait (seconds) and, after the first poll, after (0 too); its answer
+// decodes whole.
+func TestPollCommands(t *testing.T) {
+	t.Parallel()
+	answer := `{"$schema":"https://x/schemas/LiveHostCommandsOutputBody.json","cursor":3,"commands":[` +
+		`{"seq":3,"kind":"stop","body":{"turn_id":"t1"},"created_at":"2026-12-05T10:00:00.000Z","age_ms":12}]}`
+	m, _, c := newHostModel(t, map[string][]hostAnswer{commandsRoute: {{status: 200, body: answer}}})
+	got, err := c.PollCommands(t.Context(), "s1", hostA, 0, false, 20*time.Second)
+	if err != nil || got.Cursor != 3 || len(got.Commands) != 1 || got.Commands[0].Kind != livestream.CommandStop ||
+		string(got.Commands[0].Body) != `{"turn_id":"t1"}` {
+		t.Fatalf("PollCommands = %+v, %v", got, err)
+	}
+	if _, err := c.PollCommands(t.Context(), "s1", hostA, 3, true, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PollCommands(t.Context(), "s1", hostA, 0, true, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	sent := m.sent()
+	want := []map[string]any{
+		{"host_id": hostA, "wait": 20.0},
+		{"host_id": hostA, "after": 3.0, "wait": 0.0},
+		{"host_id": hostA, "after": 0.0, "wait": 5.0},
+	}
+	for i, w := range want {
+		var body map[string]any
+		if err := json.Unmarshal([]byte(sent[i].body), &body); err != nil || sent[i].method != http.MethodPost ||
+			sent[i].query != "" || !reflect.DeepEqual(body, w) {
+			t.Fatalf("poll %d: %+v (%v), want POST %v", i, sent[i], err, w)
+		}
+	}
+}
+
+// A server without host/commands/claim (404 without a console code, or
+// 405) is
+// ErrConsoleUnsupported. A cell that doesn't hold the repo is not: the
+// call refreshes its target once, as the POSTs do, and a second "not in
+// this region" is ErrRepoElsewhere. Other refusals keep their code.
+func TestPollCommandsRefusals(t *testing.T) {
+	t.Parallel()
+	region := problem(404, "not_found", "repo not in this region (locate it via /me's jurisdiction)")
+	for _, tc := range []struct {
+		name        string
+		answers     []hostAnswer
+		unsupported bool
+		elsewhere   bool
+		code        string
+		refreshes   int
+	}{
+		{"a server without host/commands/claim", []hostAnswer{{status: 404, body: `404 page not found`}}, true, false, "", 0},
+		{"a server without host/commands/claim", []hostAnswer{problem(404, "not_found", "no such route")}, true, false, "", 0},
+		{"a path with only POSTs", []hostAnswer{{status: 405}}, true, false, "", 0},
+		{"a cell without the repo, twice", []hostAnswer{region, region}, false, true, "", 1},
+		{"a cursor out of bounds", []hostAnswer{problem(400, "invalid_cursor", "bad after")}, false, false, livestream.CodeInvalidCursor, 0},
+		{"another host took over", []hostAnswer{problem(409, "host_superseded", "replaced")}, false, false, livestream.CodeHostSuperseded, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, creds, c := newHostModel(t, map[string][]hostAnswer{commandsRoute: tc.answers})
+			_, err := c.PollCommands(t.Context(), "s1", hostA, 0, false, time.Second)
+			if got := errors.Is(err, livestream.ErrConsoleUnsupported); got != tc.unsupported {
+				t.Fatalf("unsupported = %v (%v)", got, err)
+			}
+			if got := errors.Is(err, livestream.ErrRepoElsewhere); got != tc.elsewhere {
+				t.Fatalf("elsewhere = %v (%v)", got, err)
+			}
+			if tc.code != "" {
+				if he, ok := errors.AsType[*livestream.HostError](err); !ok || he.Code != tc.code {
+					t.Fatalf("err = %v, want code %q", err, tc.code)
+				}
+			}
+			creds.mu.Lock()
+			got := creds.targetRefresh
+			creds.mu.Unlock()
+			if got != tc.refreshes {
+				t.Fatalf("%d target refreshes, want %d", got, tc.refreshes)
+			}
+		})
 	}
 }
 

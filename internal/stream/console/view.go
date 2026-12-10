@@ -323,7 +323,7 @@ func (v *view) answer(text string) bool {
 	id, say := "", ""
 	switch {
 	case n == 0 && late:
-		say = noticeAnswered + "."
+		say = noticeAnswered
 		switch len(v.pending) {
 		case 0:
 		case 1:
@@ -337,7 +337,7 @@ func (v *view) answer(text string) bool {
 	case n == 0 && len(v.pending) > 1:
 		say = v.many()
 	case n > 0 && n <= v.numbered:
-		say = noticeAnswered + "."
+		say = noticeAnswered
 		for _, o := range v.pending {
 			if o.n == n {
 				id, say = o.id, ""

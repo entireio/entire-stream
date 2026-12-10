@@ -295,3 +295,71 @@ func TestMatchWireCatchesDrift(t *testing.T) {
 		t.Fatalf("ulid %s", id)
 	}
 }
+
+// modelSessionID is the session the model's own tests call.
+const modelSessionID = "3f2c9a10-5b7e-4c1d-9e8f-0a1b2c3d4e5f"
+
+// pageClient is a test's own calls of the model as the owner: a host's
+// and the page's.
+type pageClient struct {
+	t   *testing.T
+	url string
+}
+
+// send makes one call; safe from any goroutine (no t.Fatal).
+func (c pageClient) send(method, path, body string) (int, string, error) {
+	req, err := http.NewRequestWithContext(c.t.Context(), method, c.url+"/api/v0/repos/"+RepoGroupID+"/stream/sessions/"+modelSessionID+"/"+path, strings.NewReader(body))
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("Authorization", "Bearer owner-token")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	return res.StatusCode, strings.TrimSpace(string(data)), err
+}
+
+// do makes one call from the test's goroutine.
+func (c pageClient) do(method, path, body string) (int, string) {
+	c.t.Helper()
+	status, answer, err := c.send(method, path, body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return status, answer
+}
+
+// A parked poll answers as soon as the page writes; Parked counts it while
+// it waits.
+func TestModelPollWakesOnAPageWrite(t *testing.T) {
+	t.Parallel()
+	m, url := NewModel(t, "owner-token")
+	m.OpenSession(modelSessionID, Owner)
+	c := pageClient{t, url}
+	host := mintULID(t, m.now)
+	c.do("POST", "host/register", `{"host_id":"`+host+`","machine":"mbp","control":{"on":true}}`)
+	c.do("POST", "host/state/report", `{"host_id":"`+host+`","phase":"active","turn_id":"t1"}`)
+	got := make(chan string, 1)
+	go func() { // no t.Fatal off the test's goroutine: the error goes to the channel
+		_, body, err := c.send("POST", "host/commands/claim", `{"host_id":"`+host+`","wait":20}`)
+		if err != nil {
+			body = err.Error()
+		}
+		got <- body
+	}()
+	WaitFor(t, "the poll to park", func() bool { return m.Parked(modelSessionID) == 1 })
+	if status, body := c.do("POST", "console/stop", `{"turn_id":"t1"}`); status != 200 || !strings.Contains(body, `"seq":1`) {
+		t.Fatalf("stop: %d %s", status, body)
+	}
+	select {
+	case body := <-got:
+		if !strings.Contains(body, `"cursor":1`) || !strings.Contains(body, `"kind":"stop"`) {
+			t.Fatalf("poll: %s", body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the parked poll didn't wake")
+	}
+}

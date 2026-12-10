@@ -60,6 +60,13 @@ func (a *hungAPI) ResolvePermission(ctx context.Context, _, _, _ string, _ lives
 	return "", a.hang(ctx, "resolve")
 }
 
+// PollCommands parks until its context ends, unrecorded: the poller's
+// call, which the host's end cancels (TestHostEndCancelsAPollInFlight).
+func (a *hungAPI) PollCommands(ctx context.Context, _, _ string, _ int64, _ bool, _ time.Duration) (livestream.HostCommands, error) {
+	<-ctx.Done()
+	return livestream.HostCommands{}, ctx.Err()
+}
+
 // wasEnded reports whether the host called End.
 func (d *fakeDriver) wasEnded() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.ended }
 
