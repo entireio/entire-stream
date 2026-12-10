@@ -1,0 +1,13 @@
+can you please help me with this new feature i've been trying to implement. In stream, i'm adding the capability to stream an agent session during a session. Right now, you can only stream a session at the start of a session or by exiting, starting stream, and resuming. I'd rather allow users to start mid session and start the stream. I gave this session to a few agents, so you'll hav eto look at hte full commit history for all the trails, but basically i added another permission window in web to guard against someone accidentalyl streaming their session, but also feel like this expanded the scope. most trails are not good confidence and high risk. This also helps console sessions, cloud sessions, and capped long running sessions - so keep this in mind. can you review the trails that i have now for a v1, evaluate the v1 that is scoped, i feel like its been expanded more than it needs for this also. let me know what you think, how we shouold move forward for the v1. Also, use the cli trail api commands to find the evals in the trails im talking about. Mid-session streaming
+
+1. Claude · entire-stream/82 (https://entire.com/gh/entireio/-/trails/3074/changes/entire-stream/82)
+2. Codex and OpenCode · entire-stream/83 (https://entire.com/gh/entireio/-/trails/3075/changes/entire-stream/83)
+3. Pi and refusals · entire-stream/84 (https://entire.com/gh/entireio/-/trails/3076/changes/entire-stream/84)
+
+Related trails
+
+- CLI environment allowlist for mid-session streaming · cli/1913 (https://entire.com/gh/entireio/-/trails/3069/changes/cli/1913)
+- macOS desktop support for Claude and Codex · entire-stream/99 (https://entire.com/gh/entireio/-/trails/3135/changes/entire-stream/99)
+
+- Entire API · Keep CLI credentials on the cell for owner-approved live sharing · entire-api/1382 (https://entire.com/et/entirehq/-/trails/5019/changes/entire-api/1382)
+- Entire Web · Ask for browser approval before sharing an existing live session · entire-web/5381 (https://entire.com/et/entirehq/-/trails/9863/changes/entire-web/5381)
