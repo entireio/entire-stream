@@ -24,8 +24,10 @@ const (
 	// session streamed from its rollouts. Streams an earlier build recorded
 	// from Codex's app-server, tagged codex-daemon, start again once, and so
 	// do those tagged codex-rollout, recorded before file changes were sent
-	// as files.edited (their later events would otherwise be renumbered).
-	formatRollout = "codex-rollout/2"
+	// as files.edited, and codex-rollout/2, recorded before a session's
+	// subagents were sent as subagent.spawned, one per child (their later
+	// events would otherwise be renumbered).
+	formatRollout = "codex-rollout/3"
 	// lookAgainEvery is how often the follower looks whether the day
 	// changed (a new day's folder is then watched too) and, while a file of
 	// the session or a new rollout couldn't be read, reads it again (a

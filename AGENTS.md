@@ -71,7 +71,8 @@ stream state and the tests the spec lists are in scope.
   `livestream` don't change (an agent fills `sessionsource`'s generic hooks,
   `Transcript.Subagents` and `Transcript.Edits`; `Edits` and
   `sessionsource/6` were the one change for `files.edited`, and
-  `EditNaming.ToolPaths` the one for Codex's file changes; OpenCode's
+  `EditNaming.ToolPaths` the one for Codex's file changes, and
+  `SubagentNaming.OnePerChild` the one for Codex's subagents; OpenCode's
   `files.edited` needed none). The earlier ACP
   prototype is in git history (up to `ef1e35c`) to
   copy from, never to restore as a dependency.

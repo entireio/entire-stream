@@ -43,11 +43,14 @@ func childSessionID(root, thread string) string {
 
 // subagentNaming names the subagents a session of root's spawns: each
 // streams as root's child, and a spawn is named by its task name (else its
-// agent path, else the tool's name).
+// agent path, else the tool's name). A child is spawned once, by the first
+// call naming it: Codex names it again in each later call that interacts
+// with it, and its card stays on the spawn.
 func subagentNaming(root string) *sessionsource.SubagentNaming {
 	return &sessionsource.SubagentNaming{
 		ChildSessionID: func(thread string) string { return childSessionID(root, thread) },
 		Describe:       describeSpawn,
+		OnePerChild:    true,
 	}
 }
 

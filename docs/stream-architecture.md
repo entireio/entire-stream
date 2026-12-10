@@ -140,7 +140,8 @@ report, what, []Named)` (end sessions and flush them together, reporting
 what was not sent). `Transcript` is `{SessionID,
 Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace}`,
 where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
-`Describe(toolName, input)`) is the agent-specific part of `subagent.spawned`,
+`Describe(toolName, input)`, `OnePerChild`: one `subagent.spawned` per
+child rather than per call, which Codex sets) is the agent-specific part of `subagent.spawned`,
 the optional `Edits` (`EditNaming`: `Tools`, tool name → path fields;
 `ToolPaths`, tool name → a function reading the paths from its input, for
 paths not in top-level fields (Codex's `FileChange`);
@@ -562,10 +563,14 @@ session of the launch folder, which the command repeats in the summary.
   and the working folder the rollout's `session_meta` cwd, resolved, so a
   launch and a resume give the same events. Shell commands are
   no edits.
-- The stream format's tag, `codex-rollout/2`: a stream an earlier build
+- Subagents: `subagentNaming` sets `OnePerChild`, since Codex names a
+  child again in each later call that interacts with it; its card stays
+  on the call that spawned it.
+- The stream format's tag, `codex-rollout/3`: a stream an earlier build
   recorded from Codex's app-server (`codex-daemon`), or from its rollouts
-  before file changes were sent (`codex-rollout`), has different events,
-  so it starts again from seq 1 rather than resume.
+  before file changes were sent (`codex-rollout`) or before subagents were
+  sent, one `subagent.spawned` per child (`codex-rollout/2`), has
+  different events, so it starts again from seq 1 rather than resume.
 
 **Promises:** only the session's files are read once it is known (before,
 only the `session_meta` of the day folders' new files); listing reads

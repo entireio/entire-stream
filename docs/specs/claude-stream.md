@@ -171,6 +171,7 @@ type Transcript struct {
 type SubagentNaming struct {
 	ChildSessionID func(agentID string) string                            // the child stream's session ID; "" skips it
 	Describe       func(toolName string, input json.RawMessage) (name, task string) // once per tool_use block, when first seen
+	OnePerChild    bool // one subagent.spawned per child, for the first call naming it (Codex)
 }
 
 // The agent-specific part of files.edited. sessionsource finds edits itself:
@@ -398,6 +399,16 @@ content. `sessionsource` knows no tool names or input fields:
   more. The state is the last 1024 tool calls by ID, rebuilt from line 1 by
   `ResetTo`, and a reset that lands between a line's `records` event and its
   spawns resumes exactly there.
+- With `Subagents.OnePerChild`, at most one per child as well: the first
+  tool call whose result names the child sends it, and later calls naming
+  the same child send nothing, so its card stays on the launch. Codex sets
+  it: it names a child again in each call that interacts with it. The
+  children are remembered like the calls (the last 1024, rebuilt from line
+  1 by `ResetTo`), so a replay sends the same events. Unset (Claude,
+  OpenCode), every call naming a child sends one and the server keeps the
+  last, so a resumed or reused child's card moves to its later call.
+  `sessionsource.Format` doesn't change (an agent's events change only when
+  it sets it; Codex's rollout tag went to `codex-rollout/3`).
 
 ### `files.edited`
 
@@ -1680,7 +1691,10 @@ Each package with fakes at its boundary:
   while one with other events is a new stream; a synthetic
   Claude-shaped fixture with `Agent` calls gives `records` then
   `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
-  per tool call, and none with a nil `Subagents`; a Claude-shaped edit
+  per tool call, and none with a nil `Subagents`; with `OnePerChild`, calls
+  naming one child give one body, for the first, the same after every
+  `ResetTo(n)` and from a fresh source, and the oldest of more than 1024
+  children is forgotten; a Claude-shaped edit
   fixture gives `files.edited` after its line's other events, with the
   `tool_use`'s time, every `ResetTo(n)` equal to a straight read, launch
   and resume spellings (links, a subfolder) giving the same events, failed,

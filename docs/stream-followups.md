@@ -932,10 +932,11 @@ Missing features, gaps for less common options, and robustness.
 - **94. Streams recorded from the app-server restart once.** _(Codex)_ What: nothing
     to do unless it matters to someone. Why: a stream recorded by the
     earlier, app-server-based `entire stream codex` (format tag
-    `codex-daemon`) is not resumed by the rollout path (`codex-rollout/2`),
+    `codex-daemon`) is not resumed by the rollout path (`codex-rollout/3`),
     whose events differ: its next run starts a new stream that sends the
     whole transcript. So does one recorded from the rollouts before file
-    changes were sent as `files.edited` (`codex-rollout`). Where: `codex` (`formatRollout`).
+    changes were sent as `files.edited` (`codex-rollout`), or before
+    subagents were sent as `subagent.spawned` (`codex-rollout/2`). Where: `codex` (`formatRollout`).
 
 - **101. Verify a streaming reply against real OpenCode.** _(OpenCode)_ What:
     run `entire stream opencode` (1.18 and 2.2) with a working model and

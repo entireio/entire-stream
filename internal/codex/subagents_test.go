@@ -89,6 +89,9 @@ func TestSubagentNaming(t *testing.T) {
 	if got := n.ChildSessionID("not-an-id"); got != "" {
 		t.Errorf("ChildSessionID(not an ID) = %q, want none", got)
 	}
+	if !n.OnePerChild {
+		t.Error("OnePerChild unset: a later call naming a child would move its card")
+	}
 	for _, c := range []struct {
 		tool, input, name string
 	}{
