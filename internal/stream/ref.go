@@ -17,10 +17,20 @@ import (
 // droid:<id>, cursor:<id>, codex:<id> or opencode:<id>.
 func parseRef(ref string) (agent, id string, err error) {
 	agent, id, ok := strings.Cut(ref, ":")
-	if _, other := resumeArgs[agent]; !other || agent == claude.Name { // claude:<root>:agent:<id>, or a bare <root>:agent:<id>
-		if root, _, sub := strings.Cut(strings.TrimPrefix(ref, claude.Name+":"), ":agent:"); sub {
-			return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: entire stream claude:%s", ref, root)
+	_, known := resumeArgs[agent]
+	rest := ref // a bare <root>:agent:<id>
+	if known {
+		rest = id
+	}
+	if root, _, sub := strings.Cut(rest, ":agent:"); sub {
+		named := agent
+		if !known { // by the ID's shape: OpenCode's, else Claude's (the first with subagents)
+			named = claude.Name
+			if opencode.IsSessionID(root) {
+				named = opencode.Name
+			}
 		}
+		return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: entire stream %s:%s", ref, named, root)
 	}
 	switch {
 	case !ok:
@@ -28,7 +38,7 @@ func parseRef(ref string) (agent, id string, err error) {
 	case id == "":
 		return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", agent)
 	}
-	if _, known := resumeArgs[agent]; !known {
+	if !known {
 		return "", "", fmt.Errorf("unknown agent %q in %q: use claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>", agent, ref)
 	}
 	return agent, id, nil

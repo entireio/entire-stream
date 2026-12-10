@@ -17,10 +17,7 @@ import (
 )
 
 // The arguments the ref tests name.
-const (
-	resumeArg  = "--resume"
-	subagentID = "x:agent:a1"
-)
+const resumeArg = "--resume"
 
 // parseRef reads claude:, pi:, droid:, cursor:, codex: and opencode: references and
 // refuses the others.
@@ -30,13 +27,15 @@ func TestParseRef(t *testing.T) {
 		{ref: "claude:x", agent: claude.Name, id: "x"},
 		{ref: "pi:0199ab", agent: pi.Name, id: "0199ab"},
 		{ref: "droid:0d1e", agent: droid.Name, id: "0d1e"},
-		{ref: "droid:x:agent:a1", agent: droid.Name, id: subagentID}, // Locate refuses the ID
+		{ref: "droid:x:agent:a1", err: "entire stream droid:x"},
 		{ref: "cursor:11111111-1111-4111-8111-111111111111", agent: cursor.Name, id: "11111111-1111-4111-8111-111111111111"},
 		{ref: "codex:01a17007-99aa-7952-9f6d-f9d9cd82e9d0", agent: codex.Name, id: "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"},
-		{ref: "codex:x:agent:a1", agent: codex.Name, id: subagentID}, // Locate refuses the ID
+		{ref: "codex:x:agent:a1", err: "entire stream codex:x"},
 		{ref: "opencode:ses_a", agent: opencode.Name, id: "ses_a"},
 		{ref: "gemini:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>"},
 		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x, codex:x or opencode:x"},
+		{ref: "opencode:ses_a:agent:ses_b", err: "entire stream opencode:ses_a"},
+		{ref: "ses_a:agent:ses_b", err: "entire stream opencode:ses_a"},
 		{ref: "x:agent:a1", err: "entire stream claude:x"},
 		{ref: "claude:x:agent:a1", err: "entire stream claude:x"},
 		{ref: "pi:", err: "missing the session ID"},

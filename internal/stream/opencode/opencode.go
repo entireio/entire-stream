@@ -22,6 +22,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// IsSessionID reports whether id is an OpenCode session ID ("ses_…"), so
+// a reference without an agent can be told OpenCode's.
+func IsSessionID(id string) bool { return agent.ValidID(id) }
+
 const (
 	// openCodeBinName is the opencode launched, from PATH.
 	openCodeBinName = "opencode"
