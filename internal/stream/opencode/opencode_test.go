@@ -302,6 +302,79 @@ cp '`+completed+`' "$F/export-`+id+`.json"
 	}
 }
 
+// A subagent streams through the command. Its stream opens with the root
+// as parent and sends its own edit. The root's stream sends
+// subagent.spawned naming it once its call completes. Both close, and the
+// closing line counts the subagent.
+func TestOpenCodeStreamsASubagent(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, child := streamtest.OpenCode1ID, "ses_child1"
+	childStream := root + ":agent:" + child
+	in, api := streamtest.NewIngest(t)
+	task := func(status string) string {
+		return `{"id":"prt_t1","type":"tool","callID":"call_t1","tool":"task","state":{"status":"` + status +
+			`","input":{"subagent_type":"general","description":"child work","prompt":"go"},"output":"done","metadata":{"sessionId":"` + child + `"}}}`
+	}
+	rootExport := func(status string) []byte {
+		return []byte(`{"info":{"id":"` + root + `","directory":"` + repo + `","title":"t"},"messages":[
+ {"info":{"id":"msg_u1","sessionID":"` + root + `","role":"user","time":{"created":1700000000000}},"parts":[{"id":"prt_u1","type":"text","text":"go"}]},
+ {"info":{"id":"msg_a1","sessionID":"` + root + `","role":"assistant","time":{"created":1700000001000}},"parts":[` + task(status) + `]}]}`)
+	}
+	childExport := []byte(`{"info":{"id":"` + child + `","parentID":"` + root + `","directory":"` + repo + `","title":"c"},"messages":[
+ {"info":{"id":"msg_u1","sessionID":"` + child + `","role":"user","time":{"created":1700000000000}},"parts":[{"id":"prt_u1","type":"text","text":"go"}]},
+ {"info":{"id":"msg_a1","sessionID":"` + child + `","role":"assistant","time":{"created":1700000001000,"completed":1700000002000}},"parts":[
+  {"id":"prt_w","type":"tool","callID":"call_w","tool":"write","state":{"status":"completed","input":{"filePath":"` + filepath.Join(repo, "child.txt") + `","content":"x"},"output":""}}]}]}`)
+	completed := filepath.Join(t.TempDir(), "completed.json")
+	if err := os.WriteFile(completed, rootExport("completed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The completed root export replaces the running one atomically (a
+	// poll may read it meanwhile), as export_as does.
+	o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, `touch_db
+wait_log `+root+`.subagents/`+child+` 2
+cp '`+completed+`' "$F/export-`+root+`.json.tmp" && mv "$F/export-`+root+`.json.tmp" "$F/export-`+root+`.json"
+touch_db
+wait_log `+root+` 3
+`)
+	o.List(t, root+"@"+repo+"@5")
+	o.ExportData(t, root, rootExport("running"))
+	o.ExportData(t, child, childExport)
+	liveEnv(t, dir, o, api)
+	var term streamtest.SyncBuffer
+	if err := Run(t.Context(), []string{"--", "-s", root}, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("err = %v\n%s", err, term.String())
+	}
+	kinds := in.Stored(childStream)
+	if len(kinds) == 0 || kinds[0] != streamtest.KindOpen || kinds[len(kinds)-1] != streamtest.KindClose {
+		t.Fatalf("subagent stored %v, want opened and closed\n%s", kinds, streamtest.StatusLogs(t, dir))
+	}
+	var open struct {
+		ParentSessionID string `json:"parentSessionId"`
+	}
+	if err := json.Unmarshal(in.Events(childStream)[0], &open); err != nil || open.ParentSessionID != root {
+		t.Errorf("subagent's session.open parent = %q, %v", open.ParentSessionID, err)
+	}
+	if !slices.Contains(kinds, kindEdited) {
+		t.Errorf("the subagent's edit was not sent on its stream: %v", kinds)
+	}
+	spawned := false
+	for i, kind := range in.Stored(root) {
+		if kind == "subagent.spawned" && strings.Contains(string(in.Events(root)[i]), childStream) {
+			spawned = true
+		}
+	}
+	if !spawned {
+		t.Errorf("the root sent no subagent.spawned naming %s: %v", childStream, in.Stored(root))
+	}
+	if !strings.Contains(term.String(), "1 subagent") {
+		t.Errorf("the closing line doesn't count the subagent:\n%s", term.String())
+	}
+}
+
 // --session <id> runs opencode where the session ran, with the arguments as
 // given; --continue resumes the newest session of the launch folder as
 // --session <id>. Both stream it.
