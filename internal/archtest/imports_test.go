@@ -107,6 +107,8 @@ var layers = []layer{
 		// subagent descriptions, failure values) and the agent's last
 		// stderr line, redacted with them as the transcript is
 		"github.com/entireio/cli/redact",
+		// per-user Unix socket peer-uid checks and file lock
+		"golang.org/x/sys/unix",
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.

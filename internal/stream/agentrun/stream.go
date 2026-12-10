@@ -27,7 +27,7 @@ import (
 // environment only (the dispatcher forwards ENTIRE_* to plugins).
 const (
 	APIEnv    = "ENTIRE_STREAM_API"     // entire-api base URL instead of the repo's cell
-	repoIDEnv = "ENTIRE_STREAM_REPO_ID" // repo ULID instead of the resolved one
+	RepoIDEnv = "ENTIRE_STREAM_REPO_ID" // repo ULID instead of the resolved one
 )
 
 // entireBin is the entire CLI that gives the token ('entire auth token')
@@ -52,15 +52,48 @@ type Streaming struct {
 // *SessionStreamedError, before the credentials are checked, its detail in
 // the session's log.
 func StartStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command string) (*Streaming, error) {
+	creds := newCredentials(o, project.Repo)
+	return startStreaming(ctx, project, id, status, command, redactionNotApplied, creds, creds)
+}
+
+// redactionNotApplied is the passive commands' word on redaction in their
+// status line.
+const redactionNotApplied = "secrets redacted (built-in rules; the repo's redaction settings are not applied yet)"
+
+// StartConsoleStreaming is StartStreaming for the console only (`entire
+// stream claude --console`'s session host; no passive command calls it):
+// its client streams with wrap(the checkout's credentials), the console's
+// login wait, whose RefreshToken returns only a token the server took. The
+// checks before anything starts still use the checkout's own. redaction is
+// the status line's word on redaction: the console applies the repo's
+// redaction settings itself (console.ConfigureRedaction).
+func StartConsoleStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command, redaction string,
+	wrap func(livestream.Credentials) livestream.Credentials,
+) (*Streaming, error) {
+	// The host's run starts its part of the session's log here, not when
+	// the transcript's stream first starts (link): a host whose stream
+	// never started (it ended first, or its transcript never came) would
+	// otherwise write neither its start nor its end there, and its
+	// terminal would print an earlier run's last line as its summary.
+	_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // best effort: the lines stay kept, and link tries again
+	creds := newCredentials(o, project.Repo)
+	return startStreaming(ctx, project, id, status, command, redaction, creds, wrap(creds))
+}
+
+// startStreaming is StartStreaming's work, its client streaming with
+// clientCreds: creds itself for every passive command, the console's login
+// wait over creds for StartConsoleStreaming.
+func startStreaming(ctx context.Context, project *Checkout, id string, status *Status, command, redaction string,
+	creds *entireapi.Resolver, clientCreds livestream.Credentials,
+) (*Streaming, error) {
 	if err := ensureStateDir(project.Repo); err != nil {
 		return nil, err
 	}
 	if err := project.ExcludeState(ctx); err != nil {
 		return nil, err
 	}
-	creds := newCredentials(o, project.Repo)
 	client := livestream.NewClient(livestream.Config{
-		Credentials: creds,
+		Credentials: clientCreds,
 		StateDir:    filepath.Join(project.Repo, StreamsDir),
 		Holder:      command,
 		Version:     Version(),
@@ -86,7 +119,7 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 		return nil, err
 	}
 	if apiURL != "" {
-		status.Printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", status.agent, project.Repo, apiURL, repoID)
+		status.Printf("streaming %s sessions of %s to %s (repo %s); %s", status.agent, project.Repo, apiURL, repoID, redaction)
 	}
 	starter := &LinkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{
@@ -109,7 +142,7 @@ func newCredentials(o Options, repo string) *entireapi.Resolver {
 	if api := os.Getenv(APIEnv); api != "" {
 		opts = append(opts, entireapi.WithAPIURL(api))
 	}
-	if repoID := os.Getenv(repoIDEnv); repoID != "" {
+	if repoID := os.Getenv(RepoIDEnv); repoID != "" {
 		opts = append(opts, entireapi.WithRepoID(repoID))
 	}
 	return entireapi.New(entireBin, o.Context, repo, opts...)
