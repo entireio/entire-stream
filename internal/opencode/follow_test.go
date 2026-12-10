@@ -77,6 +77,18 @@ func (f *fakeStarter) started() []string {
 	return ids
 }
 
+// transcript is the transcript st started for stream, if any.
+func (f *fakeStarter) transcript(stream string) (sessionsource.Transcript, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, tr := range f.starts {
+		if tr.SessionID == stream {
+			return tr, true
+		}
+	}
+	return sessionsource.Transcript{}, false
+}
+
 // fakeOpenCode is an opencode data folder and a fake opencode of one
 // version. It answers --version, and takes only that version's commands:
 // OpenCode 1's `session list --format json` and `export <id>`, or OpenCode
@@ -133,6 +145,7 @@ func newFakeOpenCode(t *testing.T, version string) *fakeOpenCode {
 D='` + folder + `'
 V='` + version + `'
 export_session() {
+	printf '%s\n' "$1" >> "$D/exported"
 	if [ -f "$D/fail" ]; then rm -f "$D/fail"; echo "Error: database is locked" >&2; exit 1; fi
 	cat "$D/export-$1.json"
 }
@@ -200,6 +213,27 @@ func (o *fakeOpenCode) touch(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = f.Close()
+}
+
+// exportsOf is how many times opencode exported session id.
+func (o *fakeOpenCode) exportsOf(id string) int {
+	b, err := os.ReadFile(filepath.Join(o.folder, "exported"))
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == id {
+			n++
+		}
+	}
+	return n
+}
+
+// exportsAs makes exporting session id print export.
+func (o *fakeOpenCode) exportsAs(t *testing.T, id, export string) {
+	t.Helper()
+	o.write(t, "export-"+id+".json", export)
 }
 
 type syncLines struct {

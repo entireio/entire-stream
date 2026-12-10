@@ -48,6 +48,10 @@ const (
 	maxReported = 256
 )
 
+// maxChildren caps the subagent sessions followed for one root session,
+// as claude's maxSubagentSessions. A variable for TestFollowCapsSubagents.
+var maxChildren = 256
+
 // dbFiles are the names of the database files whose changes mean a
 // session may have changed: the database and its write-ahead log. The
 // shared-memory index (-shm) changes on reads too.
@@ -150,7 +154,7 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 		return err
 	}
 	defer func() { _ = w.Close() }()
-	f := &follower{ctx: ctx, cfg: cfg, clock: clk, starter: sessions, s: s, reported: map[string]bool{}, db: db, busy: busy}
+	f := &follower{ctx: ctx, cfg: cfg, clock: clk, starter: sessions, s: s, reported: map[string]bool{}, db: db, busy: busy, child: map[string]*tracked{}, skipped: map[string]bool{}}
 	defer f.stop()
 	f.look(true)
 	if f.root == nil && !f.refused {
@@ -187,8 +191,9 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 			}
 		case <-ticks:
 			if !f.ending {
+				now := clk.Now()
 				f.each(func(t *tracked) {
-					if clk.Now().Before(t.activeUntil) {
+					if wake(t, now) {
 						t.again = true
 					}
 				})
@@ -226,6 +231,16 @@ type follower struct {
 	last  time.Time // when the last opencode run ended
 
 	root *tracked // the session, once its stream started
+
+	children []*tracked          // the root's subagents followed, in the order found
+	child    map[string]*tracked // children by OpenCode session ID
+	skipped  map[string]bool     // subagents refused for good (said once)
+	looks    int                 // looks run, for tracked.looked
+
+	// recheck: an export saw the database change under it; the next look
+	// is one of changes, its exports confirming ones.
+	recheck    bool
+	confirmAll bool // this look's exports are confirming ones
 }
 
 // tracked is a session the follower exports and streams: the root
@@ -234,6 +249,14 @@ type tracked struct {
 	at     place  // its log
 	stream string // its stream's session ID
 	parent string // its ParentSessionID; "" for the root
+
+	launcher string // the OpenCode session that launched it; "" for the root
+	// looked is the follower's look in which it was last exported (one
+	// export a look).
+	looked int
+	// parts are the task parts of its last export: a part not among them
+	// is a new launch, which re-activates the subagent it names.
+	parts map[string]bool
 
 	sess sessionsource.Session
 	log  *sessionLog
@@ -314,6 +337,9 @@ func (f *follower) each(fn func(*tracked)) {
 	if f.root != nil {
 		fn(f.root)
 	}
+	for _, c := range f.children {
+		fn(c)
+	}
 }
 
 // wantsAgain is whether a tracked session asks for another export.
@@ -359,10 +385,12 @@ func (f *follower) fingerprint() string {
 // a session asks for another export (force: always): it finds a new
 // session first and starts its stream, then exports it.
 func (f *follower) look(force bool) {
-	changed := f.fingerprint() != f.print
+	changed := f.fingerprint() != f.print || f.recheck
 	if f.ambiguous || !force && !changed && !f.wantsAgain() {
 		return
 	}
+	f.confirmAll, f.recheck = f.recheck, false
+	f.looks++
 	if f.busy != nil {
 		f.busy(true)
 		defer f.busy(false) // after the time and fingerprint below
@@ -377,12 +405,20 @@ func (f *follower) look(force bool) {
 	if force || changed || f.root.again {
 		f.exportTracked(f.root)
 	}
+	// Each child once a look; children found meanwhile join as the list is
+	// walked.
+	for i := 0; i < len(f.children); i++ { //nolint:intrange // the list grows as it is walked
+		if c := f.children[i]; c.looked != f.looks && due(c, f.clock.Now(), force || changed) {
+			f.exportTracked(c)
+		}
+	}
 }
 
 // exportTracked exports t and takes the export (take).
 func (f *follower) exportTracked(t *tracked) {
-	confirming := t.confirming
+	confirming := t.confirming || f.confirmAll
 	t.again, t.confirming = false, false
+	t.looked = f.looks
 	before := f.fingerprint()
 	data, err := export(f.ctx, f.cfg, t.id())
 	f.take(t, data, err, confirming, before)
@@ -392,12 +428,14 @@ func (f *follower) exportTracked(t *tracked) {
 // wakes its stream; before is the database's fingerprint before the export
 // ran.
 func (f *follower) take(t *tracked, data []byte, err error, confirming bool, before string) {
+	var lines [][]byte
 	if err == nil {
 		// As the old update: an export it can't read, or a log it can't
 		// write, changes nothing (0, 0), and a database changed under it
 		// still asks for the confirming export.
 		var changed, drops int
-		lines, perr := transcript.OpenCodeSnapshotLines(data)
+		var perr error
+		lines, perr = transcript.OpenCodeSnapshotLines(data)
 		if perr != nil {
 			err = fmt.Errorf("read the export: %w", perr)
 		} else {
@@ -406,12 +444,14 @@ func (f *follower) take(t *tracked, data []byte, err error, confirming bool, bef
 		switch {
 		case changed+drops > 0:
 			t.again, t.activeUntil = true, f.clock.Now().Add(active)
+			t.changedAt = f.clock.Now()
 			t.sess.Changed()
 		case !confirming && f.fingerprint() != before:
 			// The database changed while opencode ran: its own touch, or
 			// a write the export may have missed. Export once more; that
 			// export's own touch asks for no other.
 			t.again, t.confirming = true, true
+			f.recheck = true
 		}
 	}
 	if f.ctx.Err() != nil && err != nil {
@@ -427,6 +467,13 @@ func (f *follower) take(t *tracked, data []byte, err error, confirming bool, bef
 	}
 	if markErr := t.log.markFailed(t.failed); markErr != nil {
 		f.reportOnce("OpenCode session " + t.id() + ": " + markErr.Error())
+	}
+	if err == nil {
+		if t.parent != "" {
+			t.unfinished = unfinished(lines)
+			exported(t, f.clock.Now())
+		}
+		f.adopt(t, lines)
 	}
 }
 
@@ -478,7 +525,147 @@ func (f *follower) start() bool {
 	f.root = t
 	f.cfg.Report("Streaming OpenCode session " + t.id())
 	f.cfg.Report("Its messages, redacted, are logged to " + logPath(f.cfg, t.id()))
+	f.seed()
 	return true
+}
+
+// refusal starts a report of the root's subagent child not streamed.
+func (f *follower) refusal(child string) string {
+	return NotStreaming + " " + f.root.id() + "'s subagent " + child
+}
+
+// adopt follows the subagents launcher l's export (lines) names: one not
+// followed yet is started (follow); a call not in l's last export (a new
+// launch, one reusing a subagent through task_id with its call maybe
+// completed already) re-activates its subagent; which of l's subagents
+// are being launched is noted (calling).
+func (f *follower) adopt(l *tracked, lines [][]byte) {
+	calling, parts := map[string]bool{}, map[string]bool{}
+	for _, c := range launches(lines) {
+		parts[c.part] = true
+		if c.running() {
+			calling[c.child] = true
+		}
+		t := f.child[c.child]
+		if t == nil {
+			f.follow(l, c.child) // exports it: nothing more this look
+			continue
+		}
+		if !l.parts[c.part] {
+			t.again, t.final = true, false
+		}
+	}
+	l.parts = parts
+	for _, c := range f.children {
+		if c.launcher == l.id() {
+			c.calling = calling[c.id()]
+		}
+	}
+}
+
+// follow starts following subagent child, which launcher l's export names.
+// In order:
+//  1. Within the cap and with an ID entire-api takes, it is exported.
+//  2. Its export must name l as its parent.
+//  3. Its .parent is written, its log created and its stream started.
+//  4. The export is taken.
+//
+// A refusal is said once and the subagent is never followed. A failed
+// export or start is said once, leaves no file, and is tried again when
+// l names it again.
+func (f *follower) follow(l *tracked, child string) {
+	if f.skipped[child] {
+		return
+	}
+	stream, ok := childStreamID(f.root.id(), child)
+	switch {
+	case !ValidID(child):
+		f.skip(child, f.refusal(fmt.Sprintf("%.40q", child))+": not an OpenCode session ID.")
+		return
+	case !ok:
+		f.skip(child, fmt.Sprintf("%s: its stream ID would pass entire-api's %d characters.", f.refusal(child), maxStreamID))
+		return
+	case len(f.children) >= maxChildren:
+		f.skip(child, fmt.Sprintf("%s: the limit is %d subagents a session.", f.refusal(child), maxChildren))
+		return
+	}
+	before := f.fingerprint()
+	data, err := export(f.ctx, f.cfg, child)
+	if err != nil {
+		if f.ctx.Err() == nil {
+			f.reportOnce("Cannot export OpenCode subagent " + child + " (tried again when it is named again): " + err.Error())
+		}
+		return
+	}
+	if p := exportParent(data); p != l.id() {
+		f.skip(child, fmt.Sprintf("%s: it names %.40q as its parent, not %s.", f.refusal(child), p, l.id()))
+		return
+	}
+	t := &tracked{at: place{root: f.root.id(), id: child}, stream: stream, parent: l.stream, launcher: l.id(), changedAt: f.clock.Now(), looked: f.looks}
+	if err := writeParent(f.cfg.Repo, t.at, t.parent); err != nil {
+		f.reportOnce("Cannot follow OpenCode subagent " + child + " (tried again when it is named again): " + err.Error())
+		return
+	}
+	if !f.startChild(t) {
+		return
+	}
+	f.take(t, data, nil, false, before)
+}
+
+// startChild opens subagent t and adds it to the children; a failure is
+// said once.
+func (f *follower) startChild(t *tracked) bool {
+	if err := f.open(t); err != nil {
+		f.reportOnce("Cannot stream OpenCode subagent " + t.id() + err.Error())
+		return false
+	}
+	f.children = append(f.children, t)
+	f.child[t.id()] = t
+	f.cfg.Report("Streaming OpenCode subagent " + t.id() + " of " + t.launcher)
+	return true
+}
+
+// skip refuses subagent child for good, saying msg once.
+func (f *follower) skip(child, msg string) {
+	f.skipped[child] = true
+	f.reportOnce(msg)
+}
+
+// seed starts the subagents an earlier run followed (listChildren), each
+// with the parent its .parent holds, so that its session.open is the
+// first run's. One whose launching call was undone since is still
+// streamed and closed with the root. One whose .parent names no session
+// of the root's, or that passes the cap or the ID length, is said once
+// and skipped. Each is exported on the first look (not yet final): one
+// export per subagent on a resume.
+func (f *follower) seed() {
+	ids, err := listChildren(f.cfg.Repo, f.root.id())
+	if err != nil {
+		f.reportOnce("Cannot list OpenCode session " + f.root.id() + "'s subagents: " + err.Error())
+		return
+	}
+	for _, id := range ids {
+		if f.child[id] != nil {
+			continue
+		}
+		stream, ok := childStreamID(f.root.id(), id)
+		if !ok {
+			f.skip(id, fmt.Sprintf("%s: its stream ID would pass entire-api's %d characters.", f.refusal(id), maxStreamID))
+			continue
+		}
+		if len(f.children) >= maxChildren {
+			f.skip(id, fmt.Sprintf("%s: the limit is %d subagents a session.", f.refusal(id), maxChildren))
+			continue
+		}
+		at := place{root: f.root.id(), id: id}
+		parent, err := readParent(f.cfg.Repo, at)
+		launcher, valid := launcherOf(f.root.id(), parent)
+		if err != nil || !valid || launcher == id {
+			f.skip(id, f.refusal(id)+": its saved parent is unreadable or not one of the session's.")
+			continue
+		}
+		f.startChild(&tracked{at: at, stream: stream, parent: parent, launcher: launcher, changedAt: f.clock.Now()})
+	}
 }
 
 // open starts the stream of t's log, creating the log first (the stream's
@@ -499,6 +686,7 @@ func (f *follower) open(t *tracked) error {
 		Open:            func() (*os.File, error) { return openLogRead(repo, at) },
 		Edits:           editNaming(repo, f.s.Dir),
 		ParentSessionID: t.parent,
+		Subagents:       subagentNaming(f.s.ID),
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
@@ -530,6 +718,11 @@ func (f *follower) finish() {
 	if f.root.failed {
 		f.cfg.Report(NotStreaming + " " + f.root.id() + "'s last changes: its last export failed (see above).")
 	}
+	for _, c := range f.children {
+		if c.failed {
+			f.cfg.Report(f.refusal(c.id()) + "'s last changes: its last export failed (see above).")
+		}
+	}
 	sessionsource.End(f.ctx, f.cfg.FinalFlush, f.cfg.Report, name, f.named(name))
 	f.cfg.Report(name + " ended")
 }
@@ -537,7 +730,11 @@ func (f *follower) finish() {
 // named is every started session with its name for End's reports: the
 // root as name, then its subagents.
 func (f *follower) named(name string) []sessionsource.Named {
-	return []sessionsource.Named{{Name: name, Session: f.root.sess}}
+	out := []sessionsource.Named{{Name: name, Session: f.root.sess}}
+	for _, c := range f.children {
+		out = append(out, sessionsource.Named{Name: "OpenCode subagent " + c.id(), Session: c.sess})
+	}
+	return out
 }
 
 // stop stops every tracked session's stream if it started (ended or not),

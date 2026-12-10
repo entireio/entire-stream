@@ -1,6 +1,10 @@
 package opencode
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -85,5 +89,239 @@ func TestSubagentActivity(t *testing.T) {
 	c = child(func(c *tracked) { c.final = false })
 	if exported(c, now); !c.final || !c.slowAt.Equal(ago(time.Hour)) {
 		t.Errorf("a done subagent's export: final %v, slowAt %v; want final, unchanged", c.final, c.slowAt)
+	}
+}
+
+const grandChild = "ses_g1"
+
+func childStream(id string) string { return testID + ":agent:" + id }
+
+// textPart is a text part saying text.
+func textPart(text string) string { return `{"id":"prt_x","type":"text","text":"` + text + `"}` }
+
+// childDir is testID's folder of subagent logs.
+func childDir(repo string) string {
+	return filepath.Join(repo, ".entire", "tmp", "opencode", testID+".subagents")
+}
+
+// refusal is the start of the report of a refused subagent of root.
+func refusal(root, child string) string { return NotStreaming + " " + root + "'s subagent " + child }
+
+// startFollow follows session root (listed in the checkout), started with st.
+func startFollow(t *testing.T, o *fakeOpenCode, root string, st *fakeStarter) (end chan struct{}, done chan error) {
+	t.Helper()
+	o.sessions(t, root, o.cfg.Repo)
+	s, err := Locate(t.Context(), o.cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return follow(t, o, s, st)
+}
+
+// A running task call names its subagent: the subagent streams while it
+// runs, as the root's child, with the naming that links its card and its
+// own launches, its log and .parent in the root's child folder (which List
+// never shows); at the end every session is ended, flushed and stopped.
+func TestFollowStreamsARunningSubagent(t *testing.T) {
+	t.Parallel()
+	for _, version := range openCodeVersions {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			o := newFakeOpenCode(t, version)
+			o.exportsAs(t, testID, exportOf(testID, "", false, taskPart("prt_t1", testChild, "running")))
+			o.exportsAs(t, testChild, exportOf(testChild, testID, false, textPart("working")))
+			st := &fakeStarter{}
+			end, done := startFollow(t, o, testID, st)
+			waitFor(t, "the subagent's stream", func() bool { _, ok := st.transcript(childStream(testChild)); return ok })
+			tr, _ := st.transcript(childStream(testChild))
+			if tr.ParentSessionID != testID || tr.Subagents == nil || tr.Subagents.ChildSessionID(grandChild) != childStream(grandChild) {
+				t.Errorf("subagent transcript: parent %q, naming %v", tr.ParentSessionID, tr.Subagents)
+			}
+			if root, _ := st.transcript(testID); root.ParentSessionID != "" || root.Subagents == nil {
+				t.Errorf("root transcript: parent %q, naming %v", root.ParentSessionID, root.Subagents)
+			}
+			dir := childDir(o.cfg.Repo)
+			if b, err := os.ReadFile(filepath.Join(dir, testChild+".parent")); err != nil || string(b) != testID {
+				t.Errorf(".parent = %q, %v", b, err)
+			}
+			waitFor(t, "the subagent's log", func() bool {
+				b, _ := os.ReadFile(filepath.Join(dir, testChild+".redacted.jsonl")) //nolint:errcheck // none yet: not yet
+				return strings.Contains(string(b), "working")
+			})
+			close(end)
+			finished(t, done)
+			st.mu.Lock()
+			for i, s := range st.sessions {
+				if got := s.log(); got != endedFlushedStopped {
+					t.Errorf("session %s: %q, want %q", st.starts[i].SessionID, got, endedFlushedStopped)
+				}
+			}
+			st.mu.Unlock()
+			if got, err := List(o.cfg.Repo); err != nil || len(got) != 1 || got[0].ID != testID {
+				t.Errorf("List = %+v, %v; want the root only", got, err)
+			}
+		})
+	}
+}
+
+// OpenCode 2's subagent tool names its subagent the same way, and a
+// subagent's own launch streams as the root's child with its launcher as
+// parent.
+func TestFollowStreamsNestedSubagents(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "2.2.6")
+	o.exportsAs(t, testID, exportV2Of(testID, "", testChild, "running"))
+	o.exportsAs(t, testChild, exportV2Of(testChild, testID, grandChild, "completed"))
+	o.exportsAs(t, grandChild, exportOf(grandChild, testChild, true, textPart("done")))
+	st := &fakeStarter{}
+	end, done := startFollow(t, o, testID, st)
+	waitFor(t, "the nested subagent's stream", func() bool { _, ok := st.transcript(childStream(grandChild)); return ok })
+	if tr, _ := st.transcript(childStream(grandChild)); tr.ParentSessionID != childStream(testChild) {
+		t.Errorf("the nested subagent's parent is %q, want its launcher %q", tr.ParentSessionID, childStream(testChild))
+	}
+	close(end)
+	finished(t, done)
+}
+
+// A subagent that names another parent and one whose ID isn't OpenCode's
+// are refused, each said once: no stream, no file, no opencode run for the
+// invalid ID.
+func TestFollowRefusesSubagents(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.exportsAs(t, testID, exportOf(testID, "", false,
+		taskPart("prt_t1", testChild, "running"),
+		taskPart("prt_t2", "../x", "running")))
+	o.exportsAs(t, testChild, exportOf(testChild, "ses_other", false))
+	st := &fakeStarter{}
+	end, done := startFollow(t, o, testID, st)
+	waitFor(t, "the refusals", func() bool {
+		r := o.reports.String()
+		return strings.Contains(r, refusal(testID, testChild)) && strings.Contains(r, refusal(testID, `"../x"`))
+	})
+	o.touch(t) // another look: nothing said twice
+	waitFor(t, "another export", func() bool { return o.exportsOf(testID) >= 2 })
+	close(end)
+	finished(t, done)
+	if got := st.started(); !slices.Equal(got, []string{testID}) {
+		t.Errorf("started %q, want the root only", got)
+	}
+	if n := o.exportsOf("../x"); n != 0 {
+		t.Errorf("opencode exported an invalid ID %d times", n)
+	}
+	if _, err := os.Stat(childDir(o.cfg.Repo)); err == nil {
+		t.Error("a refused subagent left a child folder")
+	}
+	r := o.reports.String()
+	if strings.Count(r, refusal(testID, testChild)) != 1 || !strings.Contains(r, `names "ses_other" as its parent`) || strings.Count(r, refusal(testID, `"../x"`)) != 1 {
+		t.Errorf("refusals not said once each:\n%s", r)
+	}
+}
+
+// A subagent whose stream ID would pass entire-api's 128 characters is
+// refused, never exported.
+func TestFollowRefusesATooLongSubagentID(t *testing.T) {
+	t.Parallel()
+	root, child := "ses_"+strings.Repeat("r", 70), "ses_"+strings.Repeat("c", 60) // 74+7+64 = 145
+	o := newFakeOpenCode(t, "1.18.33")
+	o.exportsAs(t, root, exportOf(root, "", false, taskPart("prt_t1", child, "running")))
+	o.exportsAs(t, child, exportOf(child, root, false))
+	st := &fakeStarter{}
+	end, done := startFollow(t, o, root, st)
+	waitFor(t, "the refusal", func() bool { return strings.Contains(o.reports.String(), refusal(root, child)+": its stream ID") })
+	close(end)
+	finished(t, done)
+	if n := o.exportsOf(child); n != 0 || len(st.started()) != 1 {
+		t.Errorf("a too long subagent was exported %d times, started %q", n, st.started())
+	}
+}
+
+// A subagent whose first export fails leaves no file and is tried again
+// when its launcher is exported again.
+func TestFollowRetriesASubagentsFirstExport(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.exportsAs(t, testID, exportOf(testID, "", false, taskPart("prt_t1", testChild, "running")))
+	// No export-ses_c1.json yet: its export fails.
+	st := &fakeStarter{}
+	end, done := startFollow(t, o, testID, st)
+	waitFor(t, "the failure's report", func() bool { return strings.Contains(o.reports.String(), "Cannot export OpenCode subagent "+testChild) })
+	if _, ok := st.transcript(childStream(testChild)); ok {
+		t.Fatal("a subagent whose export failed was started")
+	}
+	if _, err := os.Stat(childDir(o.cfg.Repo)); err == nil {
+		t.Fatal("a subagent whose export failed left a child folder")
+	}
+	o.exportsAs(t, testChild, exportOf(testChild, testID, false))
+	o.touch(t)
+	waitFor(t, "the subagent's stream", func() bool { _, ok := st.transcript(childStream(testChild)); return ok })
+	close(end)
+	finished(t, done)
+}
+
+// A resumed run finds its subagents again: from the root's export and from
+// the child folder (one whose launching call was undone since, which the
+// root no longer names), each started with the parent its .parent holds.
+// A .parent naming no session of the root's is skipped and said.
+func TestFollowResumesSubagents(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.exportsAs(t, testID, exportOf(testID, "", true, taskPart("prt_t1", testChild, "completed")))
+	o.exportsAs(t, testChild, exportOf(testChild, testID, true, textPart("done")))
+	o.exportsAs(t, grandChild, exportOf(grandChild, testChild, true, textPart("done")))
+	first := &fakeStarter{}
+	end, done := startFollow(t, o, testID, first)
+	waitFor(t, "the subagent's stream", func() bool { _, ok := first.transcript(childStream(testChild)); return ok })
+	close(end)
+	finished(t, done)
+	// An earlier run also followed grandChild (its call undone since), and
+	// one whose .parent is bad.
+	repo := o.cfg.Repo
+	if err := writeParent(repo, place{root: testID, id: grandChild}, childStream(testChild)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeParent(repo, place{root: testID, id: "ses_bad"}, "ses_elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	again := &fakeStarter{}
+	end, done = startFollow(t, o, testID, again)
+	waitFor(t, "both subagents' streams", func() bool {
+		_, a := again.transcript(childStream(testChild))
+		_, b := again.transcript(childStream(grandChild))
+		return a && b
+	})
+	if tr, _ := again.transcript(childStream(grandChild)); tr.ParentSessionID != childStream(testChild) {
+		t.Errorf("the seeded subagent's parent is %q, want %q (its .parent)", tr.ParentSessionID, childStream(testChild))
+	}
+	close(end)
+	finished(t, done)
+	if _, ok := again.transcript(childStream("ses_bad")); ok {
+		t.Error("a subagent with a bad .parent was started")
+	}
+	if !strings.Contains(o.reports.String(), refusal(testID, "ses_bad")) {
+		t.Errorf("the bad .parent is not said:\n%s", o.reports.String())
+	}
+}
+
+// At most maxChildren subagents per root; the next is said once. It sets
+// maxChildren, so it is not parallel (parallel tests run after it).
+func TestFollowCapsSubagents(t *testing.T) { //nolint:paralleltest // sets maxChildren, which the parallel tests read
+	saved := maxChildren
+	maxChildren = 2
+	t.Cleanup(func() { maxChildren = saved })
+	o := newFakeOpenCode(t, "1.18.33")
+	var parts []string
+	for _, id := range []string{testChild, testChild2, "ses_c3"} {
+		parts = append(parts, taskPart("prt_"+id, id, "completed"))
+		o.exportsAs(t, id, exportOf(id, testID, true, textPart("done")))
+	}
+	o.exportsAs(t, testID, exportOf(testID, "", true, parts...))
+	st := &fakeStarter{}
+	end, done := startFollow(t, o, testID, st)
+	waitFor(t, "the cap's report", func() bool { return strings.Contains(o.reports.String(), "the limit is 2 subagents a session") })
+	close(end)
+	finished(t, done)
+	if got := st.started(); !slices.Equal(got, []string{testID, childStream(testChild), childStream(testChild2)}) {
+		t.Errorf("started %q, want the root and the first 2 subagents", got)
 	}
 }
