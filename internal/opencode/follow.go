@@ -37,6 +37,13 @@ const (
 	// while opencode ran is taken for the run's own, and must not wait for
 	// the session's next change.
 	active = 10 * time.Second
+	// stuckAfter is how long a subagent's unfinished work or running
+	// launch keeps it exported on every change with nothing changing in
+	// it: a crashed or aborted session can show either for good.
+	stuckAfter = 5 * time.Minute
+	// stuckEvery is how often a stuck subagent is exported while the
+	// database changes.
+	stuckEvery = time.Minute
 	// maxReported bounds the status lines remembered as said.
 	maxReported = 256
 )
@@ -239,9 +246,63 @@ type tracked struct {
 	// an export that changed something).
 	activeUntil time.Time
 	failed      bool // its last export failed
+
+	// A subagent's activity (see due):
+	calling    bool      // a call of its launcher's naming it is pending or running
+	unfinished bool      // its last export shows work not done
+	changedAt  time.Time // its last export that changed something, or when it was found
+	slowAt     time.Time // its last export while stuck
+	final      bool      // exported since it was last active
 }
 
 func (t *tracked) id() string { return t.at.id }
+
+// isActive is whether subagent t is exported on every change at now:
+// within the window of its last change, or while a call launching it runs
+// or its own export shows work not done, for at most stuckAfter with
+// nothing changing in it.
+func isActive(t *tracked, now time.Time) bool {
+	return now.Before(t.activeUntil) || (t.calling || t.unfinished) && now.Sub(t.changedAt) < stuckAfter
+}
+
+// due is whether subagent t is exported by a look at now; changed: the
+// database changed, or the look is forced (the end's).
+func due(t *tracked, now time.Time, changed bool) bool {
+	switch {
+	case t.again:
+		return true
+	case isActive(t, now):
+		return changed
+	case !t.final:
+		return true // its final export, since it was last active
+	case t.calling || t.unfinished: // stuck
+		return changed && now.Sub(t.slowAt) >= stuckEvery
+	}
+	return false
+}
+
+// wake is whether a poll at now asks for t's export: within the window of
+// its last change (the root's rule, every session's), or, for a subagent,
+// its final export once it is inactive. A failed one waits for a change.
+func wake(t *tracked, now time.Time) bool {
+	if now.Before(t.activeUntil) {
+		return true
+	}
+	return t.parent != "" && !t.final && !t.failed && !isActive(t, now)
+}
+
+// exported notes subagent t's export at now: its final one when it is no
+// longer active, the time of it when it is stuck.
+func exported(t *tracked, now time.Time) {
+	if isActive(t, now) {
+		t.final = false
+		return
+	}
+	t.final = true
+	if t.calling || t.unfinished {
+		t.slowAt = now
+	}
+}
 
 // each calls fn for every tracked session: the root, then its
 // subagents in the order found.
