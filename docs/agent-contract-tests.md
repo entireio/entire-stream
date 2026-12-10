@@ -59,6 +59,32 @@ CLI's OpenCode adapter links exactly one tool block to it (its
 OpenCode 2's `subagent` tool is checked only by the nightly 2.x job (or a
 local run with OpenCode 2 on `PATH`).
 
+Codex also runs once with subagents (`TestContractSubagent`, plain
+checkout only): its model is a scripted `httptest` server speaking the
+Responses API, which has the parent call Codex's spawn tool
+(`collaboration.spawn_agent`, offered in the request's `additional_tools`
+input item since 0.172; skipped if none is offered), wait for it
+(`wait_agent`), and finish; the subagent just answers. It checks:
+
+1. Exactly two new rollouts, each in a day folder named
+   `rollout-<time>-<id>.jsonl` after its session_meta `id`, every line
+   complete JSON, each ending with its turn's `task_complete`.
+2. The subagent's session_meta is a subagent's and names the parent at
+   `source.subagent.thread_spawn.parent_thread_id`.
+3. The parent's rollout has an `event_msg` `item_completed` naming the
+   subagent: `SubAgentActivity` with `kind` `started` and
+   `agent_thread_id`, or `CollabAgentToolCall` `spawnAgent` with
+   `receiver_thread_ids[0]` (0.172 and 0.176 write only `SubAgentActivity`; their one
+   `CollabAgentToolCall` is the wait's, with no receivers).
+4. The CLI's `CodexItemRolloutDecided` takes the item path for the parent
+   and the response_item path for the subagent.
+
+`TestContractSubagentNested` has the subagent spawn one of its own: its
+rollout records that spawn the same way, and the nested one's source names
+it. With `ENTIRE_CONTRACT_CAPTURE=<dir>`, `TestContractSubagent` writes
+both rollouts there, sanitized: `internal/codex/testdata/subagent/` is one
+such capture (its README says how it was made).
+
 Each runs in folders chosen to exercise the naming rules
 (`agentcontract.Checkouts`):
 
@@ -83,7 +109,7 @@ adds, so the agent names the session itself: `Latest` must pick it.
 | Claude | `claude -p --session-id <id>`, then `claude -p` | none: it writes the transcript, then fails "Not logged in" |
 | Pi | `pi -p --session <file>`, then `pi -p` | a dummy `ANTHROPIC_API_KEY` |
 | Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a real `FACTORY_API_KEY`: since 1.28 droid checks the key before writing the session (a dummy one fails "Authentication failed", issue #89); skipped without |
-| Codex | `codex exec` (the stream command refuses it, but it saves its rollout where an interactive codex does); only where the rollout is saved and the `cwd` its first line names are checked, not the terminal TUI's `originator`/`source`, which `Expect` checks | none: a dummy `CODEX_API_KEY` and a provider of the test's own (in its `CODEX_HOME`'s `config.toml`), an `httptest` server that refuses every request 401; it saves the rollout, then the request fails (codex 0.176 refuses to start with no key at all) |
+| Codex | `codex exec` (the stream command refuses it, but it saves its rollout where an interactive codex does); only where the rollout is saved and the `cwd` its first line names are checked, not the terminal TUI's `originator`/`source`, which `Expect` checks; and once with a subagent (above) | none: a dummy `CODEX_API_KEY` and a provider of the test's own (in its `CODEX_HOME`'s `config.toml`), an `httptest` server that refuses every request 401; it saves the rollout, then the request fails (codex 0.176 refuses to start with no key at all). The subagent tests' server answers as a scripted model instead, and they run with their own `HOME` too (Codex lists skills from `~/.agents`) |
 | Cursor | interactive, in a pseudo-terminal (`script`): `--print` ignores `--new-session-id` | a real login: `CURSOR_API_KEY`, or a `cursor-agent login` the agent sees with the test's empty folders (macOS's keychain, not Linux's config folder); skipped without |
 | OpenCode | `opencode run` (OpenCode 2: `run --standalone`, so no background service is started or used; the stream command doesn't stream `run`, follow-up 107, but it writes the session to the same database) | none: its configuration (in the test's `XDG_CONFIG_HOME`) enables only a provider of the test's own, an `httptest` server: for `TestContractSession` one that refuses every request 401, after the session is written; for `TestContractSubagent` the scripted one above, whose answers call no real model |
 
