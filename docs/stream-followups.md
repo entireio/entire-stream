@@ -1261,8 +1261,12 @@ Missing features, gaps for less common options, and robustness.
     once in `mise run check` on peyton/console-v1 ("timed out waiting for
     the retry", 1.18.33, 10 s bound) and passed on rerun; `internal/opencode`
     is the same as main's there and the trigger's code too, so the flake
-    is the test's, not the console's. Where: `internal/opencode`
-    (`follow_test.go`: `waitFor`, the retry step).
+    is the test's, not the console's. `TestFollowTimingPollAndActive`
+    did the same once in `mise run check` on peyton/console-b2
+    (`manualClock.Armed`'s 15 s wall-clock wait, "Follow asked for no
+    timer"), passing 5 of 5 alone under `-race`. Where: `internal/opencode`
+    (`follow_test.go`: `waitFor`, the retry step;
+    `follow_timing_test.go`: `Armed`).
 
 - **133. Two terminals starting the same session at once.** _(Console)_
     What: when a second `--console` of a session gets `already_running`
@@ -1298,14 +1302,50 @@ Missing features, gaps for less common options, and robustness.
     the width it started with. Where: `console/view.go`, `resizeSignals`
     in `hostproc_windows.go`.
 
-- **151. Prompts from the session's page (trail B2).** _(Console)_ What:
-    let the session's page send prompts to a console session. Why: trail
-    B1's page can stop a turn, answer a permission request and end the
-    session, but not prompt. Where: the console spec's web control
-    (`docs/specs/claude-stream.md`, `entire stream claude --console`, item
-    11), `internal/stream/console/commands.go` (a prompt command beside
-    Stop, Allow/Deny and End) and entire-api's `host/commands/claim` route and
-    the page's console routes.
+- **154. Page prompts a silent host leaves claimed.** _(Console)_
+    What: page prompts the host holds and never reports stay `claimed`
+    (or `sent`) on entire-api when the host's final state doesn't reach
+    it. The host leaves unreported, by design, a prompt its poll claimed
+    after the session began to end, the prompts held (claimed, not yet
+    written) at the end, a write cut off by the end, and the held prompts
+    `goQuiet` drops when it stops reporting (`not_owner`, an expired
+    login, a refusal for good): entire-api's `session_ended` closes them
+    on `host/state phase: "ended"`, and `host_replaced` when a new host
+    registers. Why: if that state never arrives (the host offline at the
+    end, the end's drain bound hit, or a quiet host, which sends nothing
+    more), they stay claimed for good: settling a silent host offline
+    cancels waiting prompts only (`host_offline`; "a claimed prompt stays
+    the host's"), and they count against the page's cap of 32 unsent
+    prompts until a new host takes the session. The host can't help:
+    its reports travel the same queue as the final state. Where: the fix
+    belongs in entire-api's offline settle: close a silent host's
+    claimed and sent prompts too (`host_offline`), or close them when a
+    host that never reported `ended` is settled offline for good.
+    entire-stream's side: `console/prompts.go` (`pagePrompt`'s `ending`
+    case, `promptFailed`), `console/host.go` (`goQuiet`, `finish`), and
+    the model's settle (`streamtest/consolemodel.go`) once entire-api
+    changes.
+
+- **155. Expanding the page's slash-command allowlist.** _(Console)_
+    What: v1 uses a fail-closed allowlist (`pageAllowedCommands`:
+    `/compact`, `/cost`, `/model`, plus `/exit`), refusing all other slash
+    commands from the page. In v1.1, consider allowing safe custom
+    commands or additional built-in commands once verified headless.
+    Where: `internal/stream/claude/console.go` (`pageAllowedCommands`).
+
+- **156. A page prompt's bypass turn is stopped after it started.**
+    _(Console)_ What: keep a page prompt from starting a turn in
+    `bypassPermissions` at all, rather than interrupting the turn once
+    it reported its mode. Why: Claude reports its permission mode only
+    with a turn's start, so a page prompt held while control was on,
+    whose turn starts in bypass (the mode changed after the claim:
+    settings, or a plan's exit), runs until the interrupt lands, and
+    Claude may run a tool without asking meanwhile; entire-api refuses
+    page prompts in bypass, so only this window is open. Where:
+    `console/prompts.go` (`pageTurnStarted`, `nextPagePrompt`); needs a
+    way to read Claude's mode before writing (a headless status request,
+    if Claude adds one), tested by
+    `console.TestHostBypassPagePromptStoppedAfterTheFact`.
 
 ## Low
 

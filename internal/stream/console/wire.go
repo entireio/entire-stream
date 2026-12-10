@@ -46,7 +46,7 @@ const (
 
 // Line is one printed line of the session.
 type Line struct {
-	Kind  string `json:"kind"` // prompt, text, tool, output, notice, failure
+	Kind  string `json:"kind"` // prompt, page_prompt, text, tool, output, notice, failure
 	Text  string `json:"text"`
 	Fix   string `json:"fix,omitempty"`
 	Depth int    `json:"depth,omitempty"` // 1 inside a subagent
@@ -54,12 +54,13 @@ type Line struct {
 
 // Line kinds.
 const (
-	linePrompt  = "prompt"
-	lineText    = "text"
-	lineTool    = "tool"
-	lineOutput  = "output"
-	lineNotice  = "notice"
-	lineFailure = "failure"
+	linePrompt     = "prompt"
+	linePagePrompt = "page_prompt" // a prompt the session's page sent
+	lineText       = "text"
+	lineTool       = "tool"
+	lineOutput     = "output"
+	lineNotice     = "notice"
+	lineFailure    = "failure"
 )
 
 // PermissionView is a permission prompt; Outcome is empty while it waits.

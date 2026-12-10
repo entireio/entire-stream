@@ -31,8 +31,9 @@ func TestFailureMessages(t *testing.T) {
 		{Failure{Kind: FailRepoNotOnboarded}, "This repo isn't on Entire yet", "Onboard it with 'entire repo mirror add /gh/OWNER/REPO', then try again"},
 		{Failure{Kind: FailAlreadyRunning, SessionID: testSession, Machine: "mini"},
 			"running on mini: reattach there with `entire stream claude:" + testSession + " --console`, or End it from the session's page", ""},
-		{Failure{Kind: FailAlreadyRunning, Superseded: true},
-			"A newer host took this session over: Claude keeps running here, but Entire no longer shows it", ""},
+		{Failure{Kind: FailAlreadyRunning, Superseded: true, SessionID: testSession},
+			"A newer host took this session over: Claude keeps running here, but Entire no longer shows it.",
+			"Reattach to the newer host with `entire stream claude:" + testSession + " --console` on the machine it runs on"},
 	} {
 		what, fix := tc.f.Message(claudeNames)
 		if what != tc.what || fix != tc.fix {

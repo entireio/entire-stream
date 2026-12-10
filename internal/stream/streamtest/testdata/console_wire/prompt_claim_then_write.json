@@ -1,0 +1,36 @@
+{
+  "name": "prompt_claim_then_write",
+  "doc": "A page prompt is claimed by the host's next poll (claimed lists it with its text, never commands); every poll lists it again until the host reports it, so a lost answer is recovered; after prompt.sent it leaves claimed. A seq that is not one of the session's prompts refuses the batch. A slash command whose output finished is read with no turn: prompt.read without turn_id moves a sent prompt to read, and a claimed one not at all (it is stored, 200, and the prompt stays claimed).",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": true}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "fix the build"}},
+     "response": {"status": 200, "body": {"seq": 1, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [{"seq": 1, "text": "fix the build"}], "commands": []}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 0, "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [{"seq": 1, "text": "fix the build"}], "commands": []}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "p1.sent", "kind": "prompt.sent", "body": {"seq": 1}}]}},
+     "response": {"status": 200, "body": {"ids": [4]}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 0, "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [], "commands": []}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "p1.read", "kind": "prompt.read", "body": {"seq": 1, "turn_id": "t1"}}]}},
+     "response": {"status": 200, "body": {"ids": [5]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "x", "kind": "prompt.sent", "body": {"seq": 9}}]}},
+     "response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_event", "title": "Bad Request", "status": 400, "detail": "events[0]", "code": "invalid_event", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "/cost"}},
+     "response": {"status": 200, "body": {"seq": 2, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 0, "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [{"seq": 2, "text": "/cost"}], "commands": []}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "p2.early", "kind": "prompt.read", "body": {"seq": 2}}]}},
+     "response": {"status": 200, "body": {"ids": [8]}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 0, "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [{"seq": 2, "text": "/cost"}], "commands": []}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [
+       {"key": "p2.sent", "kind": "prompt.sent", "body": {"seq": 2}},
+       {"key": "p2.read", "kind": "prompt.read", "body": {"seq": 2}}]}},
+     "response": {"status": 200, "body": {"ids": [9, 10]}}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 0, "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [], "commands": []}}}
+  ]
+}

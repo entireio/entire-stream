@@ -1,0 +1,20 @@
+{
+  "name": "control_off_cancels_waiting",
+  "doc": "A switch to watch-only (bypass) cancels the page's waiting prompt, so the host's next poll claims nothing; prompts are then refused web_off, reason bypass, until control is back on.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": true}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "hi"}},
+     "response": {"status": 200, "body": {"seq": 1, "state": "waiting"}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "idle", "control": {"on": false, "reason": "bypass"}}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "wait": 0}},
+     "response": {"status": 200, "body": {"cursor": 0, "claimed": [], "commands": []}}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "again"}},
+     "response": {"status": 409, "body": {"type": "https://entire.com/errors/web_off", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "web_off", "request_id": "{{string}}", "reason": "bypass"}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "idle", "control": {"on": true}}},
+     "response": {"status": 204}},
+    {"request": {"method": "POST", "path": "console/prompts", "body": {"text": "again"}},
+     "response": {"status": 200, "body": {"seq": 2, "state": "waiting"}}}
+  ]
+}

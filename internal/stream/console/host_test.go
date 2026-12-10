@@ -21,6 +21,7 @@ const (
 	testOther     = "mini" // another machine
 	testAgentName = "claude-code"
 	testExit      = "/exit"
+	testClear     = "/clear"
 	testRegister  = "register" // the fake API's register calls
 	testMode      = "default"
 	testOddMode   = "dontAsk" // a mode the page doesn't act in
@@ -142,14 +143,21 @@ type hostRig struct {
 	mark  int64 // the test's own terminal's bookmark
 }
 
-func newHostRig(t *testing.T, registered bool) *hostRig {
+func newHostRig(t *testing.T, registered bool) *hostRig { return newHostRigWith(t, registered, nil) }
+
+// newHostRigWith is newHostRig with edit's changes to the host's config.
+func newHostRigWith(t *testing.T, registered bool, edit func(*hostConfig)) *hostRig {
 	t.Helper()
 	r := &hostRig{api: &fakeAPI{err: map[string]error{}}, drv: newFakeDriver(), clock: newFakeClock()}
-	r.h = newHost(t.Context(), hostConfig{Names: claudeNames, AgentName: testAgentName, SessionID: testSession,
+	cfg := hostConfig{Names: claudeNames, AgentName: testAgentName, SessionID: testSession,
 		HostID: testHostID, Machine: testMachine, Driver: r.drv, API: r.api, Clock: r.clock,
 		Delay: func(int, time.Duration) time.Duration { return time.Second }, Registered: registered,
-		Refuse: map[string]string{"/clear": "/clear isn't available in the console yet: exit and start a new console."},
-		Log:    func(s string) { r.log = append(r.log, s) }})
+		Refuse: map[string]string{testClear: "/clear isn't available in the console yet: exit and start a new console."},
+		Log:    func(s string) { r.log = append(r.log, s) }}
+	if edit != nil {
+		edit(&cfg)
+	}
+	r.h = newHost(t.Context(), cfg)
 	if !registered {
 		r.h.queueRegister()
 	}
@@ -192,8 +200,17 @@ func (r *hostRig) send(t *testing.T) []string {
 
 // shown is what a terminal attached from the start was shown since the
 // last call, one string each.
-func (r *hostRig) shown() []string {
-	out, mark, _ := r.h.msgs.read(r.mark, nil)
+func (r *hostRig) shown() []string { return r.shownUntil(nil) }
+
+// shownNow is shown without waiting: nil when nothing was shown since.
+func (r *hostRig) shownNow() []string {
+	done := make(chan struct{})
+	close(done)
+	return r.shownUntil(done)
+}
+
+func (r *hostRig) shownUntil(done chan struct{}) []string {
+	out, mark, _ := r.h.msgs.read(r.mark, done)
 	r.mark = mark
 	var s []string
 	for _, m := range out {
@@ -278,18 +295,29 @@ func TestHostClearRefusedExitEnds(t *testing.T) {
 }
 
 // A host another took over stops reporting: what waited is dropped,
-// nothing more is queued, the terminals say why, and the agent goes on.
+// nothing more is queued, the terminals say why and how to reattach, once
+// (the poller's and a queued call's refusals after the heartbeat's say
+// nothing more), and the agent goes on.
 func TestHostSupersededStopsReporting(t *testing.T) {
 	t.Parallel()
 	r := newHostRig(t, true)
 	r.do(evReport{Report{Kind: ReportTurnStart}})
-	r.do(evRefused{"heartbeat", &livestream.HostError{StatusCode: 409, Code: livestream.CodeHostSuperseded}})
+	superseded := &livestream.HostError{StatusCode: 409, Code: livestream.CodeHostSuperseded}
+	r.do(evRefused{"heartbeat", superseded}, evRefused{testPollCall, superseded}, evRefused{"permission r1", superseded})
 	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}})
 	if sent := r.send(t); len(sent) != 0 {
 		t.Fatalf("reported after being replaced: %q", sent)
 	}
 	got := r.shown()
-	if want := "failure: A newer host took this session over: Claude keeps running here, but Entire no longer shows it"; !contains(got, want) {
+	want := "failure: A newer host took this session over: Claude keeps running here, but Entire no longer shows it. " +
+		"(Reattach to the newer host with `entire stream claude:" + testSession + " --console` on the machine it runs on)"
+	n := 0
+	for _, l := range got {
+		if strings.HasPrefix(l, "failure: A newer host") {
+			n++
+		}
+	}
+	if !contains(got, want) || n != 1 {
 		t.Fatalf("shown %q", got)
 	}
 }
@@ -538,7 +566,7 @@ func TestHostEndsWhenIdleAfterQuiet(t *testing.T) {
 
 	local := newHostRig(t, true)
 	local.do(evInput{wireMsg{Type: msgPrompt, Text: "/context"}}, evInput{wireMsg{Type: msgEndWhenIdle}},
-		evReport{Report{Kind: ReportOutput, Text: "Total cost: $0"}})
+		evReport{Report{Kind: ReportOutput, Text: testCostOut}})
 	if local.h.ending {
 		t.Fatal("ending before the quiet bound")
 	}
@@ -793,5 +821,18 @@ func TestHostEndStopsThePoller(t *testing.T) {
 	if got, want := r.api.lastControl(t), controlNotSupported; got != want {
 		t.Fatalf("control after a late poller report: %s, want %s", got, want)
 	}
+	<-r.drv.Done()
+}
+
+// The terminal's commands read as the page's do: /exit with words after
+// it, or /clear after a tab, is the command.
+func TestHostTypedCommandsAnyWhitespace(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evInput{wireMsg{Type: msgPrompt, Text: "/clear\tnow"}})
+	if ops := r.ops(); len(ops) != 0 {
+		t.Fatalf("to the agent: %q", ops)
+	}
+	r.do(evInput{wireMsg{Type: msgPrompt, Text: "/exit please"}})
 	<-r.drv.Done()
 }

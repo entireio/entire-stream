@@ -24,11 +24,12 @@ import (
 // session ingest (as Ingest), the console's host routes (Appendix A of
 // entire-api's console trail A plan), web control (Appendix B1 of its B1
 // plan: the page's writes and the host's long-poll of them,
-// consolemodel_commands.go), the page's stream's snapshot and the repo's
-// metadata (its group), behind bearer tokens, on a clock the test moves (the
-// long-poll alone waits in real time). The console's routes are addressed
-// by RepoGroupID only (anything else: 400 repo_group_id_required); the
-// ingest by any repo id.
+// consolemodel_commands.go), prompts from the page (Appendix B2 of its B2
+// plan, consolemodel_prompts.go), the page's stream's snapshot and the
+// repo's metadata (its group), behind bearer tokens, on a clock the test
+// moves (the long-poll alone waits in real time). The console's routes are
+// addressed by RepoGroupID only (anything else: 400
+// repo_group_id_required); the ingest by any repo id.
 // testdata/console_wire's flows, copied from entire-api, are replayed
 // against it (consolemodel_test.go), so it answers as the server does.
 type Model struct {
@@ -55,6 +56,9 @@ type Model struct {
 	// doesn't hold the repo.
 	elsewhereCommands int
 	requests          atomic.Int64 // refusals answered: their request_id
+	// idempotency are the page prompts posted with an Idempotency-Key, by
+	// caller, session and key (idempotentPrompt).
+	idempotency map[string]idempotencySlot
 }
 
 // ModelLimits are entire-api's console caps per session (A.11); a test
@@ -141,7 +145,7 @@ func NewModel(t *testing.T, ownerToken string) (*Model, string) {
 	t.Helper()
 	m := &Model{Ingest: &Ingest{kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}},
 		now: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), tokens: map[string]string{ownerToken: Owner}, sessions: map[string]*modelSession{},
-		limits: DefaultModelLimits, ownerToken: ownerToken}
+		limits: DefaultModelLimits, ownerToken: ownerToken, idempotency: map[string]idempotencySlot{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", m.ingest)
 	for _, route := range []string{routeRegister, routeHeartbeat, routeState, routeEvents, routePermissions, routeResolve} {
@@ -343,6 +347,10 @@ var hostKinds = map[string][]fieldRule{
 	"terminal.detached": {},
 	"failure":           nil,
 	"command.expired":   {{name: "seq", required: true, integer: true}, {name: "why", required: true, allowed: []string{"late"}}},
+	"prompt.sent":       {{name: "seq", required: true, integer: true}},
+	"prompt.read":       {{name: "seq", required: true, integer: true}, {name: "turn_id", turnID: true}}, // no turn: a slash command done
+	"prompt.cancelled": {{name: "seq", required: true, integer: true},
+		{name: "why", required: true, allowed: []string{"write_failed", "refused", "web_off", "stopped", "exit", "bypass"}}},
 }
 
 // normalizeEvent is a host event's body as entire-api stores it: only the
@@ -790,7 +798,56 @@ func (m *Model) snapshot(s *modelSession) map[string]any {
 	for _, e := range s.log {
 		events = append(events, map[string]any{"id": e.ID, "kind": e.Kind, "body": e.Body, "created_at": isoMillis(e.At)})
 	}
-	return map[string]any{"host": host, "permissions": perms, "events": events, "last_event_id": len(s.log)}
+	return map[string]any{"host": host, "permissions": perms, "prompts": m.promptsView(s), "events": events, "last_event_id": len(s.log)}
+}
+
+// finalPromptsShown is how many final prompts (read, cancelled) the
+// snapshot lists beside the open ones (entire-api's ConsoleFinalPrompts).
+const finalPromptsShown = 20
+
+// promptsView is the snapshot's prompts: the open ones and the newest
+// finalPromptsShown final ones, by seq, a silent host's waiting ones shown
+// cancelled (host_offline) as settling will store them, nothing written.
+func (m *Model) promptsView(s *modelSession) []map[string]any {
+	settling := m.needsSettle(s.current)
+	finals := 0
+	var shown []*modelCommand
+	for i := len(s.commands) - 1; i >= 0; i-- {
+		c := s.commands[i]
+		if c.kind != "prompt" {
+			continue
+		}
+		if final := c.state == "read" || c.state == "cancelled"; final {
+			if finals == finalPromptsShown {
+				continue
+			}
+			finals++
+		}
+		shown = append(shown, c)
+	}
+	slices.Reverse(shown)
+	out := []map[string]any{}
+	for _, c := range shown {
+		state, why, updated := c.state, c.why, c.updated
+		if updated.IsZero() {
+			updated = c.at
+		}
+		if settling && state == "waiting" {
+			state, why, updated = "cancelled", "host_offline", s.current.seen
+			if c.at.After(updated) {
+				updated = c.at
+			}
+		}
+		v := map[string]any{"seq": c.seq, "text": c.text, "state": state, "turn_id": nil, "created_at": isoMillis(c.at), "updated_at": isoMillis(updated)}
+		if why != "" {
+			v["why"] = why
+		}
+		if c.turn != "" {
+			v["turn_id"] = c.turn
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 func newModelHost(id, machine string, now time.Time) *modelHost {
@@ -824,6 +881,7 @@ func (m *Model) settle(s *modelSession) {
 		h.phase = "idle"
 	}
 	m.appendAt(s, "host.offline", map[string]string{"host_id": h.id, "machine": h.machine}, h.seen)
+	m.closePrompts(s, "host_offline", "waiting") // a claimed one stays the host's
 	m.expireCommands(s)
 	m.wakePolls(s) // a console change: a parked poll's next pass admits its host
 }
@@ -905,6 +963,9 @@ func (m *Model) register(s *modelSession, b hostBody) (int, any) {
 			}
 		}
 		m.newHost(s)
+		if cur != nil { // the old host's claims will never be reported here
+			m.closePrompts(s, "host_replaced", openPromptStates...)
+		}
 		s.announced[b.HostID] = true
 		s.current = newModelHost(b.HostID, b.Machine, m.now)
 		if len(b.Agent) > 0 && string(b.Agent) != "null" {
@@ -912,14 +973,20 @@ func (m *Model) register(s *modelSession, b hostBody) (int, any) {
 		}
 		m.append(s, "host.online", body)
 	}
-	m.control(s.current, b)
+	m.control(s, s.current, b)
 	return http.StatusOK, map[string]any{"$schema": "https://model/schemas/LiveHostRegisterOutputBody.json", "host_id": b.HostID, "web": s.current.web}
 }
 
-// control records a host's control report (nil keeps it).
-func (m *Model) control(h *modelHost, b hostBody) {
-	if b.Control != nil {
-		h.web, h.webReason = b.Control.On, b.Control.Reason
+// control records a host's control report (nil keeps it); a report of
+// watch-only cancels the page's waiting prompts (web_off): a claimed one is
+// the host's to report.
+func (m *Model) control(s *modelSession, h *modelHost, b hostBody) {
+	if b.Control == nil {
+		return
+	}
+	h.web, h.webReason = b.Control.On, b.Control.Reason
+	if !h.web {
+		m.closePrompts(s, "web_off", "waiting")
 	}
 }
 
@@ -940,6 +1007,7 @@ func (m *Model) Control(id string) (on bool, reason string) {
 }
 
 func (m *Model) state(s *modelSession, h *modelHost, b hostBody, data []byte) (int, any) {
+	wasEnded := h.ended
 	h.ended, h.phase = b.Phase == "ended", b.Phase
 	h.turn = ""
 	if b.TurnID != nil && !h.ended {
@@ -957,10 +1025,13 @@ func (m *Model) state(s *modelSession, h *modelHost, b hostBody, data []byte) (i
 	if string(b.LastError) != "null" {
 		h.lastError = b.LastError
 	}
-	m.control(h, b)
 	if h.ended {
 		m.expireCommands(s)
+		if !wasEnded { // an ended session takes nothing more from the page
+			m.closePrompts(s, "session_ended", openPromptStates...)
+		}
 	}
+	m.control(s, h, b)
 	s.state = data
 	return http.StatusNoContent, nil
 }
@@ -971,10 +1042,26 @@ func (m *Model) state(s *modelSession, h *modelHost, b hostBody, data []byte) (i
 // its id and stores nothing under its key); a batch whose new events don't
 // fit the caps is refused whole. A new command.expired must name a
 // decision or stop this host may expire (lateCommands), and expires it.
+// B2: a prompt report whose seq is not one of the session's prompts
+// refuses the batch; one that moves its prompt (moves) passes the caps;
+// each stored anew moves its prompt as the state it finds then allows
+// (applyPrompt).
 func (m *Model) events(s *modelSession, b hostBody, bodies []json.RawMessage) (int, any) {
 	late, bad := m.lateCommands(s, b, bodies)
 	if bad >= 0 {
 		return http.StatusBadRequest, invalidEvent(bad)
+	}
+	exempt := make([]bool, len(b.Events))
+	seen := map[int64]bool{}
+	for i, e := range b.Events {
+		if !isPromptReport(e.Kind) {
+			continue
+		}
+		r := decodePromptReport(bodies[i])
+		if s.prompt(r.Seq) == nil {
+			return http.StatusBadRequest, invalidEvent(i)
+		}
+		exempt[i] = s.moves(b.HostID, e.Kind, r, seen)
 	}
 	type held struct {
 		kind string
@@ -990,7 +1077,9 @@ func (m *Model) events(s *modelSession, b hostBody, bodies []json.RawMessage) (i
 		}
 		if !ok {
 			batch[key] = held{e.Kind, bodies[i]}
-			added, size = added+1, size+int64(len(bodies[i]))
+			if !exempt[i] {
+				added, size = added+1, size+int64(len(bodies[i]))
+			}
 			continue
 		}
 		if prev.kind != e.Kind || !sameJSON(prev.body, bodies[i]) {
@@ -1001,6 +1090,7 @@ func (m *Model) events(s *modelSession, b hostBody, bodies []json.RawMessage) (i
 		return http.StatusRequestEntityTooLarge, refusal("control_log_full")
 	}
 	ids := []int64{}
+	moved := false
 	for i, e := range b.Events {
 		key := b.HostID + ":" + e.Key
 		id, ok := s.keys[key]
@@ -1014,8 +1104,14 @@ func (m *Model) events(s *modelSession, b hostBody, bodies []json.RawMessage) (i
 			if late[i] != nil {
 				late[i].state = "expired"
 			}
+			if isPromptReport(e.Kind) && s.applyPrompt(b.HostID, e.Kind, decodePromptReport(bodies[i]), m.now) {
+				moved = true
+			}
 		}
 		ids = append(ids, id)
+	}
+	if moved { // what a poll lists in claimed changed
+		m.wakePolls(s)
 	}
 	return http.StatusOK, map[string]any{"$schema": "https://model/schemas/LiveHostEventsOutputBody.json", "ids": ids}
 }

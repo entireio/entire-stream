@@ -44,8 +44,12 @@ Each file is one flow:
   `POST host/commands/claim {"host_id": …, "after": n, "wait": 0}`:
   fixtures poll with `wait` 0, so every answer is immediate; the long-poll's
   waiting is pinned by `live_session_console_commands_route_test.go`.
-- Page routes (`console/stop`, `console/permissions/{request_id}/propose`,
-  `console/end`) default to the owner, like every step without `as` (the
+- `request.headers` (optional) are sent as given (`{"Idempotency-Key": "k1"}`
+  on `console/prompts`). `response.headers` (optional) must each match the
+  response's exactly; `""` means the header is absent
+  (`{"Idempotency-Replayed": "true"}` on a replayed prompt).
+- Page routes (`console/prompts`, `console/stop`,
+  `console/permissions/{request_id}/propose`, `console/end`) default to the owner, like every step without `as` (the
   page's BFF forwards the owner's token).
 - `null` in an expected body matches only `null` (`{"seq": null}`).
 - Variables, substituted everywhere: `{{host_a}}` (a host ULID minted an
@@ -60,5 +64,5 @@ Each file is one flow:
 - Error bodies are `application/problem+json`: `type`
   (`https://entire.com/errors/<code>`), `title` (the status's reason phrase),
   `status`, `detail`, `code` and `request_id`, plus `machine` on 409
-  `already_running`. `detail` is prose (`"{{string}}"`), except
+  `already_running` and `host_offline`, `reason` on 409 `web_off`. `detail` is prose (`"{{string}}"`), except
   `invalid_event`'s, which names the refused event (`events[i]`).

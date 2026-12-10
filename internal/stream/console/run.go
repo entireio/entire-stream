@@ -34,7 +34,11 @@ type RunConfig struct {
 	Follow func(ctx context.Context, st *agentrun.LinkStarter, end <-chan struct{}) error
 	// Refuse are the typed commands the console refuses, with their line.
 	Refuse map[string]string
-	Status *agentrun.Status
+	// PageAllow are the typed slash commands the session's page may send
+	// (lower case, with leading "/"); any other slash command from the
+	// page is refused (fail-closed), except /exit which ends the session.
+	PageAllow []string
+	Status    *agentrun.Status
 	// Handshake is the host's stdout: what StartHost reads.
 	Handshake io.WriteCloser
 	// StartPipe is the host's stdin, StartHost's pipe: its closing before a
@@ -184,7 +188,7 @@ func RunHost(ctx context.Context, c RunConfig) error {
 		return err
 	}
 	h := newHost(ctx, hostConfig{Names: c.Names, AgentName: c.AgentName, AgentVersion: c.AgentVersion, SessionID: c.SessionID, HostID: hostID, Machine: machine,
-		Driver: c.Driver, API: client, Clock: realClock{}, Delay: client.RetryDelay, Refuse: c.Refuse, Log: c.Status.Line,
+		Driver: c.Driver, API: client, Clock: realClock{}, Delay: client.RetryDelay, Refuse: c.Refuse, PageAllow: c.PageAllow, Log: c.Status.Line,
 		Registered: registered, Checkout: c.Project.Repo})
 	running.Store(h)
 	queueCtx, stopQueue := context.WithCancel(context.WithoutCancel(ctx))

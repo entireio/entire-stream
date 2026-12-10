@@ -16,7 +16,7 @@
     {"request": {"method": "POST", "path": "host/heartbeat/send", "body": {"host_id": "{{host_a}}"}},
      "response": {"status": 204}},
     {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "wait": 0}},
-     "response": {"status": 200, "body": {"cursor": 2, "commands": [
+     "response": {"status": 200, "body": {"cursor": 2, "claimed": [], "commands": [
        {"seq": 1, "kind": "stop", "body": {"turn_id": "t1"}, "created_at": "{{timestamp}}", "age_ms": 31000},
        {"seq": 2, "kind": "decision", "body": {"request_id": "r1", "decision": "allow"}, "created_at": "{{timestamp}}", "age_ms": 31000}]}}},
     {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [
@@ -40,13 +40,13 @@
     {"request": {"method": "POST", "path": "console/end"},
      "response": {"status": 200, "body": {"seq": 4}}},
     {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 2, "wait": 0}},
-     "response": {"status": 200, "body": {"cursor": 4, "commands": [
+     "response": {"status": 200, "body": {"cursor": 4, "claimed": [], "commands": [
        {"seq": 3, "kind": "stop", "body": {"turn_id": "t1"}, "created_at": "{{timestamp}}", "age_ms": 0},
        {"seq": 4, "kind": "end", "body": {}, "created_at": "{{timestamp}}", "age_ms": 0}]}}},
     {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [
        {"key": "late-4", "kind": "command.expired", "body": {"seq": 4, "why": "late"}}]}},
      "response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_event", "title": "Bad Request", "status": 400, "detail": "events[0]", "code": "invalid_event", "request_id": "{{string}}"}}},
     {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 4, "wait": 0}},
-     "response": {"status": 200, "body": {"cursor": 4, "commands": []}}}
+     "response": {"status": 200, "body": {"cursor": 4, "claimed": [], "commands": []}}}
   ]
 }

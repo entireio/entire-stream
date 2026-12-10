@@ -7,23 +7,23 @@
     {"request": {"method": "POST", "path": "console/end", "body": {}},
      "response": {"status": 200, "body": {"seq": 1}}},
     {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "wait": 0}},
-     "response": {"status": 200, "body": {"cursor": 1, "commands": [{"seq": 1, "kind": "end", "body": {}, "created_at": "{{timestamp}}", "age_ms": 0}]}}},
+     "response": {"status": 200, "body": {"cursor": 1, "claimed": [], "commands": [{"seq": 1, "kind": "end", "body": {}, "created_at": "{{timestamp}}", "age_ms": 0}]}}},
     {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 1, "wait": 0}},
-     "response": {"status": 200, "body": {"cursor": 1, "commands": []}}},
+     "response": {"status": 200, "body": {"cursor": 1, "claimed": [], "commands": []}}},
     {"request": {"method": "POST", "path": "console/end", "body": {}},
      "response": {"status": 200, "body": {"seq": 2}}},
     {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 1, "wait": 0}},
-     "response": {"status": 200, "body": {"cursor": 2, "commands": [{"seq": 2, "kind": "end", "body": {}, "created_at": "{{timestamp}}", "age_ms": 0}]}}},
+     "response": {"status": 200, "body": {"cursor": 2, "claimed": [], "commands": [{"seq": 2, "kind": "end", "body": {}, "created_at": "{{timestamp}}", "age_ms": 0}]}}},
     {"advance_s": 46},
     {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_b}}", "machine": "mini", "control": {"on": true}}},
      "response": {"status": 200, "body": {"host_id": "{{host_b}}", "web": true}}},
     {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_b}}", "wait": 0}},
-     "response": {"status": 200, "body": {"cursor": 1, "commands": []}}},
+     "response": {"status": 200, "body": {"cursor": 1, "claimed": [], "commands": []}}},
     {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_a}}", "after": 2, "wait": 0}},
      "response": {"status": 409, "body": {"type": "https://entire.com/errors/host_superseded", "title": "Conflict", "status": 409, "detail": "{{string}}", "code": "host_superseded", "request_id": "{{string}}"}}},
     {"request": {"method": "POST", "path": "console/end", "body": {}},
      "response": {"status": 200, "body": {"seq": 3}}},
     {"request": {"method": "POST", "path": "host/commands/claim", "body": {"host_id": "{{host_b}}", "after": 1, "wait": 0}},
-     "response": {"status": 200, "body": {"cursor": 3, "commands": [{"seq": 3, "kind": "end", "body": {}, "created_at": "{{timestamp}}", "age_ms": 0}]}}}
+     "response": {"status": 200, "body": {"cursor": 3, "claimed": [], "commands": [{"seq": 3, "kind": "end", "body": {}, "created_at": "{{timestamp}}", "age_ms": 0}]}}}
   ]
 }

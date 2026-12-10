@@ -559,6 +559,23 @@ func TestPollCommandsRefusals(t *testing.T) {
 	}
 }
 
+// The answer's claimed prompts decode with their text; a Stop names a
+// turn or a prompt.
+func TestPollCommandsClaimed(t *testing.T) {
+	t.Parallel()
+	answer := `{"cursor":4,"claimed":[{"seq":5,"text":"fix the build\nnow"}],` +
+		`"commands":[{"seq":4,"kind":"stop","body":{"prompt_seq":2},"created_at":"2026-12-05T10:00:00.000Z"}]}`
+	_, _, c := newHostModel(t, map[string][]hostAnswer{commandsRoute: {{status: 200, body: answer}}})
+	got, err := c.PollCommands(t.Context(), "s1", hostA, 3, true, 0)
+	if err != nil || len(got.Claimed) != 1 || got.Claimed[0] != (livestream.HostPrompt{Seq: 5, Text: "fix the build\nnow"}) {
+		t.Fatalf("PollCommands = %+v, %v", got, err)
+	}
+	var stop livestream.StopBody
+	if err := json.Unmarshal(got.Commands[0].Body, &stop); err != nil || stop.PromptSeq != 2 || stop.TurnID != "" {
+		t.Fatalf("stop %+v %v", stop, err)
+	}
+}
+
 // The console's routes are addressed by the repo's repo_ group id, which
 // the host reads once from the repo's metadata (GET /api/v1/repos/<the
 // placement>), with the client's token: the target names the placement

@@ -20,7 +20,7 @@ import (
 // The poller's timing.
 const (
 	commandsWait = 20 * time.Second // host/commands/claim's wait: the server's cap, under its 30 s request timeout
-	pollEarly    = time.Second      // an answer without commands back sooner came early: pause this long
+	pollEarly    = time.Second      // an answer with neither commands nor claimed prompts back sooner came early: pause this long
 	// unsupportedPause is the least wait after an answer without
 	// host/commands/claim (an older replica during a rolling deploy, or a server
 	// from before web control): it may take them later.
@@ -108,7 +108,7 @@ func (p *commandPoller) run(ctx context.Context) {
 			fails, lastLogged = 0, ""
 			p.got(after, hasAfter, c)
 			after, hasAfter = c.Cursor, true
-			if len(c.Commands) == 0 && p.clock.Now().Sub(start) < pollEarly {
+			if len(c.Commands) == 0 && len(c.Claimed) == 0 && p.clock.Now().Sub(start) < pollEarly {
 				pause = pollEarly
 			}
 		case stopsReporting(err):
@@ -146,9 +146,33 @@ func (p *commandPoller) run(ctx context.Context) {
 }
 
 // pageCommands is the loop's bookkeeping of the page's commands: the seqs
-// handled and not yet passed by an answered poll's after.
+// handled and not yet passed by an answered poll's after; and of its
+// prompts (trail B2).
 type pageCommands struct {
 	seen map[int64]bool
+	// taken are the seqs of the claimed prompts the loop took: a plain
+	// set, never pruned (no bookkeeping of what the server still lists).
+	taken map[int64]bool
+	// held are the page prompts taken and not written yet, in seq order;
+	// current is the one written and not done (prompts.go).
+	held    []livestream.HostPrompt
+	current *webPrompt
+}
+
+// take returns the claimed prompts not taken yet, in the order listed,
+// and marks them.
+func (p *pageCommands) take(claimed []livestream.HostPrompt) []livestream.HostPrompt {
+	if p.taken == nil {
+		p.taken = map[int64]bool{}
+	}
+	var out []livestream.HostPrompt
+	for _, c := range claimed {
+		if !p.taken[c.Seq] {
+			p.taken[c.Seq] = true
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // fresh returns the commands of an answer to a poll from after (hasAfter
@@ -182,6 +206,9 @@ func (h *host) commands(after int64, hasAfter bool, c livestream.HostCommands) {
 	if h.quiet {
 		return // a poll answer in flight when reporting stopped: not taken
 	}
+	for _, p := range h.page.take(c.Claimed) { // first: a Stop in the same answer finds its prompt
+		h.pagePrompt(p)
+	}
 	for _, cmd := range h.page.fresh(after, hasAfter, c.Commands) {
 		if h.ending {
 			return
@@ -201,25 +228,30 @@ func (h *host) commands(after int64, hasAfter bool, c livestream.HostCommands) {
 	}
 }
 
-// pageStop interrupts the running turn, if it is the one the page stopped,
-// at most once per turn: the turn ends by web.
+// pageStop stops the turn the page named: the running one by its id (B1),
+// or page prompt prompt_seq (B2: pageStopPrompt). At most once per turn;
+// by web.
 func (h *host) pageStop(cmd livestream.HostCommand, on bool) {
-	var b struct {
-		TurnID string `json:"turn_id"`
-	}
+	var b livestream.StopBody
 	switch {
-	case json.Unmarshal(cmd.Body, &b) != nil || b.TurnID == "":
-		h.cfg.Log(fmt.Sprintf("console: page command %d: stop without a turn: skipped", cmd.Seq))
+	case json.Unmarshal(cmd.Body, &b) != nil || (b.TurnID == "") == (b.PromptSeq == 0):
+		h.cfg.Log(fmt.Sprintf("console: page command %d: stop without one turn or prompt: skipped", cmd.Seq))
+		return
 	case h.late(cmd, "Stop"):
+		return
 	case !on:
 		h.cfg.Log(fmt.Sprintf("console: page command %d: stop while the page watches only: not applied", cmd.Seq))
-	case h.phase != phaseActive || b.TurnID != h.turnID || h.interruptBy != "":
-		h.cfg.Log(fmt.Sprintf("console: page command %d: turn %s isn't running or is already stopping: nothing to stop", cmd.Seq, b.TurnID))
-	default:
-		h.interruptBy = viaWeb
-		h.toAgent.push(agentOp{kind: opInterrupt})
-		h.notice(noticeWebStop)
+		return
 	}
+	if b.PromptSeq != 0 {
+		h.pageStopPrompt(cmd.Seq, b.PromptSeq)
+		return
+	}
+	if h.phase != phaseActive || b.TurnID != h.turnID || h.interruptBy != "" {
+		h.cfg.Log(fmt.Sprintf("console: page command %d: turn %s isn't running or is already stopping: nothing to stop", cmd.Seq, b.TurnID))
+		return
+	}
+	h.webInterrupt(true)
 }
 
 // pageDecision applies the page's Allow/Deny to a request still open

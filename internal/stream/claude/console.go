@@ -40,6 +40,13 @@ var refusedCommands = map[string]string{
 	"/new":   "/new may start a new conversation, as /clear does, which the console doesn't follow yet: exit and start a new console.",
 }
 
+// pageAllowedCommands are the typed slash commands the session's page may
+// send (/exit is handled separately by the console to end the session).
+// Any other slash command from the page is refused (fail-closed), so setup-
+// or permission-changing commands (including new ones added in future
+// Claude versions) must be run in the terminal.
+var pageAllowedCommands = []string{"/compact", "/cost", "/model"}
+
 // driverOptions are claude's options the console's driver sets itself, or
 // that choose the session: --resume <session-id> alone is taken (the
 // session to resume), the others are refused.
@@ -234,7 +241,7 @@ func runHost(ctx context.Context, o claudeOptions, id string, resume bool) error
 	d := &consoleDriver{bin: bin, dir: dir, args: agent.HeadlessArgs(id, resume, rest)}
 	return console.RunHost(ctx, console.RunConfig{
 		Names: consoleNames, AgentName: agentName, AgentVersion: version, Options: o.Options, Project: project, SessionID: id, Driver: d,
-		Refuse: refusedCommands, Status: status, Handshake: os.Stdout, StartPipe: os.Stdin,
+		Refuse: refusedCommands, PageAllow: pageAllowedCommands, Status: status, Handshake: os.Stdout, StartPipe: os.Stdin,
 		Follow: func(ctx context.Context, st *agentrun.LinkStarter, end <-chan struct{}) error {
 			if err := agent.Follow(ctx, cfg, session, st, end); err != nil {
 				return fmt.Errorf("follow Claude session %s: %w", session.ID, err)

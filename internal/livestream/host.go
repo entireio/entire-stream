@@ -298,7 +298,7 @@ type PermissionResolve struct {
 // A page command's kind (host/commands/claim).
 const (
 	CommandDecision = "decision" // {request_id, decision}
-	CommandStop     = "stop"     // {turn_id}
+	CommandStop     = "stop"     // {turn_id} or {prompt_seq} (StopBody)
 	CommandEnd      = "end"      // {}
 )
 
@@ -324,9 +324,41 @@ const (
 // poll's after (each repeated until the cursor passes it), and Cursor, the
 // next poll's after.
 type HostCommands struct {
-	Cursor   int64         `json:"cursor"`
+	Cursor int64 `json:"cursor"`
+	// Claimed are the page's prompts this host claimed and hasn't reported
+	// (trail B2): listed on every answer until a prompt.* report of the
+	// seq; the host writes each once.
+	Claimed  []HostPrompt  `json:"claimed"`
 	Commands []HostCommand `json:"commands"`
 }
+
+// HostPrompt is a page prompt the host claimed.
+type HostPrompt struct {
+	Seq  int64  `json:"seq"`
+	Text string `json:"text"`
+}
+
+// StopBody is a stop command's body: the running turn's id (B1), or a page
+// prompt's seq (B2: the turn that took it in), exactly one.
+type StopBody struct {
+	TurnID    string `json:"turn_id,omitempty"`
+	PromptSeq int64  `json:"prompt_seq,omitempty"`
+}
+
+// The host's prompt reports (host/events kinds) and why a prompt it
+// claimed was cancelled.
+const (
+	EventPromptSent      = "prompt.sent"      // {seq}
+	EventPromptRead      = "prompt.read"      // {seq, turn_id}
+	EventPromptCancelled = "prompt.cancelled" // {seq, why}
+
+	PromptWriteFailed = "write_failed"
+	PromptRefused     = "refused"
+	PromptWebOff      = "web_off"
+	PromptBypass      = "bypass"
+	PromptExit        = "exit"
+	PromptStopped     = "stopped" // the page's Stop of a prompt not written yet
+)
 
 // RegisterHost makes r.HostID session sessionID's host. A server without
 // the console routes is ErrConsoleUnsupported; one whose cell doesn't hold

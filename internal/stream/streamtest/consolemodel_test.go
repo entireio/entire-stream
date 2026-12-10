@@ -34,13 +34,15 @@ type wireStep struct {
 	AdvanceS float64 `json:"advance_s"`
 	As       string  `json:"as"`
 	Request  *struct {
-		Method string          `json:"method"`
-		Path   string          `json:"path"`
-		Body   json.RawMessage `json:"body"`
+		Method  string            `json:"method"`
+		Path    string            `json:"path"`
+		Headers map[string]string `json:"headers"` // sent as given
+		Body    json.RawMessage   `json:"body"`
 	} `json:"request"`
 	Response *struct {
-		Status int             `json:"status"`
-		Body   json.RawMessage `json:"body"`
+		Status  int               `json:"status"`
+		Headers map[string]string `json:"headers"` // each exactly; "" is absent
+		Body    json.RawMessage   `json:"body"`
 	} `json:"response"`
 	// Stream opens the page's stream (GET path, SSE) and checks its first
 	// frame, the snapshot, against Snapshot; then closes it.
@@ -119,6 +121,9 @@ func replay(t *testing.T, flow wireFlow) {
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
+		for k, v := range step.Request.Headers {
+			req.Header.Set(k, vars.Replace(v))
+		}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -128,6 +133,11 @@ func replay(t *testing.T, flow wireFlow) {
 		want := step.Response
 		if res.StatusCode != want.Status {
 			t.Fatalf("step %d %s: status %d (%s), want %d", i, step.Request.Path, res.StatusCode, got, want.Status)
+		}
+		for k, v := range want.Headers {
+			if g := res.Header.Get(k); g != vars.Replace(v) {
+				t.Fatalf("step %d %s: header %s %q, want %q", i, step.Request.Path, k, g, v)
+			}
 		}
 		if res.StatusCode == http.StatusNoContent && len(got) != 0 {
 			t.Fatalf("step %d: 204 with a body %s", i, got)
