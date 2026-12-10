@@ -430,7 +430,9 @@ func (r *reportLog) String() string {
 
 // A task call names its subagent while it runs, and the subagent's export
 // names the root as its parent; once done, the CLI's adapter links the
-// call to it. That is what the follower's discovery relies on, in the
+// call to it. OpenCode 2 runs a subagent in the background: its call is
+// done at once, and the subagent's own export stays unfinished while it
+// runs, which keeps the follower exporting it. That is what the follower's discovery relies on, in the
 // installed OpenCode's version.
 func TestContractSubagent(t *testing.T) {
 	tctx := t.Context() // cancelled before the cleanups restore the environment
@@ -439,6 +441,7 @@ func TestContractSubagent(t *testing.T) {
 	type found struct {
 		root, parent string
 		calls        []launch
+		unfinished   bool // the subagent's own export
 		err          error
 	}
 	held := make(chan found, 1)
@@ -456,6 +459,10 @@ func TestContractSubagent(t *testing.T) {
 			var data []byte
 			if data, f.err = export(ctx, cfg, f.calls[0].child); f.err == nil {
 				f.parent = exportParent(data)
+				var lines [][]byte
+				if lines, f.err = transcript.OpenCodeSnapshotLines(data); f.err == nil {
+					f.unfinished = unfinished(lines)
+				}
 			}
 		}
 		held <- f
@@ -504,9 +511,13 @@ func TestContractSubagent(t *testing.T) {
 		t.Fatalf("%s: while the subagent ran: %d task calls, %v", version, len(mid.calls), mid.err)
 	}
 	call := mid.calls[0]
-	if !call.running() || !ValidID(call.child) || mid.parent != mid.root {
-		t.Errorf("%s: while the subagent ran: call %+v, its parent %q; want running (unless this OpenCode runs subagents in the background), an OpenCode ID, %q",
-			version, call, mid.parent, mid.root)
+	// Running, or done at once while the subagent runs in the background.
+	if !call.running() && !mid.unfinished || !ValidID(call.child) || mid.parent != mid.root {
+		t.Errorf("%s: while the subagent ran: call %+v, its export unfinished %v, its parent %q; want the call running or the subagent's export unfinished, an OpenCode ID, %q",
+			version, call, mid.unfinished, mid.parent, mid.root)
+	}
+	if !call.running() {
+		t.Logf("%s: the subagent runs in the background (its call is %s)", version, call.status)
 	}
 	final, err := export(ctx, runCfg, mid.root)
 	if err != nil {

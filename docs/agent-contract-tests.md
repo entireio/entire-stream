@@ -47,8 +47,10 @@ call of the `task` tool (OpenCode 2: `subagent`) and holds the subagent's
 first request while the test checks, during the call:
 
 1. The root's export (the listed session whose export names no parent)
-   has exactly one `task` call naming a subagent session, running (a
-   background call fails the test), with a valid OpenCode ID.
+   has exactly one `task` call naming a subagent session, with a valid
+   OpenCode ID. The call is running, or, as OpenCode 2.5 runs a subagent
+   in the background, already done while the subagent's own export is
+   unfinished (what keeps the follower exporting it).
 2. The subagent's export names the root as its parent (`info.parentID`).
 
 After the run, the call is completed and names the same subagent, and the
@@ -153,8 +155,8 @@ reach their APIs.
   `opencode run`, which writes to the same database. OpenCode on Windows,
   a build of another release channel (`opencode-<channel>.db`), an
   absolute `OPENCODE_DB`, OpenCode 1 before 1.2.4 (no `db path`),
-  OpenCode 2's `--server`, and, of subagents, more than one call, a
-  subagent's own subagents and a background call (`TestContractSubagent`
-  checks one running call and its subagent's parent). With
+  OpenCode 2's `--server`, and, of subagents, more than one call and a
+  subagent's own subagents (`TestContractSubagent` checks one call,
+  running or in the background, and its subagent's parent). With
   `OPENCODE_DB` set, OpenCode 1 creates no `opencode.db`, so
   `FindDatabase` never asks it and names the file from the variable alone.
