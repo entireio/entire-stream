@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0192rHWhnYT5L5atoZ3ockLJ",
+  "agent_id": "a604587b3fb8717a3",
+  "subagent_type": "Explore",
+  "task_description": "Compare CLI subagent discovery",
+  "token_usage": {
+    "input_tokens": 100,
+    "cache_creation_tokens": 202699,
+    "cache_read_tokens": 6949505,
+    "output_tokens": 22522,
+    "api_call_count": 50
+  },
+  "started_at": "2026-12-09T16:16:59.811261-08:00",
+  "completed_at": "2026-12-09T16:20:23.292491-08:00"
+}
