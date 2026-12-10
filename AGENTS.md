@@ -25,9 +25,11 @@ streams.
   share: checkout, state folder, launch, status and logs; it knows no
   agent), `internal/stream/console` (the console's parts that never touch
   the agent: the message list, the call queue, the heartbeat, the login
-  wait, the failures, the repo's redaction settings and the terminal
-  protocol; the session host and `--console` are to come on them; it
-  knows no agent), `internal/claude` (agent: finds and follows
+  wait, the failures, the repo's redaction settings, the terminal
+  protocol, and `RunStdio`, the v1 native-TUI stdio NDJSON bridge used by
+  `entire stream claude --follow <id> --console-stdio` and
+  `plugins/claude-code/`; the headless `--console` host and detach/reattach
+  are deferred to v2; it knows no agent), `internal/claude` (agent: finds and follows
   one session's transcript, and has the headless driver the console is to
   run Claude with; no command runs it yet), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session

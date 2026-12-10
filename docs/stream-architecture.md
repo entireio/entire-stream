@@ -51,9 +51,9 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
-| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
+| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` (`stream/claude` also has `--follow` and `--console-stdio` for the native-TUI plugin bridge) | `stream/agentrun`, its own agent package, `spf13/cobra` (`stream/claude` also imports `stream/console`) | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
-| Command | `internal/stream/console`: the console's parts that never touch the agent (message list, call queue, login wait, heartbeat, failures, the repo's redaction settings, the terminal protocol); the session host and `--console` come on them | `stream/agentrun`, `livestream`, `entireapi`, `localfs`, `cli/redact` (the repo's redaction settings, `ConfigureRedaction`, and what the host is to report redacted with them as the transcript is) | any agent |
+| Command | `internal/stream/console`: the console's parts that never touch the agent (message list, call queue, login wait, heartbeat, failures, the repo's redaction settings, the terminal protocol, and the v1 native-TUI stdio NDJSON bridge `RunStdio`); the headless `--console` host and detach/reattach come in v2 | `stream/agentrun`, `livestream`, `entireapi`, `localfs`, `cli/redact` (the repo's redaction settings, `ConfigureRedaction`, and what the host reports redacted with them as the transcript is) | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -110,9 +110,9 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 order, or the stream stops with a visible reason.
 
 Beside the ingest, `host.go` has the calls of a console's session host to
-entire-api's host routes, for the console to come (no command calls them
-yet): `RegisterHost`, `Heartbeat`, `PostHostState`, `PostHostEvents`,
-`OpenPermission`, `ResolvePermission`, `ProbeToken`, `Retryable`,
+entire-api's `/api/v1` host routes: `RegisterHost`, `Heartbeat`, `PostHostState`,
+`PostHostEvents`, `OpenPermission`, `ResolvePermission`, `PollCommands`
+(`host/commands/claim`), `ProbeToken`, `Retryable`,
 `RetryDelay`; the ingest's own code is unchanged. entire-api refuses
 them as `application/problem+json` (`{type, title, status, detail, code,
 request_id}`, plus `machine` or `reason`): a `*HostError` keeps `code`,
@@ -728,24 +728,41 @@ session is ended only when `end` is closed, after a last export.
 
 ### Console: `stream/console`
 
-**Does:** the parts of the console (`entire stream claude --console`, to
-come: the agent headless under a session host) that never run, stop or
-write to the agent; the host, its process, its socket and the terminal's
-view come on them, with `--console`.
+**Does:** the parts of the console that never run, stop or write to an agent:
+the shared foundations (call queue, heartbeat, message list, login wait,
+failures, redaction, terminal protocol) and `RunStdio`, the v1 native-TUI
+console bridge over stdin/stdout NDJSON used by `entire stream claude --follow
+<id> --console-stdio` (and reusable by Pi and OpenCode plugins). The headless
+`--console` host, per-user Unix socket, and detach/reattach are deferred to v2.
 
 **Hides:** one ordered call queue to entire-api (register first, then
 state when it changed, events and permissions; retried with livestream's
 delay and classifier; bounded in a long outage: the latest state only,
 register and permissions never dropped, the newest 1,000 control events,
-the oldest past that dropped and counted), the heartbeat (presence only,
-every 15 s on its own goroutine), the message list (one numbered list,
-the newest entries plus the open permissions and the status; a slow
-reader lags and is never dropped), the login wait (credentials whose
-`RefreshToken` returns only once a probe with the new token succeeded;
-one shared wait, each caller's context still ending its own), the six
-failures' wording, the repo's redaction settings applied to the process
-(`ConfigureRedaction`), and the terminal protocol's messages (JSON
-lines). The host's calls are `livestream`'s (`host.go`, above).
+the oldest past that dropped and counted), the heartbeat (presence only),
+the message list (one numbered list, the newest entries plus the open
+permissions and the status; a slow reader lags and is never dropped), the
+login wait (credentials whose `RefreshToken` returns only once a probe with
+the new token succeeded; one shared wait, each caller's context still ending
+its own), the six failures' wording, the repo's redaction settings applied
+to the process (`ConfigureRedaction`), and `RunStdio`'s command gating:
+fail-closed slash-command allowlist (`/compact`, `/cost`, `/model`; never
+`/exit`), 30 s `HostCommand.AgeMS` expiry (`command.expired` with `late`),
+`StopBody` handling for both `turn_id` and `prompt_seq`, and the
+`bypassPermissions` watch-only gate (`ControlBypass`, cancelling prompts
+with `PromptBypass` while still allowing `End`). The host's calls are
+`livestream`'s (`host.go`, above).
+
+**Claude Code plugin (`plugins/claude-code/`):** an opt-in Claude Code plugin
+module (`hooks/mod.mjs`, requiring Claude Code 2.1.345+) loaded via
+`--plugin-dir` that registers `/entire stream` (watch-only), `/entire console`
+(streaming + web control), and `/entire off`. It spawns
+`entire stream claude --follow <session-id> [--console-stdio]` via
+`$.process.open/send/read/close`, forwards prompts (`$.prompt.submit`), stops
+(`$.turn.abort`), and `tool.check` approvals with a 120 s timeout fallback to
+Claude's native permission prompt (and skips `tool.check` interception under
+`bypassPermissions`). Page `End` aborts any running turn and shuts down the
+bridge while leaving the user's native Claude TUI open.
 
 `streamtest.Model` is the console's `httptest` model of entire-api's
 host routes; it replays entire-api's wire fixtures

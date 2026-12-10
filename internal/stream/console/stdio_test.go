@@ -17,6 +17,14 @@ import (
 	"github.com/entireio/entire-stream/internal/livestream"
 )
 
+const (
+	testGroupULID = "01JTESTGR00000000000000000"
+	testMachine   = "testbox"
+	testCmdPrompt = "cmd.prompt"
+	testDecAllow  = "allow"
+	testToken     = "tok"
+)
+
 type staticCreds struct {
 	apiURL string
 	repoID string
@@ -32,6 +40,7 @@ type fakeConsoleAPI struct {
 	mu          sync.Mutex
 	registered  bool
 	phases      []string
+	lastControl *livestream.HostControl
 	events      []livestream.HostEvent
 	permissions map[string]string
 	resolved    map[string]string
@@ -61,12 +70,11 @@ func newFakeConsoleAPI(t *testing.T) (*fakeConsoleAPI, *httptest.Server) {
 		resolved:    make(map[string]string),
 	}
 
-	const groupULID = "01JTESTGR00000000000000000"
-	const repoGroup = "repo_" + groupULID
+	const repoGroup = "repo_" + testGroupULID
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/repos/{repo}", func(w http.ResponseWriter, _ *http.Request) {
-		writeTestJSON(t, w, map[string]string{"id": repoGroup, "repo_group_id": groupULID})
+		writeTestJSON(t, w, map[string]string{"id": repoGroup, "repo_group_id": testGroupULID})
 	})
 	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/register", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
@@ -82,6 +90,7 @@ func newFakeConsoleAPI(t *testing.T) (*fakeConsoleAPI, *httptest.Server) {
 		decodeTestJSON(t, r, &body)
 		f.mu.Lock()
 		f.phases = append(f.phases, body.Phase)
+		f.lastControl = body.Control
 		f.mu.Unlock()
 		writeTestJSON(t, w, map[string]any{"ok": true})
 	})
@@ -190,6 +199,11 @@ func (f *fakeConsoleAPI) queuePrompt(text string) int64 {
 
 func (f *fakeConsoleAPI) queueCommand(t *testing.T, kind string, body any) {
 	t.Helper()
+	f.queueCommandWithAge(t, kind, body, 0)
+}
+
+func (f *fakeConsoleAPI) queueCommandWithAge(t *testing.T, kind string, body any, ageMS int64) {
+	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
 		t.Fatalf("marshal command: %v", err)
@@ -197,7 +211,7 @@ func (f *fakeConsoleAPI) queueCommand(t *testing.T, kind string, body any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextSeq++
-	f.commands = append(f.commands, livestream.HostCommand{Seq: f.nextSeq, Kind: kind, Body: raw})
+	f.commands = append(f.commands, livestream.HostCommand{Seq: f.nextSeq, Kind: kind, Body: raw, AgeMS: ageMS})
 }
 
 func (f *fakeConsoleAPI) waitFor(t *testing.T, desc string, pred func() bool) {
@@ -225,7 +239,7 @@ func TestIsAllowedPageText(t *testing.T) {
 		{"/cost", true},
 		{"/compact", true},
 		{"/model haiku", true},
-		{"/exit", true},
+		{"/exit", false},
 		{"/clear", false},
 		{"/login", false},
 		{"/permissions", false},
@@ -243,7 +257,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	api, srv := newFakeConsoleAPI(t)
 
 	client := livestream.NewClient(livestream.Config{
-		Credentials: staticCreds{apiURL: srv.URL, repoID: "01JTESTGR00000000000000000", token: "tok"},
+		Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken},
 		StateDir:    t.TempDir(),
 	})
 	t.Cleanup(client.Close)
@@ -259,7 +273,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 			SessionID:    "sess-stdio-1",
 			AgentName:    claudeNames.Product,
 			AgentVersion: "2.1.345",
-			Machine:      "testbox",
+			Machine:      testMachine,
 		}, inR, outW)
 		_ = outW.Close()
 	}()
@@ -310,7 +324,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 
 	goodSeq := api.queuePrompt("hello from web")
 	gotPrompt := nextOut(t)
-	if gotPrompt.Kind != "cmd.prompt" || gotPrompt.Seq != goodSeq || gotPrompt.Text != "hello from web" {
+	if gotPrompt.Kind != testCmdPrompt || gotPrompt.Seq != goodSeq || gotPrompt.Text != "hello from web" {
 		t.Fatalf("unexpected prompt cmd: %+v", gotPrompt)
 	}
 
@@ -335,9 +349,9 @@ func TestRunStdioEndToEnd(t *testing.T) {
 		return api.permissions[testReqID] == "echo hi"
 	})
 
-	api.queueCommand(t, livestream.CommandDecision, map[string]string{"request_id": testReqID, "decision": "allow"})
+	api.queueCommand(t, livestream.CommandDecision, map[string]string{"request_id": testReqID, "decision": testDecAllow})
 	gotDec := nextOut(t)
-	if gotDec.Kind != "cmd.decision" || gotDec.RequestID != testReqID || gotDec.Decision != "allow" {
+	if gotDec.Kind != "cmd.decision" || gotDec.RequestID != testReqID || gotDec.Decision != testDecAllow {
 		t.Fatalf("unexpected decision cmd: %+v", gotDec)
 	}
 
@@ -357,7 +371,8 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	if gotEnd.Kind != "cmd.end" {
 		t.Fatalf("expected cmd.end, got %+v", gotEnd)
 	}
-	_ = inW.Close()
+	// Do not close inW yet: RunStdio must exit promptly on End without blocking in stdin.
+	t.Cleanup(func() { _ = inW.Close() })
 
 	select {
 	case err := <-done:
@@ -373,12 +388,198 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	})
 }
 
+func TestRunStdioCommandExpiryAndStop(t *testing.T) {
+	t.Parallel()
+	api, srv := newFakeConsoleAPI(t)
+
+	client := livestream.NewClient(livestream.Config{
+		Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken},
+		StateDir:    t.TempDir(),
+	})
+	t.Cleanup(client.Close)
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- RunStdio(t.Context(), StdioConfig{
+			Client:    client,
+			SessionID: "sess-stop",
+			AgentName: claudeNames.Product,
+			Machine:   testMachine,
+		}, inR, outW)
+	}()
+
+	scanner := bufio.NewScanner(outR)
+	nextOut := func(t *testing.T) stdioOutMsg {
+		t.Helper()
+		if !scanner.Scan() {
+			t.Fatalf("stdout closed unexpectedly: %v", scanner.Err())
+		}
+		var m stdioOutMsg
+		if err := json.Unmarshal(scanner.Bytes(), &m); err != nil {
+			t.Fatalf("decode out %q: %v", scanner.Text(), err)
+		}
+		return m
+	}
+	sendIn := func(m stdioInMsg) {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatalf("marshal in: %v", err)
+		}
+		if _, err := inW.Write(append(b, '\n')); err != nil {
+			t.Fatalf("write in: %v", err)
+		}
+	}
+
+	if ready := nextOut(t); ready.Kind != "ready" {
+		t.Fatalf("expected ready, got %+v", ready)
+	}
+
+	// Late decision and late stop must be expired, not forwarded.
+	api.queueCommandWithAge(t, livestream.CommandDecision, map[string]string{"request_id": "late-req", "decision": testDecAllow}, maxCommandAgeMS+5000)
+	api.queueCommandWithAge(t, livestream.CommandStop, livestream.StopBody{TurnID: "t1"}, maxCommandAgeMS+5000)
+	api.waitFor(t, "2 command.expired events", func() bool {
+		n := 0
+		for _, ev := range api.events {
+			if ev.Kind == livestream.EventCommandExpired && strings.Contains(string(ev.Body), livestream.CommandLate) {
+				n++
+			}
+		}
+		return n >= 2
+	})
+
+	// Pending prompt stopped by prompt_seq before Claude reads it -> cancelled with PromptStopped.
+	api.queuePrompt("pending prompt")
+	p1 := nextOut(t)
+	if p1.Kind != testCmdPrompt {
+		t.Fatalf("expected cmd.prompt, got %+v", p1)
+	}
+	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: p1.Seq})
+	api.waitFor(t, "pending prompt cancelled with stopped", func() bool {
+		for _, ev := range api.events {
+			if ev.Kind == livestream.EventPromptCancelled && strings.Contains(string(ev.Body), livestream.PromptStopped) {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Active prompt read into turn t2, then stopped by prompt_seq -> forwards cmd.stop for t2.
+	api.queuePrompt("active prompt")
+	p2 := nextOut(t)
+	if p2.Kind != testCmdPrompt {
+		t.Fatalf("expected cmd.prompt, got %+v", p2)
+	}
+	sendIn(stdioInMsg{Kind: "turn.start", TurnID: "t2"})
+	sendIn(stdioInMsg{Kind: "prompt.read", Seq: p2.Seq, TurnID: "t2"})
+	api.waitFor(t, "prompt.read recorded", func() bool {
+		for _, ev := range api.events {
+			if ev.Kind == livestream.EventPromptRead {
+				return true
+			}
+		}
+		return false
+	})
+	// Stale turn_id stop must be ignored; prompt_seq stop for t2 must be forwarded.
+	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{TurnID: "stale-turn"})
+	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: p2.Seq})
+	gotStop := nextOut(t)
+	if gotStop.Kind != "cmd.stop" || gotStop.TurnID != "t2" {
+		t.Fatalf("expected cmd.stop for t2, got %+v", gotStop)
+	}
+
+	api.queueCommand(t, livestream.CommandEnd, map[string]any{})
+	if gotEnd := nextOut(t); gotEnd.Kind != "cmd.end" {
+		t.Fatalf("expected cmd.end, got %+v", gotEnd)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunStdio returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunStdio did not exit after cmd.end")
+	}
+}
+
+func TestRunStdioBypassGate(t *testing.T) {
+	t.Parallel()
+	api, srv := newFakeConsoleAPI(t)
+
+	client := livestream.NewClient(livestream.Config{
+		Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken},
+		StateDir:    t.TempDir(),
+	})
+	t.Cleanup(client.Close)
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outR.Close()
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- RunStdio(t.Context(), StdioConfig{
+			Client:         client,
+			SessionID:      "sess-bypass",
+			AgentName:      claudeNames.Product,
+			Machine:        testMachine,
+			PermissionMode: permModeBypass,
+		}, inR, outW)
+	}()
+
+	scanner := bufio.NewScanner(outR)
+	if !scanner.Scan() {
+		t.Fatalf("stdout closed unexpectedly: %v", scanner.Err())
+	}
+
+	api.waitFor(t, "bypass control off", func() bool {
+		return api.lastControl != nil && !api.lastControl.On && api.lastControl.Reason == livestream.ControlBypass
+	})
+
+	// Page prompt under bypass must be cancelled with PromptBypass, not forwarded.
+	api.queuePrompt("should be cancelled")
+	api.waitFor(t, "prompt cancelled with bypass", func() bool {
+		for _, ev := range api.events {
+			if ev.Kind == livestream.EventPromptCancelled && strings.Contains(string(ev.Body), livestream.PromptBypass) {
+				return true
+			}
+		}
+		return false
+	})
+
+	// End still works under bypass.
+	api.queueCommand(t, livestream.CommandEnd, map[string]any{})
+	if !scanner.Scan() {
+		t.Fatalf("expected cmd.end on stdout")
+	}
+	if !strings.Contains(scanner.Text(), `"kind":"cmd.end"`) {
+		t.Fatalf("expected cmd.end, got %s", scanner.Text())
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RunStdio returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunStdio did not exit after cmd.end")
+	}
+}
+
 func TestRunStdioExitsCleanlyOnStdinEOF(t *testing.T) {
 	t.Parallel()
 	api, srv := newFakeConsoleAPI(t)
 
 	client := livestream.NewClient(livestream.Config{
-		Credentials: staticCreds{apiURL: srv.URL, repoID: "01JTESTGR00000000000000000", token: "tok"},
+		Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken},
 		StateDir:    t.TempDir(),
 	})
 	t.Cleanup(client.Close)
@@ -388,7 +589,7 @@ func TestRunStdioExitsCleanlyOnStdinEOF(t *testing.T) {
 		Client:    client,
 		SessionID: "sess-eof",
 		AgentName: claudeNames.Product,
-		Machine:   "testbox",
+		Machine:   testMachine,
 	}, strings.NewReader(""), &out)
 	if err != nil {
 		t.Fatalf("RunStdio on empty stdin: %v", err)

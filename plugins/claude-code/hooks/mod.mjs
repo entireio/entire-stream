@@ -5,11 +5,14 @@
 //   /entire console  — live streaming + interactive web control (prompts, Allow/Deny, Stop, End)
 //   /entire off      — stop streaming / console mode (keeps Claude running)
 
+const PERMISSION_TIMEOUT_MS = 120_000;
+
 let mode = "off"; // "off" | "stream" | "console"
 let procToken = null;
 let currentTurnId = "";
+let currentPermissionMode = "";
 let pendingPromptSeq = null;
-const pendingPerms = new Map(); // request_id -> { resolve }
+const pendingPerms = new Map(); // request_id -> { resolve, timer }
 
 function sessionIdFromTranscript(path) {
   if (!path || typeof path !== "string") return "";
@@ -43,7 +46,8 @@ async function stopBridge($) {
   procToken = null;
   mode = "off";
   for (const [, p] of pendingPerms) {
-    p.resolve({ decision: "deny", reason: "Console mode ended" });
+    clearTimeout(p.timer);
+    p.resolve({ fallback: true, expired: "session_end" });
   }
   pendingPerms.clear();
   if (tok) {
@@ -107,6 +111,7 @@ async function readBridgeLoop($) {
         const waiter = pendingPerms.get(msg.request_id);
         if (waiter) {
           pendingPerms.delete(msg.request_id);
+          clearTimeout(waiter.timer);
           waiter.resolve(
             msg.decision === "allow"
               ? { decision: "allow" }
@@ -140,19 +145,27 @@ async function startBridge($, targetMode) {
   if (!sessionId) {
     return "Could not determine the current Claude session ID yet — send one message first, then try again.";
   }
+  if (typeof info?.permissionMode === "string" && info.permissionMode) {
+    currentPermissionMode = info.permissionMode;
+  }
 
   const args = ["stream", "claude", "--follow", sessionId];
   if (targetMode === "console") {
     args.push("--console-stdio");
   }
 
-  if (typeof $.process?.open !== "function") {
-    return "Entire Console requires Claude Code 2.1.345+ ($.process.open is not available in this session). Run `claude update` and restart Claude.";
+  let opened;
+  try {
+    opened = await $.process.open({ argv: ["entire", ...args] });
+  } catch (err) {
+    return `Could not start entire stream bridge: ${err?.message || err}`;
   }
-
-  const opened = await $.process.open({ argv: ["entire", ...args] });
   procToken = opened?.token ?? opened;
   mode = targetMode;
+
+  if (targetMode === "console" && currentPermissionMode) {
+    await sendBridge($, { kind: "permission.mode", permission_mode: currentPermissionMode });
+  }
 
   $.session.waitUntil(readBridgeLoop($));
 
@@ -164,6 +177,9 @@ async function startBridge($, targetMode) {
 
 export function register(on) {
   on("session.start", async ($, e, next) => {
+    if (typeof e?.permissionMode === "string" && e.permissionMode) {
+      currentPermissionMode = e.permissionMode;
+    }
     await $.command.register({
       name: "entire",
       description: "Stream or control this Claude session on entire.com",
@@ -189,8 +205,15 @@ export function register(on) {
 
   on("turn.start", async ($, e, next) => {
     currentTurnId = e?.turnId || "";
+    if (typeof e?.permissionMode === "string" && e.permissionMode) {
+      currentPermissionMode = e.permissionMode;
+    }
     if (mode === "console") {
-      await sendBridge($, { kind: "turn.start", turn_id: currentTurnId, permission_mode: "default" });
+      const msg = { kind: "turn.start", turn_id: currentTurnId };
+      if (currentPermissionMode) {
+        msg.permission_mode = currentPermissionMode;
+      }
+      await sendBridge($, msg);
       if (pendingPromptSeq !== null) {
         const seq = pendingPromptSeq;
         pendingPromptSeq = null;
@@ -203,6 +226,11 @@ export function register(on) {
   on("turn.complete", async ($, e, next) => {
     const tid = e?.turnId || currentTurnId;
     currentTurnId = "";
+    for (const [reqId, p] of pendingPerms) {
+      clearTimeout(p.timer);
+      pendingPerms.delete(reqId);
+      p.resolve({ fallback: true, expired: "turn_end" });
+    }
     if (mode === "console") {
       await sendBridge($, {
         kind: "turn.end",
@@ -214,7 +242,14 @@ export function register(on) {
   });
 
   on("tool.check", async ($, e, next) => {
-    if (mode !== "console") {
+    if (typeof e?.permissionMode === "string" && e.permissionMode) {
+      const prev = currentPermissionMode;
+      currentPermissionMode = e.permissionMode;
+      if (mode === "console" && prev !== currentPermissionMode) {
+        await sendBridge($, { kind: "permission.mode", permission_mode: currentPermissionMode });
+      }
+    }
+    if (mode !== "console" || !procToken || currentPermissionMode === "bypassPermissions") {
       return next(e);
     }
     const reqId = e?.tool_use_id || `req-${Date.now()}`;
@@ -225,16 +260,28 @@ export function register(on) {
       tool: e?.tool || "Tool",
       summary,
     });
-    const decision = await new Promise((resolve) => {
-      pendingPerms.set(reqId, { resolve });
+    const result = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pendingPerms.delete(reqId);
+        resolve({ fallback: true, expired: "timeout" });
+      }, PERMISSION_TIMEOUT_MS);
+      pendingPerms.set(reqId, { resolve, timer });
     });
+    if (result?.fallback) {
+      await sendBridge($, {
+        kind: "permission.resolved",
+        request_id: reqId,
+        expired: result.expired || "turn_end",
+      });
+      return next(e);
+    }
     await sendBridge($, {
       kind: "permission.resolved",
       request_id: reqId,
-      state: decision.decision === "allow" ? "allowed" : "denied",
+      state: result.decision === "allow" ? "allowed" : "denied",
       answered_via: "web",
     });
-    return decision;
+    return result;
   });
 
   on("session.end", async ($, e, next) => {

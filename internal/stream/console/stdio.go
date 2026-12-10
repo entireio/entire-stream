@@ -16,27 +16,35 @@ import (
 	"github.com/entireio/entire-stream/internal/livestream"
 )
 
-// StdioConfig configures RunStdio, the agent-agnostic stdin/stdout NDJSON
-// console bridge used by native-TUI agent plugins (Claude Code, Pi, OpenCode).
+// maxCommandAgeMS is the oldest Stop or Allow/Deny command (by the server's
+// clock) the bridge will apply. Older commands are reported expired
+// (livestream.EventCommandExpired) and dropped.
+const maxCommandAgeMS int64 = 30_000
+
+const permModeBypass = "bypassPermissions"
+
+// StdioConfig configures RunStdio, the stdin/stdout NDJSON console bridge used
+// by native-TUI agent plugins (Claude Code, Pi, OpenCode).
 type StdioConfig struct {
-	Client       *livestream.Client
-	SessionID    string
-	AgentName    string
-	AgentVersion string
-	Machine      string
-	ViewerURL    string
-	RepoDir      string
-	Report       func(string)
+	Client         *livestream.Client
+	SessionID      string
+	AgentName      string
+	AgentVersion   string
+	Machine        string
+	ViewerURL      string
+	RepoDir        string
+	PermissionMode string
+	Report         func(string)
 }
 
 // pageAllowedCommands is the fail-closed allowlist of slash commands the web
-// page may send to the agent. Any other leading "/" command is cancelled with
-// PromptRefused before reaching the plugin.
+// page may send to the agent. Any other leading "/" command (including /exit,
+// /clear, /permissions, etc.) is cancelled with PromptRefused before reaching
+// the plugin; ending the session uses the dedicated End command.
 var pageAllowedCommands = map[string]bool{
 	"/compact": true,
 	"/cost":    true,
 	"/model":   true,
-	"/exit":    true,
 }
 
 func isAllowedPageText(text string) bool {
@@ -58,6 +66,7 @@ type stdioInMsg struct {
 	Summary        string `json:"summary,omitempty"`
 	State          string `json:"state,omitempty"`
 	AnsweredVia    string `json:"answered_via,omitempty"`
+	Expired        string `json:"expired,omitempty"`
 	Seq            int64  `json:"seq,omitempty"`
 	Why            string `json:"why,omitempty"`
 }
@@ -82,18 +91,36 @@ type stdioBridge struct {
 	report    func(string)
 	out       io.Writer
 	outMu     sync.Mutex
+	queue     *callQueue
+	cancel    context.CancelFunc
 
-	stateMu    sync.Mutex
-	phase      string
-	turnID     *string
-	permMode   string
-	eventSeq   int64
-	sentPrompt map[int64]bool
+	stateMu        sync.Mutex
+	phase          string
+	turnID         *string
+	permMode       string
+	webOn          bool
+	eventSeq       int64
+	sentPrompt     map[int64]bool
+	pendingPrompts map[int64]bool
+	promptTurn     map[int64]string
 }
 
+func hostRetryAfter(err error) time.Duration {
+	if he, ok := errors.AsType[*livestream.HostError](err); ok {
+		return he.RetryAfter
+	}
+	return 0
+}
+
+type wallClock struct{}
+
+func (wallClock) Now() time.Time                         { return time.Now() }
+func (wallClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+
 // RunStdio connects a native agent plugin (speaking NDJSON on in/out) to
-// entire-api's /api/v1 console host routes. It returns when in reaches EOF,
-// the plugin sends session.end, the page sends End, or ctx is cancelled.
+// entire-api's /api/v1 console host routes. It returns promptly when in
+// reaches EOF, the plugin sends session.end, the page sends End, another host
+// supersedes this one, or ctx is cancelled.
 func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer) error {
 	if cfg.Client == nil || cfg.SessionID == "" {
 		return errors.New("console stdio: client and session id are required")
@@ -117,36 +144,76 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 		}
 	}
 
-	hostID, err := livestream.NewULID()
+	hostID, err := livestream.NewID()
 	if err != nil {
 		return fmt.Errorf("console host id: %w", err)
 	}
+	initMode := cfg.PermissionMode
+	if initMode == "" {
+		initMode = "default"
+	}
+	initCtrl := &livestream.HostControl{On: true}
+	if initMode == permModeBypass {
+		initCtrl = &livestream.HostControl{On: false, Reason: livestream.ControlBypass}
+	}
+
 	agentInfo := &livestream.HostAgent{Name: cfg.AgentName, Version: cfg.AgentVersion}
 	reg, err := cfg.Client.RegisterHost(ctx, cfg.SessionID, livestream.HostRegister{
 		HostID:  hostID,
 		Machine: machine,
 		Agent:   agentInfo,
-		Control: &livestream.HostControl{On: true},
+		Control: initCtrl,
 	})
 	if err != nil {
 		return fmt.Errorf("register console stdio host: %w", err)
 	}
 
-	b := &stdioBridge{
-		cfg:        cfg,
-		hostID:     hostID,
-		agentInfo:  agentInfo,
-		report:     report,
-		out:        out,
-		phase:      "idle",
-		permMode:   "default",
-		sentPrompt: make(map[int64]bool),
-	}
-
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	b.postState(runCtx)
+	var q *callQueue
+	q = newCallQueue(
+		wallClock{},
+		cfg.Client.RetryDelay,
+		livestream.Retryable,
+		hostRetryAfter,
+		func(what string, callErr error) {
+			report("console " + what + ": " + callErr.Error())
+			if he, ok := errors.AsType[*livestream.HostError](callErr); ok && he.Code == livestream.CodeHostSuperseded {
+				q.stop()
+				cancel()
+			}
+		},
+		func(n int) {
+			report(fmt.Sprintf("console dropped %d queued control events during outage", n))
+		},
+	)
+
+	b := &stdioBridge{
+		cfg:            cfg,
+		hostID:         hostID,
+		agentInfo:      agentInfo,
+		report:         report,
+		out:            out,
+		queue:          q,
+		cancel:         cancel,
+		phase:          "idle",
+		permMode:       initMode,
+		webOn:          reg.Web,
+		sentPrompt:     make(map[int64]bool),
+		pendingPrompts: make(map[int64]bool),
+		promptTurn:     make(map[int64]string),
+	}
+
+	queueCtx, queueCancel := context.WithCancel(context.Background())
+	var queueWG sync.WaitGroup
+	queueWG.Add(1)
+	go func() {
+		defer queueWG.Done()
+		q.run(queueCtx)
+	}()
+
+	b.enqueueState()
 	b.writeOut(stdioOutMsg{
 		Kind:      "ready",
 		SessionID: cfg.SessionID,
@@ -163,20 +230,22 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 	}()
 	go func() {
 		defer wg.Done()
-		b.pollLoop(runCtx, cancel)
+		b.pollLoop(runCtx)
 	}()
 
-	b.readStdin(runCtx, cancel, in)
+	b.readStdin(runCtx, in)
 	cancel()
 	wg.Wait()
 
-	endCtx, endCancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer endCancel()
 	b.stateMu.Lock()
 	b.phase = "ended"
 	b.turnID = nil
 	b.stateMu.Unlock()
-	b.postState(endCtx)
+	b.enqueueState()
+	q.drain(3 * time.Second)
+	q.stop()
+	queueCancel()
+	queueWG.Wait()
 	return nil
 }
 
@@ -200,28 +269,36 @@ func (b *stdioBridge) nextEventKey(prefix string) string {
 	return fmt.Sprintf("%s%d", prefix, n)
 }
 
-func (b *stdioBridge) postState(ctx context.Context) {
+func (b *stdioBridge) currentControlLocked() *livestream.HostControl {
+	if b.permMode == permModeBypass {
+		return &livestream.HostControl{On: false, Reason: livestream.ControlBypass}
+	}
+	return &livestream.HostControl{On: true}
+}
+
+func (b *stdioBridge) enqueueState() {
 	b.stateMu.Lock()
-	ctrl := &livestream.HostControl{On: true}
-	if b.permMode == "bypassPermissions" {
-		ctrl = &livestream.HostControl{On: false, Reason: livestream.ControlBypass}
+	var turnCopy *string
+	if b.turnID != nil {
+		s := *b.turnID
+		turnCopy = &s
 	}
 	st := livestream.HostState{
 		HostID:            b.hostID,
 		Phase:             b.phase,
-		TurnID:            b.turnID,
+		TurnID:            turnCopy,
 		PermissionMode:    b.permMode,
 		TerminalsAttached: 1,
 		Agent:             b.agentInfo,
-		Control:           ctrl,
+		Control:           b.currentControlLocked(),
 	}
 	b.stateMu.Unlock()
-	if err := b.cfg.Client.PostHostState(ctx, b.cfg.SessionID, st); err != nil {
-		b.report("console host state: " + err.Error())
-	}
+	b.queue.replaceState(func(ctx context.Context) error {
+		return b.cfg.Client.PostHostState(ctx, b.cfg.SessionID, st)
+	})
 }
 
-func (b *stdioBridge) postEvent(ctx context.Context, key, kind string, body any) {
+func (b *stdioBridge) enqueueEvent(key, kind string, body any) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return
@@ -232,9 +309,12 @@ func (b *stdioBridge) postEvent(ctx context.Context, key, kind string, body any)
 		Body: raw,
 		At:   time.Now().UTC(),
 	}
-	if _, err := b.cfg.Client.PostHostEvents(ctx, b.cfg.SessionID, b.hostID, []livestream.HostEvent{ev}); err != nil {
-		b.report("console event " + kind + ": " + err.Error())
-	}
+	b.queue.addEvent("event "+kind, func(ctx context.Context) error {
+		if _, err := b.cfg.Client.PostHostEvents(ctx, b.cfg.SessionID, b.hostID, []livestream.HostEvent{ev}); err != nil {
+			return fmt.Errorf("post host event %s: %w", kind, err)
+		}
+		return nil
+	})
 }
 
 func (b *stdioBridge) heartbeatLoop(ctx context.Context) {
@@ -247,12 +327,17 @@ func (b *stdioBridge) heartbeatLoop(ctx context.Context) {
 		case <-t.C:
 			if err := b.cfg.Client.Heartbeat(ctx, b.cfg.SessionID, b.hostID); err != nil && ctx.Err() == nil {
 				b.report("console heartbeat: " + err.Error())
+				if he, ok := errors.AsType[*livestream.HostError](err); ok && he.Code == livestream.CodeHostSuperseded {
+					b.queue.stop()
+					b.cancel()
+					return
+				}
 			}
 		}
 	}
 }
 
-func (b *stdioBridge) pollLoop(ctx context.Context, cancel context.CancelFunc) {
+func (b *stdioBridge) pollLoop(ctx context.Context) {
 	var cursor int64
 	var hasAfter bool
 	for ctx.Err() == nil {
@@ -261,10 +346,17 @@ func (b *stdioBridge) pollLoop(ctx context.Context, cancel context.CancelFunc) {
 			if ctx.Err() != nil {
 				return
 			}
-			if he, ok := errors.AsType[*livestream.HostError](err); ok && he.Code == livestream.CodeInvalidCursor {
-				hasAfter = false
-				cursor = 0
-				continue
+			if he, ok := errors.AsType[*livestream.HostError](err); ok {
+				if he.Code == livestream.CodeInvalidCursor {
+					hasAfter = false
+					cursor = 0
+					continue
+				}
+				if he.Code == livestream.CodeHostSuperseded {
+					b.queue.stop()
+					b.cancel()
+					return
+				}
 			}
 			b.report("console poll: " + err.Error())
 			select {
@@ -276,32 +368,42 @@ func (b *stdioBridge) pollLoop(ctx context.Context, cancel context.CancelFunc) {
 		}
 		cursor = res.Cursor
 		hasAfter = true
-		b.handleClaimed(ctx, res.Claimed)
-		if b.handleCommands(res.Commands, cancel) {
+		b.handleClaimed(res.Claimed)
+		if b.handleCommands(res.Commands) {
 			return
 		}
 	}
 }
 
-func (b *stdioBridge) handleClaimed(ctx context.Context, claimed []livestream.HostPrompt) {
+func (b *stdioBridge) handleClaimed(claimed []livestream.HostPrompt) {
 	for _, p := range claimed {
 		b.stateMu.Lock()
 		already := b.sentPrompt[p.Seq]
 		if !already {
 			b.sentPrompt[p.Seq] = true
 		}
+		permMode := b.permMode
+		webOn := b.webOn
 		b.stateMu.Unlock()
 		if already {
 			continue
 		}
-		if !isAllowedPageText(p.Text) {
-			b.postEvent(ctx, fmt.Sprintf("p%d.cancelled", p.Seq), livestream.EventPromptCancelled, struct {
-				Seq int64  `json:"seq"`
-				Why string `json:"why"`
-			}{p.Seq, livestream.PromptRefused})
+		if permMode == permModeBypass {
+			b.cancelPrompt(p.Seq, livestream.PromptBypass)
 			continue
 		}
-		b.postEvent(ctx, fmt.Sprintf("p%d.sent", p.Seq), livestream.EventPromptSent, struct {
+		if !webOn {
+			b.cancelPrompt(p.Seq, livestream.PromptWebOff)
+			continue
+		}
+		if !isAllowedPageText(p.Text) {
+			b.cancelPrompt(p.Seq, livestream.PromptRefused)
+			continue
+		}
+		b.stateMu.Lock()
+		b.pendingPrompts[p.Seq] = true
+		b.stateMu.Unlock()
+		b.enqueueEvent(fmt.Sprintf("p%d.sent", p.Seq), livestream.EventPromptSent, struct {
 			Seq int64 `json:"seq"`
 		}{p.Seq})
 		b.writeOut(stdioOutMsg{
@@ -312,10 +414,34 @@ func (b *stdioBridge) handleClaimed(ctx context.Context, claimed []livestream.Ho
 	}
 }
 
-func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand, cancel context.CancelFunc) bool {
+func (b *stdioBridge) cancelPrompt(seq int64, why string) {
+	b.enqueueEvent(fmt.Sprintf("p%d.cancelled", seq), livestream.EventPromptCancelled, struct {
+		Seq int64  `json:"seq"`
+		Why string `json:"why"`
+	}{seq, why})
+}
+
+func (b *stdioBridge) expireCommand(seq int64) {
+	b.enqueueEvent(fmt.Sprintf("cmd%d.expired", seq), livestream.EventCommandExpired, struct {
+		Seq int64  `json:"seq"`
+		Why string `json:"why"`
+	}{seq, livestream.CommandLate})
+}
+
+func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand) bool {
 	for _, cmd := range cmds {
 		switch cmd.Kind {
 		case livestream.CommandDecision:
+			if cmd.AgeMS > maxCommandAgeMS {
+				b.expireCommand(cmd.Seq)
+				continue
+			}
+			b.stateMu.Lock()
+			ctrlOn := b.currentControlLocked().On
+			b.stateMu.Unlock()
+			if !ctrlOn {
+				continue
+			}
 			var body struct {
 				RequestID string `json:"request_id"`
 				Decision  string `json:"decision"`
@@ -328,47 +454,109 @@ func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand, cancel conte
 				})
 			}
 		case livestream.CommandStop:
-			var body struct {
-				TurnID string `json:"turn_id"`
+			if cmd.AgeMS > maxCommandAgeMS {
+				b.expireCommand(cmd.Seq)
+				continue
 			}
-			if err := json.Unmarshal(cmd.Body, &body); err != nil && len(cmd.Body) > 0 {
-				b.report("console stop body: " + err.Error())
-			}
-			b.writeOut(stdioOutMsg{
-				Kind:   "cmd.stop",
-				TurnID: body.TurnID,
-			})
+			b.handleStopCommand(cmd.Body)
 		case livestream.CommandEnd:
 			b.writeOut(stdioOutMsg{Kind: "cmd.end"})
-			cancel()
+			b.cancel()
 			return true
 		}
 	}
 	return false
 }
 
-func (b *stdioBridge) readStdin(ctx context.Context, cancel context.CancelFunc, in io.Reader) {
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for scanner.Scan() {
-		if ctx.Err() != nil {
+func (b *stdioBridge) handleStopCommand(raw json.RawMessage) {
+	var body livestream.StopBody
+	if err := json.Unmarshal(raw, &body); err != nil && len(raw) > 0 {
+		b.report("console stop body: " + err.Error())
+		return
+	}
+	b.stateMu.Lock()
+	ctrlOn := b.currentControlLocked().On
+	var activeTurn string
+	if b.turnID != nil {
+		activeTurn = *b.turnID
+	}
+	if !ctrlOn {
+		b.stateMu.Unlock()
+		return
+	}
+	if body.PromptSeq > 0 {
+		if b.pendingPrompts[body.PromptSeq] {
+			delete(b.pendingPrompts, body.PromptSeq)
+			b.stateMu.Unlock()
+			b.cancelPrompt(body.PromptSeq, livestream.PromptStopped)
 			return
 		}
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+		targetTurn := b.promptTurn[body.PromptSeq]
+		b.stateMu.Unlock()
+		if targetTurn != "" && targetTurn == activeTurn {
+			b.writeOut(stdioOutMsg{Kind: "cmd.stop", TurnID: targetTurn})
 		}
-		var msg stdioInMsg
-		if err := json.Unmarshal([]byte(line), &msg); err != nil {
-			b.report("console stdio bad json: " + err.Error())
-			continue
-		}
-		b.handleInMsg(ctx, cancel, msg)
+		return
+	}
+	b.stateMu.Unlock()
+	if body.TurnID != "" && body.TurnID == activeTurn {
+		b.writeOut(stdioOutMsg{Kind: "cmd.stop", TurnID: body.TurnID})
 	}
 }
 
-func (b *stdioBridge) handleInMsg(ctx context.Context, cancel context.CancelFunc, msg stdioInMsg) {
+// readStdin pumps NDJSON lines from in in a helper goroutine so cancelling ctx
+// (for example on page End or a signal) returns promptly without waiting for
+// scanner.Scan() to unblock.
+func (b *stdioBridge) readStdin(ctx context.Context, in io.Reader) {
+	lines := make(chan string, 16)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(in)
+		scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+		for scanner.Scan() {
+			select {
+			case lines <- scanner.Text():
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case raw, ok := <-lines:
+			if !ok {
+				return
+			}
+			line := strings.TrimSpace(raw)
+			if line == "" {
+				continue
+			}
+			var msg stdioInMsg
+			if err := json.Unmarshal([]byte(line), &msg); err != nil {
+				b.report("console stdio bad json: " + err.Error())
+				continue
+			}
+			b.handleInMsg(msg)
+		}
+	}
+}
+
+func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 	switch msg.Kind {
+	case "permission.mode":
+		if msg.PermissionMode == "" {
+			return
+		}
+		b.stateMu.Lock()
+		changed := b.permMode != msg.PermissionMode
+		b.permMode = msg.PermissionMode
+		b.stateMu.Unlock()
+		if changed {
+			b.enqueueState()
+		}
 	case "turn.start":
 		tid := msg.TurnID
 		b.stateMu.Lock()
@@ -381,11 +569,11 @@ func (b *stdioBridge) handleInMsg(ctx context.Context, cancel context.CancelFunc
 		}
 		mode := b.permMode
 		b.stateMu.Unlock()
-		b.postEvent(ctx, b.nextEventKey("e"), "turn.start", struct {
+		b.enqueueEvent(b.nextEventKey("e"), "turn.start", struct {
 			TurnID         string `json:"turn_id"`
 			PermissionMode string `json:"permission_mode"`
 		}{tid, mode})
-		b.postState(ctx)
+		b.enqueueState()
 	case "turn.end":
 		b.stateMu.Lock()
 		b.phase = "idle"
@@ -395,11 +583,11 @@ func (b *stdioBridge) handleInMsg(ctx context.Context, cancel context.CancelFunc
 		if reason == "" {
 			reason = "completed"
 		}
-		b.postEvent(ctx, b.nextEventKey("e"), "turn.end", struct {
+		b.enqueueEvent(b.nextEventKey("e"), "turn.end", struct {
 			TurnID string `json:"turn_id"`
 			Reason string `json:"reason"`
 		}{msg.TurnID, reason})
-		b.postState(ctx)
+		b.enqueueState()
 	case "permission.ask":
 		summary := msg.Summary
 		redacted := false
@@ -408,40 +596,56 @@ func (b *stdioBridge) handleInMsg(ctx context.Context, cancel context.CancelFunc
 			redacted = cleaned != summary
 			summary = cleaned
 		}
-		if _, err := b.cfg.Client.OpenPermission(ctx, b.cfg.SessionID, b.hostID, msg.RequestID, livestream.PermissionOpen{
+		reqID := msg.RequestID
+		open := livestream.PermissionOpen{
 			Tool:            msg.Tool,
 			Summary:         summary,
 			SummaryRedacted: redacted,
-		}); err != nil {
-			b.report("console open permission: " + err.Error())
 		}
+		b.queue.add("permission "+reqID, func(ctx context.Context) error {
+			if _, err := b.cfg.Client.OpenPermission(ctx, b.cfg.SessionID, b.hostID, reqID, open); err != nil {
+				return fmt.Errorf("open permission %s: %w", reqID, err)
+			}
+			return nil
+		})
 	case "permission.resolved":
-		via := msg.AnsweredVia
-		if via == "" {
-			via = "web"
-		}
-		if _, err := b.cfg.Client.ResolvePermission(ctx, b.cfg.SessionID, b.hostID, msg.RequestID, livestream.PermissionResolve{
+		reqID := msg.RequestID
+		res := livestream.PermissionResolve{
 			Decision: msg.State,
-			Via:      via,
+			Via:      msg.AnsweredVia,
 			Reason:   msg.Reason,
-		}); err != nil {
-			b.report("console resolve permission: " + err.Error())
+			Expired:  msg.Expired,
 		}
+		if res.Expired == "" && res.Via == "" {
+			res.Via = "web"
+		}
+		b.queue.add("permission "+reqID+" resolve", func(ctx context.Context) error {
+			if _, err := b.cfg.Client.ResolvePermission(ctx, b.cfg.SessionID, b.hostID, reqID, res); err != nil {
+				return fmt.Errorf("resolve permission %s: %w", reqID, err)
+			}
+			return nil
+		})
 	case "prompt.read":
-		b.postEvent(ctx, fmt.Sprintf("p%d.read", msg.Seq), livestream.EventPromptRead, struct {
+		b.stateMu.Lock()
+		delete(b.pendingPrompts, msg.Seq)
+		if msg.TurnID != "" {
+			b.promptTurn[msg.Seq] = msg.TurnID
+		}
+		b.stateMu.Unlock()
+		b.enqueueEvent(fmt.Sprintf("p%d.read", msg.Seq), livestream.EventPromptRead, struct {
 			Seq    int64  `json:"seq"`
 			TurnID string `json:"turn_id"`
 		}{msg.Seq, msg.TurnID})
 	case "prompt.cancelled":
+		b.stateMu.Lock()
+		delete(b.pendingPrompts, msg.Seq)
+		b.stateMu.Unlock()
 		why := msg.Why
 		if why == "" {
 			why = livestream.PromptWriteFailed
 		}
-		b.postEvent(ctx, fmt.Sprintf("p%d.cancelled", msg.Seq), livestream.EventPromptCancelled, struct {
-			Seq int64  `json:"seq"`
-			Why string `json:"why"`
-		}{msg.Seq, why})
+		b.cancelPrompt(msg.Seq, why)
 	case "session.end":
-		cancel()
+		b.cancel()
 	}
 }
