@@ -1234,7 +1234,40 @@ messages that changed, redacted, to
 message that grows is sent again whole and replaces the earlier one, and a
 message reverted away is dropped. A failed export is reported and run again
 on the next change; when `opencode` exits, a last export runs before the
-stream closes. Subagents (child sessions) aren't streamed yet. The log is
+stream closes.
+
+Subagents (child sessions) stream too. After each export of the session or
+of one of its subagents, its `task` calls (OpenCode 2's `subagent`, as
+`transcript.OpenCodeSnapshotLines` normalizes it) that name a subagent
+session (`state.metadata.sessionId`) are read, in any status. A subagent
+not followed yet is exported; its export must name the launcher as its
+parent (`info.parentID`); then, in `.entire/tmp/opencode/<root>.subagents/`,
+`<child>.parent` is written (the launcher's stream ID, once), the log
+`<child>.redacted.jsonl` created, and the stream started as
+`<root>:agent:<child>`, a child of the launcher's stream (a subagent's own
+subagents too: all flat under the root, each `Transcript.Subagents` naming
+them so). Not an OpenCode ID, a stream ID over 128 characters, past 256
+subagents a session, or another parent: reported once, never followed. A
+first export that fails leaves no file; it, or a start that fails, is
+reported and tried again when its launcher names it again. Each export
+runs `opencode`, so a subagent is exported on the database's changes only while it is active: for 10 s after an export
+that changed it (every 2 s then, as the root), while a call naming it is
+pending or running, or while its own export shows work not done (a tool
+part pending or running, a last message the user's or an assistant's not
+completed). The last two hold for at most 5 minutes with nothing changing
+in it; past that it is exported at most once a minute while the database
+changes. A call naming it not seen before (a new call, a reuse through
+`task_id`, a background call done at launch) makes it active again. Once
+inactive it is exported once more. A failed export is reported, marked
+(`<child>.export-failed`) and tried again on the next change. A subagent
+whose launching message is undone stays followed. When `opencode` exits,
+the root and each subagent not exported since it was last active get a last
+export, and all close together; the closing line counts the subagents. On
+a resume, the subagents in the child folder whose `.parent` names the
+root or one of its subagents are started again with that parent (so their
+`session.open` is the first run's), each exported once; one whose `.parent`
+is unreadable or names another session is reported and skipped. `list`
+shows root sessions only. The log is
 trusted as the session's own (a resumed session's is streamed
 again from its first line), so when git tracks a file in
 `.entire/tmp/opencode/` (one committed to the repository, which may plant
@@ -1361,7 +1394,11 @@ A shortcut, nothing more: before cobra reads them, `Run` rewrites
 then runs as it does for that spelling (the session's folder, its checks,
 the lock refused before the agent starts, an open stream resumed, a closed
 one a new stream). The reference (`parseRef`) must name a known agent and
-an ID: a bare ID, an unknown agent and a Claude subagent are refused. An
+an ID: a bare ID and an unknown agent are refused, and so is a subagent
+(`<agent>:<root>:agent:<child>`, or a bare `<root>:agent:<child>`) for every
+agent, naming the root's command instead: `entire stream <agent>:<root>`,
+the agent named, else the one the ID's shape names (OpenCode's for a `ses_`
+ID, else Claude's). An
 argument without `:`, or one starting with `-`, is left as it is. The
 agent-args must not choose another session: the agent's last choice would
 win.
@@ -1543,7 +1580,7 @@ What a user meets (moved here from the README):
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
   subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't
-  listed. Codex's and OpenCode's subagents aren't followed either.
+  listed. Codex's subagents aren't followed either.
 - Codex: `/new`, `/resume` and `/fork` inside a running Codex start
   another session, which is not followed (a new one in the folder is
   reported). Each step streams once Codex saves it, complete: no word by

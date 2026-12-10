@@ -579,8 +579,9 @@ closed.
 ### Agent: `opencode`
 
 **Does:** finds an OpenCode session (1.x or 2.x), follows it as OpenCode's
-database changes, and says when it changed or ended. OpenCode's subagents
-(child sessions) aren't streamed.
+database changes, and says when it changed or ended. Its subagents (child
+sessions) stream as child sessions of the root, through the same follower:
+each a `<root>:agent:<child>` stream whose parent is its launcher's.
 
 **Interface:** the same shape as `droid`'s, with a context (each runs
 `opencode`). `DetectVersion(ctx, bin)` (`opencode --version`, as the CLI
@@ -674,11 +675,21 @@ the root as given and resolved, and the working folder the session's
 folder, resolved, as OpenCode records it, so a launch and a resume give
 the same events. A tool part has no input while pending, so a call is
 noted once it runs and counted once it completed, from the next export.
-Shell commands are no edits.
+Shell commands are no edits. Subagents (`subagents.go`): the sessions
+the session's and its subagents' `task` calls name (`state.metadata.sessionId`
+of the normalized snapshots, any status), each followed once its export
+names its launcher as `info.parentID`, logged the same way in
+`.entire/tmp/opencode/<root>.subagents/` with its launcher's stream ID in
+`<child>.parent` (written once, before the log, so a resume starts it with
+the same `session.open`), and exported on the database's changes only while
+active (a call naming it running, work not done in its own export, or 10 s
+after a change; the first two for at most 5 minutes without a change), then
+once more; at most 256 a session.
 
-**Promises:** only the given session is exported (before it is known, only
-the session list is read). `Follow` keeps time and watches the database
-through two small interfaces (`clock`, `watcher`; the real ones are
+**Promises:** only the given session and its subagents (those its and
+their exports name, and those an earlier run followed, from the child
+folder) are exported (before it is known, only the session list is
+read). `Follow` keeps time and watches the database through two small interfaces (`clock`, `watcher`; the real ones are
 `time` and `trigger.FileWatch`), so tests step its timing by hand. Its log is trusted as the session's own: the
 command (`internal/stream/opencode`, which runs git through
 `agentrun.Tracked`) refuses `run` and `list` when git tracks a
