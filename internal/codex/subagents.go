@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -175,4 +177,71 @@ func (s *spawnScan) update(open func() (*os.File, error)) ([]spawn, error) {
 		}
 		return found, fmt.Errorf("codex: read the session's subagents: %w", err)
 	}
+}
+
+// errChildRefused: a spawned subagent's rollout can't be streamed as the
+// launcher's child (it names another session or parent, isn't a
+// subagent's, or can't be read); never looked for again.
+var errChildRefused = errors.New("not streaming the Codex subagent")
+
+// locateChild finds the first rollout file of subagent thread, which
+// thread launcher spawned (at spawned, the spawn line's time, zero when
+// unknown). It looks in the subagent's own day folder, from the time its
+// ID holds (a UUIDv7), else around spawned, and the next day's, never
+// walking from the launcher's day (a resumed session can spawn weeks
+// later) and never through a link. The file's session_meta must name
+// thread, a subagent's, spawned by launcher.
+//
+// Every error wraps either ErrUnknownSession, the file isn't written yet
+// or its session_meta isn't (look again later), or errChildRefused (never
+// look again).
+func locateChild(cfg Config, thread string, spawned time.Time, launcher string) (Rollout, error) {
+	if !ValidID(thread) {
+		return Rollout{}, fmt.Errorf("codex: %w %q: %w", errChildRefused, thread, ErrInvalidID)
+	}
+	var days []string
+	if at, ok := idTime(thread); ok {
+		days = []string{dayFolder(at), dayFolder(at.AddDate(0, 0, 1))}
+	} else if !spawned.IsZero() {
+		// The rollout may be named just before the spawn line's time.
+		at := spawned.Local()
+		days = []string{dayFolder(at.AddDate(0, 0, -1)), dayFolder(at), dayFolder(at.AddDate(0, 0, 1))}
+	} else {
+		return Rollout{}, fmt.Errorf("codex: %w %s: neither its ID nor its spawn line tells when it began", errChildRefused, thread)
+	}
+	for _, day := range days {
+		entries, err := readDayFolder(cfg.CodexHome, day)
+		if err != nil {
+			return Rollout{}, fmt.Errorf("%w %s: %w", errChildRefused, thread, err)
+		}
+		for _, e := range entries {
+			if firstFileID(e.Name()) != thread || !e.Type().IsRegular() {
+				continue
+			}
+			return checkChild(cfg, thread, launcher, day, e.Name())
+		}
+	}
+	return Rollout{}, fmt.Errorf("codex: %w %s: its rollout isn't written yet", ErrUnknownSession, thread)
+}
+
+// checkChild verifies the rollout name in day folder day is subagent
+// thread's, spawned by launcher (see locateChild).
+func checkChild(cfg Config, thread, launcher, day, name string) (Rollout, error) {
+	path := filepath.Join(cfg.CodexHome, rolloutsFolder, filepath.FromSlash(day), name)
+	meta, err := readRolloutMeta(cfg.CodexHome, day, name)
+	switch {
+	case errors.Is(err, ErrUnknownSession): // session_meta not written yet
+		return Rollout{}, fmt.Errorf("codex: subagent %s: %w", thread, err)
+	case errors.Is(err, fs.ErrNotExist): // removed since listed
+		return Rollout{}, fmt.Errorf("codex: %w %s: its rollout isn't written yet", ErrUnknownSession, thread)
+	case err != nil:
+		return Rollout{}, fmt.Errorf("codex: %w %s: %s: %w", errChildRefused, thread, printable(path), err)
+	case meta.ID != thread:
+		return Rollout{}, fmt.Errorf("codex: %w %s: %s names session %q", errChildRefused, thread, printable(path), printable(meta.ID))
+	case !meta.subagent():
+		return Rollout{}, fmt.Errorf("codex: %w %s: %s is not a subagent's", errChildRefused, thread, printable(path))
+	case meta.parent() != launcher:
+		return Rollout{}, fmt.Errorf("codex: %w %s: %s was spawned by %q, not %s", errChildRefused, thread, printable(path), printable(meta.parent()), launcher)
+	}
+	return Rollout{ID: thread, Path: path, CWD: meta.CWD}, nil
 }

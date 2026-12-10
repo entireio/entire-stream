@@ -290,6 +290,31 @@ type rolloutMeta struct {
 	ThreadSource string          `json:"thread_source"`
 	Originator   string          `json:"originator"`
 	Source       json.RawMessage `json:"source"`
+	// ParentThreadID is a subagent's parent thread (Codex 0.176 writes it
+	// here as well as in its source).
+	ParentThreadID string `json:"parent_thread_id"`
+}
+
+// parent is the thread that spawned a subagent's: its source's
+// subagent.thread_spawn.parent_thread_id, else its parent_thread_id; ""
+// when it names none, or two that differ.
+func (m rolloutMeta) parent() string {
+	var src struct {
+		Subagent struct {
+			ThreadSpawn struct {
+				ParentThreadID string `json:"parent_thread_id"`
+			} `json:"thread_spawn"`
+		} `json:"subagent"`
+	}
+	_ = json.Unmarshal(m.Source, &src) //nolint:errcheck // another source names none
+	spawn := src.Subagent.ThreadSpawn.ParentThreadID
+	switch {
+	case spawn == "":
+		return m.ParentThreadID
+	case m.ParentThreadID != "" && m.ParentThreadID != spawn:
+		return ""
+	}
+	return spawn
 }
 
 // subagent reports whether the rollout is a sub-agent's: its thread_source

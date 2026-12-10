@@ -3,6 +3,7 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -139,7 +140,7 @@ func TestSpawnedThreadsNamesNothingElse(t *testing.T) {
 		{"another item", strings.Replace(line, `"type":"SubAgentActivity"`, `"type":"CollabAgentToolCall"`, 1)},
 		{"another event", strings.Replace(line, `"type":"item_completed"`, `"type":"item_started"`, 1)},
 		{"another line type", strings.Replace(line, `"type":"event_msg"`, `"type":"response_item"`, 1)},
-		{"invalid ID", strings.Replace(line, fixtureChild, "../"+fixtureChild[3:], 1)},
+		{"a malformed thread ID", strings.Replace(line, fixtureChild, "../"+fixtureChild[3:], 1)},
 		{"upper-case ID", strings.Replace(line, fixtureChild, strings.ToUpper(fixtureChild), 1)},
 		{"no ID", strings.Replace(line, `"agent_thread_id":"`+fixtureChild+`",`, "", 1)},
 		{"quoted in a message", `{"timestamp":"2026-12-10T23:10:12.426Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":` + string(quoted) + `}]}}`},
@@ -280,5 +281,168 @@ func TestSpawnScanOpenError(t *testing.T) {
 	var s spawnScan
 	if _, err := s.update(f.open); err == nil {
 		t.Fatal("no error for a missing file")
+	}
+}
+
+// childRolloutName is the name Codex gives thread's first rollout file.
+func childRolloutName(thread string) string {
+	return "rollout-2026-12-10T23-10-12-" + thread + ".jsonl"
+}
+
+// subagentMeta is a session_meta line of subagent thread spawned by
+// parent, as Codex 0.176 writes it.
+func subagentMeta(thread, parent string) string {
+	return `{"timestamp":"2026-12-10T23:10:12.473Z","type":"session_meta","payload":{"id":"` + thread +
+		`","parent_thread_id":"` + parent + `","cwd":"/repo","originator":"codex_exec","source":{"subagent":{"thread_spawn":{"parent_thread_id":"` + parent +
+		`","depth":1,"agent_path":"/root/x"}}},"thread_source":"subagent"}}` + "\n"
+}
+
+// childDay is thread's day folder, from its ID's time.
+func childDay(t *testing.T, thread string, days int) string {
+	t.Helper()
+	at, ok := idTime(thread)
+	if !ok {
+		t.Fatalf("%s is no UUIDv7", thread)
+	}
+	return dayFolder(at.AddDate(0, 0, days))
+}
+
+func TestLocateChild(t *testing.T) {
+	t.Parallel()
+	child, err := os.ReadFile(filepath.Join("testdata", "subagent", "child.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, days := range []int{0, 1} {
+		cfg := rolloutConfig(t)
+		path := writeRollout(t, cfg, childDay(t, fixtureChild, days), childRolloutName(fixtureChild), string(child))
+		r, err := locateChild(cfg, fixtureChild, time.Time{}, fixtureParent)
+		if err != nil {
+			t.Fatalf("day %+d: %v", days, err)
+		}
+		if want := (Rollout{ID: fixtureChild, Path: path, CWD: "/repo"}); r != want {
+			t.Errorf("day %+d: %+v, want %+v", days, r, want)
+		}
+	}
+}
+
+func TestLocateChildByTheSpawnTime(t *testing.T) {
+	t.Parallel()
+	const v4 = "3f0c1d2e-4b5a-4c6d-8e7f-0123456789ab" // no time in it
+	spawned := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
+	for _, days := range []int{-1, 0, 1} {
+		cfg := rolloutConfig(t)
+		writeRollout(t, cfg, dayFolder(spawned.Local().AddDate(0, 0, days)), childRolloutName(v4), subagentMeta(v4, threadA))
+		if _, err := locateChild(cfg, v4, spawned, threadA); err != nil {
+			t.Errorf("day %+d of the spawn: %v", days, err)
+		}
+	}
+	// With no time from either, there is nowhere to look.
+	cfg := rolloutConfig(t)
+	writeRollout(t, cfg, dayFolder(spawned.Local()), childRolloutName(v4), subagentMeta(v4, threadA))
+	if _, err := locateChild(cfg, v4, time.Time{}, threadA); !errors.Is(err, errChildRefused) {
+		t.Errorf("no time: %v, want refused", err)
+	}
+}
+
+func TestLocateChildNotYet(t *testing.T) {
+	t.Parallel()
+	thread, parent := threadB, threadA
+	for _, c := range []struct {
+		name  string
+		write func(cfg Config)
+	}{
+		{"no sessions folder", func(Config) {}},
+		{"not written", func(cfg Config) {
+			writeRollout(t, cfg, childDay(t, thread, 0), childRolloutName(threadC), subagentMeta(threadC, parent))
+		}},
+		{"empty", func(cfg Config) { writeRollout(t, cfg, childDay(t, thread, 0), childRolloutName(thread), "") }},
+		{"session_meta half written", func(cfg Config) {
+			meta := subagentMeta(thread, parent)
+			writeRollout(t, cfg, childDay(t, thread, 0), childRolloutName(thread), meta[:len(meta)/2])
+		}},
+		{"two days on (not searched)", func(cfg Config) {
+			writeRollout(t, cfg, childDay(t, thread, 2), childRolloutName(thread), subagentMeta(thread, parent))
+		}},
+		{"the day before (not searched)", func(cfg Config) {
+			writeRollout(t, cfg, childDay(t, thread, -1), childRolloutName(thread), subagentMeta(thread, parent))
+		}},
+		{"only a continuation", func(cfg Config) {
+			writeRollout(t, cfg, childDay(t, thread, 0), "rollout-2026-12-10T23-10-12-"+thread+"_"+threadD+".jsonl", subagentMeta(thread, parent))
+		}},
+		{"another session's continuation of its window", func(cfg Config) {
+			writeRollout(t, cfg, childDay(t, thread, 0), "rollout-2026-12-10T23-10-12-"+threadD+"_"+thread+".jsonl", subagentMeta(thread, parent))
+		}},
+		{"compressed", func(cfg Config) {
+			writeRollout(t, cfg, childDay(t, thread, 0), childRolloutName(thread)+".zst", subagentMeta(thread, parent))
+		}},
+		{"a link to it", func(cfg Config) {
+			target := filepath.Join(t.TempDir(), "rollout.jsonl")
+			if err := os.WriteFile(target, []byte(subagentMeta(thread, parent)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(cfg.CodexHome, "sessions", filepath.FromSlash(childDay(t, thread, 0)))
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(dir, childRolloutName(thread))); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		cfg := rolloutConfig(t)
+		c.write(cfg)
+		_, err := locateChild(cfg, thread, time.Time{}, parent)
+		if !errors.Is(err, ErrUnknownSession) || errors.Is(err, errChildRefused) {
+			t.Errorf("%s: %v, want not written yet", c.name, err)
+		}
+	}
+}
+
+// otherParent is what locateChild says of a subagent of another session.
+const otherParent = "spawned by"
+
+func TestLocateChildRefuses(t *testing.T) {
+	t.Parallel()
+	thread, parent := threadB, threadA
+	for _, c := range []struct {
+		name, thread, meta, want string
+	}{
+		{"not a thread ID", "../" + thread[3:], "", "not a Codex session ID"},
+		{"another session's ID", thread, subagentMeta(threadC, parent), "names session"},
+		{"not a subagent", thread, metaLine("/repo", `"source":"exec"`), "not a subagent"},
+		{"another parent", thread, subagentMeta(thread, threadC), otherParent},
+		{"a parent in neither field", thread, strings.ReplaceAll(subagentMeta(thread, parent), parent, ""), otherParent},
+		{"the parent fields disagree", thread, strings.Replace(subagentMeta(thread, parent), `"parent_thread_id":"`+parent, `"parent_thread_id":"`+threadC, 1), otherParent},
+		{"not a rollout", thread, `{"type":"event_msg","payload":{}}` + "\n", "not a Codex rollout"},
+	} {
+		cfg := rolloutConfig(t)
+		if c.meta != "" {
+			c.meta = strings.Replace(c.meta, `"id":"`+rolloutID+`"`, `"id":"`+thread+`"`, 1)
+			writeRollout(t, cfg, childDay(t, thread, 0), childRolloutName(thread), c.meta)
+		}
+		_, err := locateChild(cfg, c.thread, time.Time{}, parent)
+		if !errors.Is(err, errChildRefused) || errors.Is(err, ErrUnknownSession) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want refused (%q)", c.name, err, c.want)
+		}
+	}
+}
+
+func TestLocateChildRefusesALinkedSessionsFolder(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(cfg.CodexHome, "sessions")); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(target, filepath.FromSlash(childDay(t, threadB, 0)))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, childRolloutName(threadB)), []byte(subagentMeta(threadB, threadA)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := locateChild(cfg, threadB, time.Time{}, threadA); !errors.Is(err, errChildRefused) {
+		t.Fatalf("err = %v, want the linked folder refused", err)
 	}
 }
