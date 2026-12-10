@@ -104,6 +104,13 @@ func (l *msgList) detach() int {
 	return l.readers
 }
 
+// ended reports whether the list closed: the session ended.
+func (l *msgList) ended() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.closed
+}
+
 // lastMsg is the closed list's last message.
 func (l *msgList) lastMsg() wireMsg {
 	l.mu.Lock()

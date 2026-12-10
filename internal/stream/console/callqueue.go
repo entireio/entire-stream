@@ -162,9 +162,12 @@ func (q *callQueue) closeIdle() {
 	}
 }
 
-// run sends the calls until ctx ends.
+// run sends the calls until ctx ends: once it has, no call waiting starts.
 func (q *callQueue) run(ctx context.Context) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		q.mu.Lock()
 		if len(q.calls) == 0 {
 			q.mu.Unlock()

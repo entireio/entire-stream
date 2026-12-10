@@ -5,9 +5,10 @@ package console
 // Host → terminal: state first (the status, the permissions still open
 // from before the kept entries and how many entries it replays; again
 // after falling behind), then the message list's entries (line,
-// permission, status), and last ended (the session ended: Code).
-// Terminal → host: prompt, answer, interrupt, end_when_idle (its input
-// ended: end the session once no turn runs).
+// permission, status), and last ended (the session ended: Code) or
+// detached (this terminal left).
+// Terminal → host: prompt, answer, interrupt, detach, end_when_idle (its
+// input, no terminal, ended: end the session once no turn runs).
 
 // wireMsg is one line of either direction.
 type wireMsg struct {
@@ -35,9 +36,11 @@ const (
 	msgPermission  = "permission"
 	msgStatus      = "status"
 	msgEnded       = "ended"
+	msgDetached    = "detached"
 	msgPrompt      = "prompt"
 	msgAnswer      = "answer"
 	msgInterrupt   = "interrupt"
+	msgDetach      = "detach"
 	msgEndWhenIdle = "end_when_idle"
 )
 
@@ -81,3 +84,7 @@ type StatusView struct {
 	Mode  string `json:"mode,omitempty"`  // the agent's permission mode, as its last turn reported it
 	Agent string `json:"agent,omitempty"` // the agent and its version ("Claude Code 2.1.3")
 }
+
+// maxTerminalLine bounds a single line sent over the local socket or read
+// from a non-terminal input.
+const maxTerminalLine = 1 << 20
