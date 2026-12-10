@@ -3,17 +3,21 @@ package streamtest
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -36,6 +40,9 @@ const FakeClaudeVersion = "2.1.3"
 // RunFake plays the fake this process's name says (claude, entire) and
 // exits; it returns for anything else (the tests themselves).
 func RunFake() {
+	if pidFile, ok := os.LookupEnv(fakeChildEnv); ok {
+		runFakeChild(pidFile)
+	}
 	switch strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") {
 	case claudeCmd:
 		os.Exit(runFakeClaude(os.Args[1:]))
@@ -109,9 +116,29 @@ type ClaudeScenario struct {
 	Version        string                `json:"version,omitempty"`
 	PermissionMode string                `json:"permission_mode,omitempty"`
 	Turns          map[string][]FakeStep `json:"turns"` // by prompt; "*" for any other
+	// Linger keeps the fake running once its stdin ended, as Claude
+	// finishing a tool would: only a signal ends it then.
+	Linger bool `json:"linger,omitempty"`
 	// SoreAfterInterrupt makes the fake exit 1 at its stdin's end once a
 	// turn was interrupted, as Claude 2.1.337 does.
 	SoreAfterInterrupt bool `json:"sore_after_interrupt,omitempty"`
+	// Child makes the fake start a child (as Claude starts a tool's
+	// shell) that ignores SIGTERM and runs until killed, its pid in the
+	// fake's folder (ChildPID).
+	Child bool `json:"child,omitempty"`
+}
+
+// fakeChildEnv makes the fake binary the fake claude's child: its value is
+// the file its pid goes to.
+const fakeChildEnv = "ENTIRE_STREAM_TEST_CLAUDE_CHILD"
+
+// runFakeChild is the fake claude's child: it ignores SIGTERM, says its
+// pid, and runs until killed (an hour at most).
+func runFakeChild(pidFile string) {
+	signal.Ignore(syscall.SIGTERM)
+	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600) //nolint:errcheck // the test notices
+	time.Sleep(time.Hour)
+	os.Exit(0)
 }
 
 // FakeStep is one step of a turn.
@@ -182,8 +209,24 @@ func (c ConsoleClaude) Turns(t *testing.T) []string {
 }
 
 // PID returns the fake claude's process ID, 0 before it ran.
-func (c ConsoleClaude) PID() int {
-	data, err := os.ReadFile(filepath.Join(c.Dir, "pid"))
+func (c ConsoleClaude) PID() int { return c.pidIn("pid") }
+
+// ChildPID returns the process ID of the fake claude's child (Child), 0
+// before it ran.
+func (c ConsoleClaude) ChildPID() int { return c.pidIn("child.pid") }
+
+// Runs returns the fake claude's runs in order (not --version): "start
+// <pid>" as one starts, "end <pid>" as one ends by itself.
+func (c ConsoleClaude) Runs() []string {
+	data, err := os.ReadFile(filepath.Join(c.Dir, "runs"))
+	if err != nil {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+func (c ConsoleClaude) pidIn(name string) int {
+	data, err := os.ReadFile(filepath.Join(c.Dir, name))
 	if err != nil {
 		return 0
 	}
@@ -224,6 +267,16 @@ func runFakeClaude(args []string) int {
 	}
 	_ = os.WriteFile(filepath.Join(f.dir, "args"), []byte(strings.Join(args, "\n")+"\n"), 0o600) //nolint:errcheck // the test notices
 	_ = os.WriteFile(filepath.Join(f.dir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)      //nolint:errcheck // as above
+	f.logRun("start")
+	defer f.logRun("end")
+	if f.sc.Child {
+		child := exec.Command(os.Args[0]) //nolint:noctx // the test binary, as the fake's child; killed with Claude's group
+		child.Env = append(os.Environ(), fakeChildEnv+"="+filepath.Join(f.dir, "child.pid"))
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "fake claude: start the child:", err)
+			return 2
+		}
+	}
 	for i, a := range args {
 		if (a == "--session-id" || a == "--resume") && i+1 < len(args) {
 			f.id = args[i+1]
@@ -232,6 +285,9 @@ func runFakeClaude(args []string) int {
 	go f.read()
 	for {
 		m, ok := f.next()
+		if !ok && f.sc.Linger {
+			time.Sleep(time.Hour) // until a signal ends it
+		}
 		if !ok && f.sc.SoreAfterInterrupt && f.everInterrupted {
 			return 1
 		}
@@ -241,6 +297,14 @@ func runFakeClaude(args []string) int {
 		if m["type"] == "user" {
 			f.turn(promptText(m))
 		}
+	}
+}
+
+// logRun appends "<what> <pid>" to the runs log (Runs).
+func (f *fakeClaude) logRun(what string) {
+	if log, err := os.OpenFile(filepath.Join(f.dir, "runs"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err == nil {
+		_, _ = fmt.Fprintf(log, "%s %d\n", what, os.Getpid())
+		_ = log.Close()
 	}
 }
 
@@ -459,6 +523,39 @@ func shortTempDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		stopHosts(dir)
+		_ = os.RemoveAll(dir)
+	})
 	return dir
+}
+
+// stopHosts kills the console hosts registered in the per-user folder in
+// dir (a test that failed may leave one running, detached); each host's
+// watcher, or job object, then stops its fake claude. An entry is a host's
+// only while its socket answers: a crashed host's entry stays, and its pid
+// may be another process's by now.
+func stopHosts(dir string) {
+	entries, err := filepath.Glob(filepath.Join(dir, "entire-stream*", "hosts", "*.json"))
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(e)
+		var h struct {
+			PID    int    `json:"pid"`
+			Socket string `json:"socket"`
+		}
+		if err != nil || json.Unmarshal(data, &h) != nil || h.PID <= 0 {
+			continue
+		}
+		conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "unix", h.Socket)
+		if err != nil {
+			continue
+		}
+		_ = conn.Close()
+		if p, err := os.FindProcess(h.PID); err == nil {
+			_ = p.Kill() //nolint:errcheck // gone already is as good
+		}
+	}
 }

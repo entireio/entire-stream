@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -24,14 +25,21 @@ const canCheckPeer = false
 // hostSignals are what ends a host here.
 var hostSignals = []os.Signal{os.Interrupt}
 
-func runDir() (string, error)                    { return "", errNoWindows }
-func existingRunDir() (string, error)            { return "", errNoWindows }
-func runDirFix() string                          { return "" }
-func restrictSocket(string) error                { return errNoWindows }
-func peerIsThisUser(net.Conn) error              { return errNoWindows }
-func claimSocket(string) (func(), error)         { return nil, errNoWindows }
-func socketHeld(string) bool                     { return false }
-func processRunning(int) bool                    { return false }
-func StartAgent(*exec.Cmd) (<-chan error, error) { return nil, errNoWindows }
-func StopAgent(p *os.Process) error              { return p.Kill() } //nolint:wrapcheck // the driver says what failed
-func KillAgent(p *os.Process) error              { return p.Kill() } //nolint:wrapcheck // as above
+// resizeSignals: none on Windows.
+var resizeSignals []os.Signal
+
+func runDir() (string, error)                            { return "", errNoWindows }
+func existingRunDir() (string, error)                    { return "", errNoWindows }
+func runDirFix() string                                  { return "" }
+func restrictSocket(string) error                        { return errNoWindows }
+func peerIsThisUser(net.Conn) error                      { return errNoWindows }
+func dialHost(context.Context, string) (net.Conn, error) { return nil, errNoWindows }
+func claimSocket(string) (func(), error)                 { return nil, errNoWindows }
+func socketHeld(string) bool                             { return false }
+func processRunning(int) bool                            { return false }
+func nobodyListens(error) bool                           { return false }
+func startDetached(func() *exec.Cmd) (*exec.Cmd, error)  { return nil, errNoWindows }
+func terminateHost(*os.Process) error                    { return errors.ErrUnsupported }
+func StartAgent(*exec.Cmd) (<-chan error, error)         { return nil, errNoWindows }
+func StopAgent(p *os.Process) error                      { return p.Kill() } //nolint:wrapcheck // the driver says what failed
+func KillAgent(p *os.Process) error                      { return p.Kill() } //nolint:wrapcheck // as above
