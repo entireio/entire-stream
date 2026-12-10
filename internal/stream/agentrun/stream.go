@@ -39,7 +39,11 @@ const entireBin = "entire"
 type Streaming struct {
 	Client  *livestream.Client
 	Starter *LinkStarter
+	link    func(string) string
 }
+
+// Link is the live link line for session id.
+func (s *Streaming) Link(id string) string { return s.link(id) }
 
 // StartStreaming prepares the state directory (kept out of git), checks
 // the credentials, opens the stream client on the state directory for the
@@ -99,7 +103,11 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 			status.Line(liveLink(id, apiURL, repoID))
 		},
 	}
-	return &Streaming{Client: client, Starter: starter}, nil
+	return &Streaming{
+		Client:  client,
+		Starter: starter,
+		link:    func(id string) string { return liveLink(id, apiURL, repoID) },
+	}, nil
 }
 
 // newCredentials is the token and target of checkout repo, for login

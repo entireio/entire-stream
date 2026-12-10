@@ -857,6 +857,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it (codex, opencode, pi, cursor, droid the same)
 entire stream claude:<session-id> [--context NAME] [-- claude-args…]  start streaming a listed session (codex:, opencode:, pi:, cursor:, droid: too)
+entire stream attach [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent
 entire stream list [--unstreamed]                          sessions streamed from this checkout, as claude:<id>, codex:<id>, … (--unstreamed: those never streamed instead)
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
@@ -1365,6 +1366,32 @@ an ID: a bare ID, an unknown agent and a Claude subagent are refused. An
 argument without `:`, or one starting with `-`, is left as it is. The
 agent-args must not choose another session: the agent's last choice would
 win.
+
+### `entire stream attach`
+
+`entire stream attach [--context NAME] [<agent>:<session-id>]` streams an
+already-running Claude, Codex, OpenCode, Pi, Droid or Cursor session in this
+checkout without launching or controlling its agent (so it works for
+sessions started outside `entire stream`, desktop apps, console and cloud
+sessions, and long-running sessions).
+
+- With `<agent>:<session-id>` (from `entire stream list --unstreamed` or
+  `entire stream list`), it validates the reference via `parseRef` and
+  dispatches to the agent package's `Attach`.
+- With no reference, it checks the caller's session environment variables
+  (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`,
+  `PI_SESSION_ID`, `CURSOR_CONVERSATION_ID`); if exactly one is set, it
+  attaches to that session, otherwise it fails and asks for an explicit
+  `<agent>:<session-id>`.
+- It locates the session in this checkout, claims the session's stream lock
+  via `agentrun.StartStreaming` (refusing already-streamed sessions with
+  `*agentrun.SessionStreamedError`), prints the live link to stdout, and
+  follows the transcript in the foreground (`agentrun.Attach`, `end == nil`)
+  with the same local redaction and delivery guarantees as a launched run.
+- `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` stops following and exits
+  without closing the stream on the server (the agent may still be running);
+  attaching again resumes from the last acked event with no lost or
+  duplicated events.
 
 ### `entire stream list`
 

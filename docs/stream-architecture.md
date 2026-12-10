@@ -718,15 +718,15 @@ own beyond wiring and printing status. Each agent's command is a package of
 its own, `internal/stream/<agent>` (`claude`, `pi`, `droid`, `cursor`,
 `codex`, `opencode`): its
 cobra subcommand, flags and `-h`, the reading of the agent's arguments
-(`args.go`), its run and `List`. They share
+(`args.go`), its run, `Attach` and `List`. They share
 `internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
-`Launch`, `Status` and the logs), which knows no agent. The
+`Launch`, `Attach`, `Status` and the logs), which knows no agent. The
 root package, `internal/stream`, is the cobra root (it does nothing itself,
-so it lists the subcommands), `list`, which gathers every agent's
+so it lists the subcommands), `attach`, `list`, which gathers every agent's
 sessions, and `version`. A new agent is a new package next to them, added
-to the root's commands and `list`. There is no `attach`: `entire stream`
-streams only a session whose agent it launches, on the terminal it
-passes down (one day to carry messages to the agent, follow-up 114).
+to the root's commands, `attach` and `list`. `entire stream attach` follows
+an already-running session in the checkout without launching or controlling
+its agent (so it cannot carry downstream messages, follow-up 114).
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
@@ -809,6 +809,15 @@ passes down (one day to carry messages to the agent, follow-up 114).
 - `entire stream <agent>:<id> [flags] [-- args…]` (`ref.go`): rewritten,
   before cobra, as `entire stream <agent> [flags] -- <agent>.ResumeArgs(id)
   [args…]`; the agent's command does the rest.
+- `entire stream attach [--context NAME] [<agent>:<id>]` (`attach.go`):
+  dispatches to the agent package's `Attach`, which locates the existing
+  session in this checkout, claims it via `agentrun.StartStreaming`, prints
+  the live link, and follows it in the foreground via `agentrun.Attach` until
+  interrupted (leaving the stream open so re-attaching resumes from the last
+  ack). With no reference given, reads the caller's session-ID environment
+  variable (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
+  `OPENCODE_SESSION_ID`, `PI_SESSION_ID`, or `CURSOR_CONVERSATION_ID`) when
+  unambiguous.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
   `cursor.List`, `codex.List` and `opencode.List` merged newest first,
   keeping those the stream state has or a run is streaming, as
