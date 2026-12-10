@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9H2ZQFKJYZ4PMP7K8G79T7F",
+  "session_id": "ses_d9dd9b8acffexe2BfJGZJdpZ1r",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-10T23:00:35.567122Z",
+  "branch": "peyton/console-native-bridge",
+  "checkpoints_count": 2,
+  "save_step_count": 2,
+  "files_touched": [
+    "internal/archtest/imports_test.go",
+    "internal/livestream/host.go",
+    "internal/livestream/host_test.go",
+    "internal/livestream/ulid.go",
+    "internal/stream/claude/claude.go"
+  ],
+  "agent": "OpenCode",
+  "model": "gpt-6-luna",
+  "turn_id": "af1c7dbc61c7",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 14740,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 38400,
+    "output_tokens": 862,
+    "api_call_count": 4
+  },
+  "session_token_usage": {
+    "input_tokens": 14740,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 38400,
+    "output_tokens": 862,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  }
+}

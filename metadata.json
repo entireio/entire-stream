@@ -3,7 +3,7 @@
   "checkpoint_id": "01M9H2ZQFKJYZ4PMP7K8G79T7F",
   "strategy": "manual-commit",
   "branch": "peyton/console-native-bridge",
-  "checkpoints_count": 22,
+  "checkpoints_count": 24,
   "files_touched": [
     "internal/archtest/imports_test.go",
     "internal/livestream/host.go",
@@ -25,24 +25,31 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 1794981,
+    "input_tokens": 1809721,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 78890516,
-    "output_tokens": 160810,
-    "api_call_count": 259
+    "cache_read_tokens": 78928916,
+    "output_tokens": 161672,
+    "api_call_count": 263
   },
   "redaction": {
-    "replacements": 35,
+    "replacements": 37,
     "layers": {
       "betterleaks": 3,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 3,
       "credentialed_uri": 0,
-      "entropy": 32,
+      "entropy": 34,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
