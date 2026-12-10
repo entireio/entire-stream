@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Bz6f2wdcDbxrENrgFKj6qt",
+  "agent_id": "a87af08d8947abc40",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review Task 7",
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 66003,
+    "cache_read_tokens": 228440,
+    "output_tokens": 2705,
+    "api_call_count": 4
+  },
+  "started_at": "2026-12-09T19:14:29.997442-08:00",
+  "completed_at": "2026-12-09T19:15:07.857631-08:00"
+}
