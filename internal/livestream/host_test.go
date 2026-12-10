@@ -25,7 +25,7 @@ import (
 // request is recorded. It serves only the routes entire-api serves: the
 // repo's metadata read (route "meta", GET /api/v1/repos/{repo_id}, its v1
 // repoMeta), recorded apart and by default naming testGroup, and the host
-// routes (POST /api/v0/repos/{repo_group_id}/stream/sessions/{session_id}/
+// routes (POST /api/v1/repos/{repo_group_id}/stream/sessions/{session_id}/
 // host/{route}, route being the rest of the path as sent, escapes kept:
 // register, heartbeat/send, state/report, events, permissions,
 // permissions/{request_id}/resolve and commands/claim); any other method or
@@ -95,7 +95,7 @@ func (m *hostModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // the console's host routes on v0 (live_session_console.go).
 var (
 	metaRoute = regexp.MustCompile(`^/api/v1/repos/[^/]+$`)
-	hostRoute = regexp.MustCompile(`^/api/v0/repos/[^/]+/stream/sessions/[^/]+/host/(register|heartbeat/send|state/report|events|permissions|permissions/[^/]+/resolve|commands/claim)$`)
+	hostRoute = regexp.MustCompile(`^/api/v1/repos/[^/]+/stream/sessions/[^/]+/host/(register|heartbeat/send|state/report|events|permissions|permissions/[^/]+/resolve|commands/claim)$`)
 )
 
 func (m *hostModel) sent() []hostRequest {
@@ -578,7 +578,7 @@ func TestHostRoutesUseTheRepoGroupID(t *testing.T) {
 		t.Fatalf("metadata reads %+v, want one of /api/v1/repos/%s with the token", metas, testRepo)
 	}
 	for _, req := range m.sent() {
-		if want := "/api/v0/repos/repo_" + testGroup + "/stream/sessions/s1/host/" + req.route; req.path != want {
+		if want := "/api/v1/repos/repo_" + testGroup + "/stream/sessions/s1/host/" + req.route; req.path != want {
 			t.Fatalf("path %s, want %s", req.path, want)
 		}
 	}
@@ -653,7 +653,7 @@ func TestRepoGroupFromTheMetadata(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(sent) != 1 || !strings.HasPrefix(sent[0].path, "/api/v0/repos/"+tc.want+"/") {
+			if err != nil || len(sent) != 1 || !strings.HasPrefix(sent[0].path, "/api/v1/repos/"+tc.want+"/") {
 				t.Fatalf("err = %v, sent %+v, want the routes under %s", err, sent, tc.want)
 			}
 		})

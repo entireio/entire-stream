@@ -145,12 +145,12 @@ func NewModel(t *testing.T, ownerToken string) (*Model, string) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", m.ingest)
 	for _, route := range []string{routeRegister, routeHeartbeat, routeState, routeEvents, routePermissions, routeResolve} {
-		mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/host/"+route, m.host(route))
+		mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/"+route, m.host(route))
 	}
-	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/host/commands/claim", m.poll)
-	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/console/{route}", m.page)
-	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/console/permissions/{request}/propose", m.page)
-	mux.HandleFunc("GET /api/v0/repos/{repo}/stream/sessions/{session}/console/events", m.consoleEvents)
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/commands/claim", m.poll)
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/console/{route}", m.page)
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/console/permissions/{request}/propose", m.page)
+	mux.HandleFunc("GET /api/v1/repos/{repo}/stream/sessions/{session}/console/events", m.consoleEvents)
 	// The repo's metadata is entire-api's v1 repoMeta, not on v0 with the
 	// stream's routes: a read of /api/v0/repos/{repo} is a 404, as there.
 	mux.HandleFunc("GET /api/v1/repos/{repo}", m.meta)
