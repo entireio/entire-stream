@@ -50,11 +50,11 @@ var callerSessionEnvs = []struct {
 	env   string
 	agent string
 }{
-	{"CLAUDE_CODE_SESSION_ID", claude.Name},
-	{"CODEX_THREAD_ID", codex.Name},
-	{"OPENCODE_SESSION_ID", opencode.Name},
-	{"PI_SESSION_ID", pi.Name},
-	{"CURSOR_CONVERSATION_ID", cursor.Name},
+	{claude.SessionEnv, claude.Name},
+	{codex.SessionEnv, codex.Name},
+	{opencode.SessionEnv, opencode.Name},
+	{pi.SessionEnv, pi.Name},
+	{cursor.SessionEnv, cursor.Name},
 }
 
 func attachFromEnv() (agent, id string, err error) {

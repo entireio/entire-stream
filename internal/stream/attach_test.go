@@ -5,11 +5,16 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/claude"
+	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
@@ -26,13 +31,13 @@ func TestAttachFromEnv(t *testing.T) {
 		t.Fatalf("no env vars: err = %v, want guidance", err)
 	}
 
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "11111111-1111-4111-8111-111111111111")
+	t.Setenv(claude.SessionEnv, "11111111-1111-4111-8111-111111111111")
 	agent, id, err := attachFromEnv()
-	if err != nil || agent != "claude" || id != "11111111-1111-4111-8111-111111111111" {
+	if err != nil || agent != claude.Name || id != "11111111-1111-4111-8111-111111111111" {
 		t.Fatalf("one env var: (%q, %q, %v)", agent, id, err)
 	}
 
-	t.Setenv("CODEX_THREAD_ID", "22222222-2222-4222-8222-222222222222")
+	t.Setenv(codex.SessionEnv, "22222222-2222-4222-8222-222222222222")
 	if _, _, err := attachFromEnv(); err == nil || !strings.Contains(err.Error(), "multiple session environment variables") {
 		t.Fatalf("two env vars: err = %v, want ambiguity error", err)
 	}
@@ -62,7 +67,8 @@ func TestAttachArgErrors(t *testing.T) {
 
 // Attaching to a Claude session replays its history, follows a live turn
 // without claude on PATH, leaves the stream open when stopped, and resumes
-// on the same stream (via CLAUDE_CODE_SESSION_ID) with zero duplicates.
+// on the same stream (via CLAUDE_CODE_SESSION_ID) with exact event count
+// and zero duplicates.
 func TestAttachClaudeStreamsHistoryLiveAndResumes(t *testing.T) {
 	clearCallerSessionEnvs(t)
 	e := newListEnv(t)
@@ -80,7 +86,7 @@ func TestAttachClaudeStreamsHistoryLiveAndResumes(t *testing.T) {
 	streamtest.WaitFor(t, "history delivered", func() bool {
 		return len(e.in.Events(id)) >= 1
 	})
-	if !strings.Contains(out1.String(), "Streaming Claude session ("+id+") to Entire:") {
+	if !strings.Contains(out1.String(), "entire stream: live: session "+id) || !strings.Contains(out1.String(), "(Claude)") {
 		t.Fatalf("stdout = %q, want live link line", out1.String())
 	}
 	historyCount := len(e.in.Events(id))
@@ -101,20 +107,25 @@ func TestAttachClaudeStreamsHistoryLiveAndResumes(t *testing.T) {
 		t.Fatalf("stored kinds = %v, want stream left open", stored)
 	}
 	beforeCount := len(e.in.Events(id))
+	perTurn := beforeCount - historyCount
+	if perTurn <= 0 {
+		t.Fatalf("perTurn = %d (before=%d, history=%d), want > 0", perTurn, beforeCount, historyCount)
+	}
 	firstStreamIDs := e.in.StreamIDs(id)
 
 	// A turn written while detached is picked up on re-attach via env var
-	// on the same stream ID with no duplicate events.
+	// on the same stream ID with exact event count (no duplicates).
 	streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(e.repo, id, 3))
-	t.Setenv("CLAUDE_CODE_SESSION_ID", id)
+	t.Setenv(claude.SessionEnv, id)
 	ctx2, cancel2 := context.WithCancel(t.Context())
 	var out2, err2 streamtest.SyncBuffer
 	done2 := make(chan error, 1)
 	go func() {
 		done2 <- Run(ctx2, []string{attachCmd}, strings.NewReader(""), &out2, &err2)
 	}()
+	wantTotal := beforeCount + perTurn
 	streamtest.WaitFor(t, "resumed turn delivered", func() bool {
-		return len(e.in.Events(id)) > beforeCount
+		return len(e.in.Events(id)) >= wantTotal
 	})
 	cancel2()
 	if err := <-done2; err != nil {
@@ -123,8 +134,8 @@ func TestAttachClaudeStreamsHistoryLiveAndResumes(t *testing.T) {
 	if got := e.in.StreamIDs(id); len(got) != len(firstStreamIDs) {
 		t.Fatalf("stream IDs = %v, want same single stream %v", got, firstStreamIDs)
 	}
-	if got := len(e.in.Events(id)); got <= beforeCount {
-		t.Fatalf("event count = %d, want > %d", got, beforeCount)
+	if got := len(e.in.Events(id)); got != wantTotal {
+		t.Fatalf("event count = %d, want exact %d (no duplicates)", got, wantTotal)
 	}
 }
 
@@ -133,9 +144,8 @@ func TestAttachRefusesLockedSession(t *testing.T) {
 	e := newListEnv(t)
 	const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	transcript := e.transcript(e.repo, id)
-	streamtest.AppendTo(t, transcript, `{"type":"user","uuid":"u1","sessionId":"`+id+`","cwd":"`+strings.ReplaceAll(e.repo, `\`, `\\`)+`","timestamp":"2026-12-09T10:00:00Z","message":{"role":"user","content":"hi"}}`)
+	streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(e.repo, id, 1))
 
-	// Hold the session's lock in-process.
 	client := livestream.NewClient(livestream.Config{
 		StateDir: e.repo + "/" + agentrun.StreamsDir,
 		Holder:   "entire stream claude",
@@ -165,26 +175,97 @@ func TestAttachRefusesMissingSession(t *testing.T) {
 	}
 }
 
-func TestAttachPiStreamsWithoutPiOnPath(t *testing.T) {
-	clearCallerSessionEnvs(t)
-	e := newListEnv(t)
-	_ = streamtest.WritePiSession(t, e.piHome, e.repo)
-
+// verifyAttach runs `entire stream attach <ref>`, waits for at least one
+// event on id, checks the live link output names wantAgent, cancels, and
+// asserts clean exit with the stream left open.
+func verifyAttach(t *testing.T, in *streamtest.Ingest, ref, id, wantAgent string) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	var out, errout streamtest.SyncBuffer
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, []string{attachCmd, "pi:" + streamtest.FakePiID}, strings.NewReader(""), &out, &errout)
+		done <- Run(ctx, []string{attachCmd, ref}, strings.NewReader(""), &out, &errout)
 	}()
-
-	streamtest.WaitFor(t, "Pi history delivered", func() bool {
-		return len(e.in.Events(streamtest.FakePiID)) >= 1
+	streamtest.WaitFor(t, wantAgent+" history delivered", func() bool {
+		select {
+		case err := <-done:
+			t.Fatalf("attach %s exited early: %v (stdout=%q, stderr=%q)", ref, err, out.String(), errout.String())
+		default:
+		}
+		return len(in.Events(id)) >= 1
 	})
-	if !strings.Contains(out.String(), "Streaming Pi session ("+streamtest.FakePiID+") to Entire:") {
-		t.Fatalf("stdout = %q, want Pi live link line", out.String())
+	if !strings.Contains(out.String(), "entire stream: live: session "+id) || !strings.Contains(out.String(), "("+wantAgent+")") {
+		t.Fatalf("stdout = %q, want live link for %s (%s)", out.String(), id, wantAgent)
 	}
 	cancel()
 	if err := <-done; err != nil {
-		t.Fatalf("attach pi: %v (stderr=%q)", err, errout.String())
+		t.Fatalf("attach %s: %v (stderr=%q)", ref, err, errout.String())
 	}
+	if stored := in.Stored(id); len(stored) == 0 || stored[len(stored)-1] == streamtest.KindClose {
+		t.Fatalf("stored kinds = %v, want stream left open", stored)
+	}
+}
+
+func TestAttachAllOtherAgents(t *testing.T) {
+	t.Run("pi", func(t *testing.T) {
+		clearCallerSessionEnvs(t)
+		e := newListEnv(t)
+		_ = streamtest.WritePiSession(t, e.piHome, e.repo)
+		verifyAttach(t, e.in, "pi:"+streamtest.FakePiID, streamtest.FakePiID, "Pi")
+	})
+
+	t.Run("codex", func(t *testing.T) {
+		clearCallerSessionEnvs(t)
+		e := newListEnv(t)
+		const id = "019d0000-0000-7000-8000-000000000001"
+		codexHome := filepath.Join(t.TempDir(), "codex-home")
+		t.Setenv("CODEX_HOME", codexHome)
+		rollout := streamtest.WriteCodexRollout(t, codexHome, id, e.repo)
+		meta := `{"timestamp":"2030-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":"` + id + `","cwd":"` + strings.ReplaceAll(e.repo, `\`, `\\`) + `","source":"cli"}}`
+		turn := strings.Join([]string{
+			meta,
+			`{"timestamp":"2030-01-02T03:04:06.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
+			`{"timestamp":"2030-01-02T03:04:06.000Z","type":"turn_context","payload":{"turn_id":"t1","model":"model-1"}}`,
+			`{"timestamp":"2030-01-02T03:04:07.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello from codex"}]}}`,
+			`{"timestamp":"2030-01-02T03:04:07.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"hello from codex"}]}}}`,
+			`{"timestamp":"2030-01-02T03:04:08.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"AgentMessage","id":"m1","content":[{"type":"Text","text":"Hi."}]}}}`,
+			`{"timestamp":"2030-01-02T03:04:09.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}`,
+		}, "\n") + "\n"
+		if err := os.WriteFile(rollout, []byte(turn), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		verifyAttach(t, e.in, "codex:"+id, id, "Codex")
+	})
+
+	t.Run("droid", func(t *testing.T) {
+		clearCallerSessionEnvs(t)
+		e := newListEnv(t)
+		const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+		droidHome := filepath.Join(t.TempDir(), "droid-home")
+		t.Setenv(streamtest.DroidHomeEnv, droidHome)
+		_ = streamtest.WriteDroidSession(t, droidHome, e.repo, id, time.Now())
+		verifyAttach(t, e.in, "droid:"+id, id, "Droid")
+	})
+
+	t.Run("cursor", func(t *testing.T) {
+		clearCallerSessionEnvs(t)
+		e := newListEnv(t)
+		streamtest.CursorEnv(t)
+		const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+		cursorHome := filepath.Join(os.Getenv("HOME"), ".cursor")
+		_ = streamtest.CursorChat(t, cursorHome, e.repo, id, 1000, streamtest.CursorU1, streamtest.CursorA1)
+		verifyAttach(t, e.in, "cursor:"+id, id, "Cursor")
+	})
+
+	t.Run("opencode", func(t *testing.T) {
+		clearCallerSessionEnvs(t)
+		e := newListEnv(t)
+		id := streamtest.OpenCode1ID
+		fc := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, "")
+		streamtest.LiveEnv(t, e.repo, fc.Bin, e.api, e.home)
+		fc.List(t, id+"@"+e.repo+"@1000")
+		fc.ExportAs(t, id, "v1_1.json")
+		fc.TouchDB(t)
+		verifyAttach(t, e.in, "opencode:"+id, id, "OpenCode")
+	})
 }

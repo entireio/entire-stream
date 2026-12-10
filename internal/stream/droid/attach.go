@@ -27,26 +27,14 @@ func Attach(ctx context.Context, o agentrun.Options, id string, out, errout io.W
 	if err != nil {
 		return fmt.Errorf("the Droid session to attach: %w", err)
 	}
-	s, err := agentrun.StartStreaming(ctx, o, project, session.ID, status, "entire stream attach")
-	if err != nil {
-		return err
-	}
-	defer s.Client.Close()
-	logPath, err := agentrun.RunLog(project.Repo, droidBinName, session.ID)
-	if err != nil {
-		return err
-	}
-	err = agentrun.Attach(ctx, agentrun.AttachConfig{
-		Agent: droidLabel, SessionID: session.ID, Link: s.Link(session.ID),
-		Out: out, Status: status, Log: logPath,
-		Follow: func(ctx context.Context, end <-chan struct{}) error {
+	return agentrun.Attach(ctx, agentrun.AttachConfig{
+		Options: o, Project: project, Agent: droidLabel, Program: droidBinName,
+		SessionID: session.ID, Out: out, Status: status,
+		Follow: func(ctx context.Context, s *agentrun.Streaming, end <-chan struct{}) error {
 			if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {
 				return fmt.Errorf("follow Droid session %s: %w", session.ID, err)
 			}
 			return nil
 		},
 	})
-	s.Client.Close()
-	status.Summary(s.Starter.Started(), project.Repo)
-	return err
 }

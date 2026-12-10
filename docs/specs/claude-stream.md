@@ -1387,7 +1387,7 @@ sessions, and long-running sessions).
   via `agentrun.StartStreaming` (refusing already-streamed sessions with
   `*agentrun.SessionStreamedError`), prints the live link to stdout, and
   follows the transcript in the foreground (`agentrun.Attach`, `end == nil`)
-  with the same local redaction and delivery guarantees as a launched run.
+  through the same pipeline and built-in redaction rules as a launched run.
 - `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` stops following and exits
   without closing the stream on the server (the agent may still be running);
   attaching again resumes from the last acked event with no lost or
