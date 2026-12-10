@@ -24,6 +24,15 @@ For each agent (`internal/<agent>/contract_test.go`, build tag
 4. `Locate`, `Latest` (the session `--continue` resumes) and `List` must
    find it, as having run in the launch folder.
 
+Claude's headless mode, which the console drives
+(`internal/claude/contract_headless_test.go`), has tests of its own:
+`claude --version` is at least `MinConsoleVersion`; with a login
+(`ANTHROPIC_API_KEY`, else they skip), each turn's init reports the
+version and the permission mode the flags set, a Bash call comes as a
+`can_use_tool` request over `--permission-prompt-tool stdio` and runs once
+allowed, an interrupt ends a turn as interrupted, and `End` on an idle
+session lets Claude exit by itself.
+
 OpenCode keeps its sessions in a database, not a file per session, so its
 test (`internal/opencode/contract_test.go`, OpenCode 1 or 2, whichever
 `opencode` is on `PATH`) checks instead, as the stream command runs it:

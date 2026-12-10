@@ -1,0 +1,17 @@
+{
+  "name": "no_live_session",
+  "doc": "Before the session's transcript stream opens, every host route answers 404 no_live_session (the host retries quietly).",
+  "session": "absent",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 404, "body": {"type": "https://entire.com/errors/no_live_session", "title": "Not Found", "status": 404, "detail": "{{string}}", "code": "no_live_session", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/heartbeat/send", "body": {"host_id": "{{host_a}}"}},
+     "response": {"status": 404, "body": {"type": "https://entire.com/errors/no_live_session", "title": "Not Found", "status": 404, "detail": "{{string}}", "code": "no_live_session", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "idle"}},
+     "response": {"status": 404, "body": {"type": "https://entire.com/errors/no_live_session", "title": "Not Found", "status": 404, "detail": "{{string}}", "code": "no_live_session", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "k", "kind": "terminal.attached", "body": {}}]}},
+     "response": {"status": 404, "body": {"type": "https://entire.com/errors/no_live_session", "title": "Not Found", "status": 404, "detail": "{{string}}", "code": "no_live_session", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r1", "open": {"tool": "Bash", "summary": "ls"}}},
+     "response": {"status": 404, "body": {"type": "https://entire.com/errors/no_live_session", "title": "Not Found", "status": 404, "detail": "{{string}}", "code": "no_live_session", "request_id": "{{string}}"}}}
+  ]
+}

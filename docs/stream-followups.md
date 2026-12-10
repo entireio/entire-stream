@@ -983,6 +983,40 @@ Missing features, gaps for less common options, and robustness.
     each agent's command package (a process check like Codex's
     `otherCodex`), before launch.
 
+- **123. The headless contract tests' login in the nightly.** _(Console)_
+    What: set `ANTHROPIC_API_KEY` for the Claude job of
+    `agents-nightly.yml` (the workflow passes it when the secret exists).
+    Why: the headless contract tests need a model's reply and skip
+    without a login, so the nightly checks only Claude's version until the
+    secret is set. Where: the repository's secrets.
+
+- **141. One request helper for the host's and the queries' calls.**
+    _(Console)_ What: merge `livestream/host.go`'s retry of a 401 and a
+    `wrong_cell` (`hostPost`/`hostDo`) with `query.go`'s get and read into
+    one helper, and fold `HostError` into the existing error types. Why:
+    the loop was copied; two copies of the token refresh and the cell
+    redirect can drift. Behaviour stays the same and the tests stay
+    green. Where: `livestream` (`host.go`, `query.go`).
+
+- **149. Pin what /compact gives on stdout.** _(Console)_ What: extend
+    `internal/claude/contract_headless_test.go` (nightly, real Claude) to
+    run `/model`, then `/compact`, and record the stream-JSON lines the
+    compaction gives: whether the replies it repeats carry
+    `local_command_run` and which command, their `uuid` (kept or new),
+    `isReplay`, and where `compact_boundary` comes; then narrow
+    `streamReader.reply` to that shape. Why: the console's dedupe
+    (`streamjson.go`) is built from the terminal seen live (the replies
+    printed again before "Compacted") and the SDK's documented
+    `compact_boundary` (its `trigger`) and `uuid`, not from a captured
+    line. It doesn't depend on their order, but it assumes the repeats
+    carry `local_command_run` naming their own command (not `compact`);
+    a repeated reply outside a /compact turn waits for the next output
+    (the turn's result at the latest); and a genuine reply of another
+    command queued inside a /compact turn that repeats an earlier one
+    (the same /model again, typed while /compact runs) is dropped with the
+    replays. Where: `internal/claude` (`streamjson.go`, the contract
+    test).
+
 ## Low
 
 Edge cases, checks and tidying.

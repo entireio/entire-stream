@@ -1,0 +1,29 @@
+{
+  "name": "turn_end_first_wins",
+  "doc": "A turn's first turn.end wins: a later turn.end for the same turn id, under another key, answers 200 with the stored one's id and adds nothing; the winner's own key retried is a retry. An ignored turn.end stores nothing under its key: repeated exactly it answers the winner's id again; repeated with another body in the same batch it is 400 invalid_event at the later index. A later batch may use that key for another event. After the host went silent mid-turn, the server ended the turn failed (with host.offline, and host.online resumed on the next post), so the host's late turn.end answers the server's id.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "s1", "kind": "turn.start", "body": {"turn_id": "t1"}}, {"key": "e1", "kind": "turn.end", "body": {"turn_id": "t1", "reason": "completed"}}]}},
+     "response": {"status": 200, "body": {"ids": [2, 3]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "e1b", "kind": "turn.end", "body": {"turn_id": "t1", "reason": "interrupted", "by": "terminal"}}]}},
+     "response": {"status": 200, "body": {"ids": [3]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "e1", "kind": "turn.end", "body": {"turn_id": "t1", "reason": "completed"}}]}},
+     "response": {"status": 200, "body": {"ids": [3]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "k", "kind": "turn.end", "body": {"turn_id": "t1", "reason": "interrupted"}}, {"key": "k", "kind": "turn.end", "body": {"turn_id": "t1", "reason": "failed"}}]}},
+     "response": {"status": 400, "body": {"type": "https://entire.com/errors/invalid_event", "title": "Bad Request", "status": 400, "detail": "events[1]", "code": "invalid_event", "request_id": "{{string}}"}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "k", "kind": "turn.end", "body": {"turn_id": "t1", "reason": "interrupted"}}, {"key": "k", "kind": "turn.end", "body": {"turn_id": "t1", "reason": "interrupted"}}]}},
+     "response": {"status": 200, "body": {"ids": [3, 3]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "s2", "kind": "turn.start", "body": {"turn_id": "t2"}}]}},
+     "response": {"status": 200, "body": {"ids": [4]}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "active", "turn_id": "t2"}},
+     "response": {"status": 204}},
+    {"advance_s": 46},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "e2", "kind": "turn.end", "body": {"turn_id": "t2", "reason": "completed"}}]}},
+     "response": {"status": 200, "body": {"ids": [5]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "a1", "kind": "terminal.attached", "body": {}}]}},
+     "response": {"status": 200, "body": {"ids": [8]}}},
+    {"request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "k", "kind": "terminal.detached", "body": {}}]}},
+     "response": {"status": 200, "body": {"ids": [9]}}}
+  ]
+}

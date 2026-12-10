@@ -592,7 +592,9 @@ phase 4): `200` is `{"ack": n}`; `409 seq_gap` and `409 session_closed` are
 `{"error": "<message>", "code": "<code>"}` (`401` and huma's own validation
 `422` have no `code`: `{"error": "authentication required"}`,
 `{"error": "validation failed"}`). The client reads `ack` and `code`, and uses
-`error` as the message. A `422` comes from the path patterns too: a session ID
+`error` as the message. (The console's host routes answer their refusals as
+`application/problem+json` instead, `detail` being the message; the client
+reads both shapes.) A `422` comes from the path patterns too: a session ID
 must match `[A-Za-z0-9._:-]{1,128}` (Claude's UUIDs and
 `<uuid>:agent:<agentId>` do) and a stream ID must be a ULID.
 
@@ -724,6 +726,20 @@ Shell out to the `entire` binary on `PATH`, with `entire stream`'s `--context`
   supplies the other. With both set, `repo view` is never run (a local core
   whose `repo view` can't resolve the checkout doesn't block streaming) and
   `RefreshTarget` keeps them.
+- The console's host routes (`livestream/host.go`) are addressed by the
+  repo's public id, `repo_<group ULID>`, not `repoId` (a placement ULID,
+  which entire-api refuses there with `400 repo_group_id_required`). `repo
+  view --json` doesn't name the group, so the host reads it once per
+  client, at its first host call, from the repo's metadata on the same cell
+  with the same token: `GET {apiUrl}/api/v1/repos/{repoId}` (entire-api's
+  v1 `repoMeta`; it isn't on v0 with the stream's routes), whose `id` is
+  used when it is already the `repo_` form, else `repo_` and its
+  `repo_group_id`. The ingest and the list keep `repoId`. The read follows
+  the host calls' rules (a 401 refreshes the token, a `409 wrong_cell` or a
+  404 "not in this region" the target, once each); a failed read isn't
+  kept, and metadata naming no group is a refusal no retry changes. Before
+  the group is known, `ProbeToken` (the login wait's) reads it with the
+  token it probes, without refreshing.
 
 Details:
 
@@ -1680,6 +1696,25 @@ Each package with fakes at its boundary:
 - End to end: a real Claude session against a local entire-api with
   `LIVE_SESSIONS_ENABLED=true`, watched in the v2 viewer; kill and restart the
   observer mid-session; drop the network.
+
+### Console tests
+
+Each promise of the console's parts below its host and the test that
+keeps it (deterministic package tests, on an injected clock with no
+sleeps); the host's and `--console`'s come with them:
+
+| Promise | Test |
+| --- | --- |
+| Lines are bounded: a terminal's, the host's | `console.TestReadLineIsBounded` |
+| The model answers as entire-api does: the wire fixtures (refusals as problem+json, event keys compared as stored, a turn's first `turn.end` wins, `last_error`'s 4 KiB, the page stream's snapshot, which writes nothing: a silent host shows offline in it before any write records it); the matcher catches drift | `streamtest.TestModelAnswersTheWireFixtures`, `TestMatchWireCatchesDrift` |
+| Slow terminal never dropped; one behind more than the kept entries gets the state, then the head | `console.TestMsgListSlowTerminalCatchesUp`, `TestMsgListCatchUpCountsTheHistory` |
+| Every reader of the message list sees a permission and its answer | `console.TestMsgListTwoTerminalsSeeAPermissionAndItsAnswer` |
+| Calls go in order, retried with the stream's delay; only the latest state waits; the end's drain is bounded | `console.TestCallQueue*` |
+| Heartbeat and offline; refused: it stops; revived after a sleep | `console.TestHeartbeatOfflineAndBack`, `TestHeartbeatStopsWhenRefused`, `TestHeartbeatRevivedAfterASleep` |
+| Login wait: only a proven token, each caller's context, the network is not the login, no login at all told | `console.TestLoginWait*` |
+| Secrets stay home: summaries redacted and cut | `console.TestSummarizeRedactsAndCuts` |
+| The repo's redaction settings: settings.local.json merged key by key, its scanner keys ignored, ignored whole when tracked; none: built-ins, said so; settings that can't be applied are refused; degraded scanners send nothing of a text | `console.TestRedactionSettingsMerge`, `TestRedactionSettingsNone`, `TestRedactionSettingsRefused`, `TestRedactTextWhenScannersDegraded` |
+| The six failures and their fixes | `console.TestFailureMessages`, `TestFailureValues` |
 
 ### When a snapshot matches a transcript
 

@@ -53,6 +53,7 @@ protocol    │ livestream                                             │ ─�
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/console`: the console's parts that never touch the agent (message list, call queue, login wait, heartbeat, failures, the repo's redaction settings, the terminal protocol); the session host and `--console` come on them | `stream/agentrun`, `livestream`, `entireapi`, `localfs`, `cli/redact` (the repo's redaction settings, `ConfigureRedaction`, and what the host is to report redacted with them as the transcript is) | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -107,6 +108,26 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 
 **Promises:** the server ends up with the source's events exactly once, in
 order, or the stream stops with a visible reason.
+
+Beside the ingest, `host.go` has the calls of a console's session host to
+entire-api's host routes, for the console to come (no command calls them
+yet): `RegisterHost`, `Heartbeat`, `PostHostState`, `PostHostEvents`,
+`OpenPermission`, `ResolvePermission`, `ProbeToken`, `Retryable`,
+`RetryDelay`; the ingest's own code is unchanged. entire-api refuses
+them as `application/problem+json` (`{type, title, status, detail, code,
+request_id}`, plus `machine` or `reason`): a `*HostError` keeps `code`,
+`detail` as its message, `machine` and `reason` (an older server's compact
+`{error, code}` reads the same). They refresh the target once on a `409
+wrong_cell` and on entire-api's 404 "repo not in this region" without a
+console code (none, or the status's own `not_found`; `ErrRepoElsewhere`
+when it stands, not retryable), which `RegisterHost` never takes for a
+server without the console (`ErrConsoleUnsupported`: a missing route
+only). The host routes are addressed by the repo's `repo_` group id, which
+the client reads once from the repo's metadata (`GET
+/api/v1/repos/{placement}`, on entire-api's v1, not v0: its `id` when already `repo_…`, else its
+`repo_group_id`) with the same rules and keeps; the ingest keeps the
+placement ID the credentials' `Target` gives. A `400
+repo_group_id_required` is `ErrRepoGroupIDRequired`, never retried.
 
 ### Trigger: `trigger`
 
@@ -269,6 +290,19 @@ worktrees inside the checkout (`.claude/worktrees/<name>/`, re-rooted:
 other sessions in the same store are never opened. It never writes to
 Claude's files or settings, runs no git and has no HTTP. A session is ended
 only when `end` is closed; its subagents end with it.
+
+The package also has the headless driver the console is to run Claude
+with (no command runs it yet): `StartHeadless(HeadlessConfig, on)` runs
+`claude -p` with stream-JSON over its stdin and stdout
+(`HeadlessArgs`; `--permission-prompt-tool stdio`, so permission requests
+come as `can_use_tool` and are answered on stdin) and gives each output
+line, parsed, to `on` as an `Output` (init, messages, permission
+requests, tasks, subagents, a local command's reply, a turn's result);
+`Headless.Send`, `Interrupt`, `Allow`, `Deny`, `End` (stdin's end, then
+a bounded wait), `Stop`, `Done`, `ExitCode`, `LastStderr`;
+`Version`/`VersionAtLeast` and `MinConsoleVersion`, `ToolSummary`. It is
+the one code here that writes to the agent, and it writes nothing to
+Claude's settings.
 
 ### Agent: `pi`
 
@@ -696,6 +730,31 @@ refuses that, a run killed meanwhile leaves it until the next run in the
 checkout). It never
 writes to OpenCode's files or settings, runs no git and has no HTTP. A
 session is ended only when `end` is closed, after a last export.
+
+### Console: `stream/console`
+
+**Does:** the parts of the console (`entire stream claude --console`, to
+come: the agent headless under a session host) that never run, stop or
+write to the agent; the host, its process, its socket and the terminal's
+view come on them, with `--console`.
+
+**Hides:** one ordered call queue to entire-api (register first, then
+state when it changed, events and permissions; retried with livestream's
+delay and classifier; bounded in a long outage: the latest state only,
+register and permissions never dropped, the newest 1,000 control events,
+the oldest past that dropped and counted), the heartbeat (presence only,
+every 15 s on its own goroutine), the message list (one numbered list,
+the newest entries plus the open permissions and the status; a slow
+reader lags and is never dropped), the login wait (credentials whose
+`RefreshToken` returns only once a probe with the new token succeeded;
+one shared wait, each caller's context still ending its own), the six
+failures' wording, the repo's redaction settings applied to the process
+(`ConfigureRedaction`), and the terminal protocol's messages (JSON
+lines). The host's calls are `livestream`'s (`host.go`, above).
+
+`streamtest.Model` is the console's `httptest` model of entire-api's
+host routes; it replays entire-api's wire fixtures
+(`streamtest/testdata/console_wire`, `TestModelAnswersTheWireFixtures`).
 
 ### Credentials and routing: `entireapi`
 

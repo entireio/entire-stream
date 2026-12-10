@@ -1,0 +1,18 @@
+{
+  "name": "not_owner",
+  "doc": "Only the session's owner may use its console: a teammate with push gets 403 not_owner; a caller without push, the repo gate's 403 forbidden.",
+  "steps": [
+    {"as": "teammate", "request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/not_owner", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "not_owner", "request_id": "{{string}}"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "host/heartbeat/send", "body": {"host_id": "{{host_a}}"}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/not_owner", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "not_owner", "request_id": "{{string}}"}}},
+    {"as": "no_push", "request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/forbidden", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "forbidden", "request_id": "{{string}}"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "idle"}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/not_owner", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "not_owner", "request_id": "{{string}}"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "k", "kind": "terminal.attached", "body": {}}]}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/not_owner", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "not_owner", "request_id": "{{string}}"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r1", "open": {"tool": "Bash", "summary": "ls"}}},
+     "response": {"status": 403, "body": {"type": "https://entire.com/errors/not_owner", "title": "Forbidden", "status": 403, "detail": "{{string}}", "code": "not_owner", "request_id": "{{string}}"}}}
+  ]
+}

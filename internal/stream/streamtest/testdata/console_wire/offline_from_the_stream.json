@@ -1,0 +1,31 @@
+{
+  "name": "offline_from_the_stream",
+  "doc": "The page's stream never writes. Once the host is silent 45 s, a snapshot shows it as settling will store it (offline, no turn, active turned idle) while the control log is unchanged; the next write (here the host's own heartbeat) stores the running turn's turn.end failed and host.offline, both dated the host's last post, then host.online resumed.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"request": {"method": "POST", "path": "host/state/report", "body": {"host_id": "{{host_a}}", "phase": "active", "turn_id": "t1"}},
+     "response": {"status": 204}},
+    {"stream": {"path": "console/events"},
+     "snapshot": {"host": {"host_id": "{{host_a}}", "machine": "mbp", "online": true, "web": false, "phase": "active", "turn_id": "t1", "permission_mode": "", "terminals_attached": 0, "subagents": [], "background_tasks": [], "last_error": null, "agent": null, "registered_at": "{{timestamp}}", "seen_at": "{{timestamp}}"},
+                  "permissions": [],
+                  "events": [{"id": 1, "kind": "host.online", "body": {"host_id": "{{host_a}}", "machine": "mbp"}, "created_at": "{{timestamp}}"}],
+                  "last_event_id": 1}},
+    {"advance_s": 46},
+    {"stream": {"path": "console/events"},
+     "snapshot": {"host": {"host_id": "{{host_a}}", "machine": "mbp", "online": false, "web": false, "phase": "idle", "turn_id": null, "permission_mode": "", "terminals_attached": 0, "subagents": [], "background_tasks": [], "last_error": null, "agent": null, "registered_at": "{{timestamp}}", "seen_at": "{{timestamp}}"},
+                  "permissions": [],
+                  "events": [{"id": 1, "kind": "host.online", "body": {"host_id": "{{host_a}}", "machine": "mbp"}, "created_at": "{{timestamp}}"}],
+                  "last_event_id": 1}},
+    {"request": {"method": "POST", "path": "host/heartbeat/send", "body": {"host_id": "{{host_a}}"}},
+     "response": {"status": 204}},
+    {"stream": {"path": "console/events"},
+     "snapshot": {"host": {"host_id": "{{host_a}}", "machine": "mbp", "online": true, "web": false, "phase": "idle", "turn_id": null, "permission_mode": "", "terminals_attached": 0, "subagents": [], "background_tasks": [], "last_error": null, "agent": null, "registered_at": "{{timestamp}}", "seen_at": "{{timestamp}}"},
+                  "permissions": [],
+                  "events": [{"id": 1, "kind": "host.online", "body": {"host_id": "{{host_a}}", "machine": "mbp"}, "created_at": "{{timestamp}}"},
+                             {"id": 2, "kind": "turn.end", "body": {"turn_id": "t1", "reason": "failed"}, "created_at": "{{timestamp}}"},
+                             {"id": 3, "kind": "host.offline", "body": {"host_id": "{{host_a}}", "machine": "mbp"}, "created_at": "{{timestamp}}"},
+                             {"id": 4, "kind": "host.online", "body": {"host_id": "{{host_a}}", "machine": "mbp", "resumed": true}, "created_at": "{{timestamp}}"}],
+                  "last_event_id": 4}}
+  ]
+}
