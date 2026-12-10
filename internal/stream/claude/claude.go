@@ -15,6 +15,7 @@ import (
 
 	agent "github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/console"
 	"github.com/spf13/cobra"
 )
 
@@ -32,16 +33,27 @@ func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	})
 }
 
-const claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
+const claudeUsage = "entire stream claude [--context NAME] [--console] [-- claude-args...]"
 
 // claudeAbout describes `entire stream claude` in its -h.
 const claudeAbout = `Runs Claude in this terminal and streams the session to Entire while it
 runs. Arguments after -- go to Claude.
 
+With --console, Claude runs headless under a session host instead: type
+prompts and slash commands and answer its permission requests with y/n
+(y 2 names one of several) in this terminal. Ctrl-C stops the running
+turn. /detach, or Ctrl-D on an empty line, detaches: the session keeps
+running, and entire stream claude:<session-id> --console reattaches
+(without --console, claude:<session-id> is the plain stream). /exit ends
+the session. The session's page on entire.com shows it live.
+
 Examples:
   entire stream claude
   entire stream claude -- --resume <session-id>
   entire stream claude -- --continue
+  entire stream claude --console
+  entire stream claude --console -- --model haiku
+  entire stream claude:<session-id> --console
 
 Log: .entire/tmp/logs/claude-<session-id>.log
 `
@@ -54,13 +66,15 @@ const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
 type claudeOptions struct {
 	agentrun.Options
 
-	args []string
+	console bool // Claude headless under a session host
+	args    []string
 }
 
 // claudeFlags defines `entire stream claude`'s flags on o.
 func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream claude", claudeUsage, claudeAbout, errout)
 	o.Define(flags) // agentrun.Options'
+	flags.BoolVar(&o.console, "console", false, "Run Claude headless under a session host: prompts, y/n permissions, Ctrl-C (interrupt) and /detach or Ctrl-D (detach; the session keeps running, and claude:<session-id> --console reattaches) in this terminal; the session's page on entire.com shows it live")
 	return flags
 }
 
@@ -85,6 +99,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	}
 	if err != nil {
 		return fmt.Errorf("parse stream claude flags: %w", err)
+	}
+	if o.console {
+		return runConsole(ctx, o, args, in, out, errout)
 	}
 	claudeBin, err := exec.LookPath(claudeBinName)
 	if err != nil {
@@ -213,7 +230,8 @@ func List(repo string) ([]agentrun.Listed, error) {
 	}
 	rows := make([]agentrun.Listed, 0, len(sessions))
 	for _, l := range sessions {
-		rows = append(rows, agentrun.Listed{Ref: "claude:" + l.ID, ID: l.ID, Modified: l.Modified, Size: l.Size})
+		rows = append(rows, agentrun.Listed{Ref: "claude:" + l.ID, ID: l.ID, Modified: l.Modified, Size: l.Size,
+			Console: console.HostRunsHere(l.ID)})
 	}
 	return rows, nil
 }

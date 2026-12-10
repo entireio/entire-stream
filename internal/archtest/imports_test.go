@@ -109,11 +109,14 @@ var layers = []layer{
 		"github.com/entireio/cli/redact",
 		// per-user Unix socket peer-uid checks and file lock
 		"golang.org/x/sys/unix",
+		// raw terminal input, size and line editor
+		"golang.org/x/term",
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.
 	{pkg: module + "/internal/stream/claude", allowed: []string{
 		module + "/internal/stream/agentrun",
+		module + "/internal/stream/console", // --console (agent-agnostic host and view)
 		module + "/internal/claude",
 		cobra,
 	}},
@@ -204,6 +207,7 @@ var shared = []string{
 	module + "/internal/archtest",
 	module + "/internal/agentcontract",
 	module + "/internal/stream/streamtest",
+	module + "/internal/stream/e2e",
 }
 
 // listed is the part of `go list -json` this test reads.

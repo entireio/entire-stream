@@ -3,6 +3,7 @@
 package console
 
 import (
+	"context"
 	"errors"
 	"net"
 )
@@ -16,4 +17,8 @@ const canCheckPeer = false
 // one ever be made.
 func peerIsThisUser(net.Conn) error {
 	return errors.New("can't check who connects to the socket on this system")
+}
+
+func dialHost(context.Context, string) (net.Conn, error) {
+	return nil, errors.New("can't check who connects to the socket on this system")
 }
