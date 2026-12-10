@@ -1386,9 +1386,10 @@ and cloud sessions, and long-running sessions).
 - With `--detach`, it starts a detached copy of `entire stream attach`
   (`agentrun.DetachAttach`), waits up to 60 s for `StartStreaming` to claim
   the session and return the live link on stdout, prints the live link and
-  `kill <pid>` stop hint, and exits 0 immediately (for plugins, slash
-  commands, or shell escapes that want the link back without blocking).
-  The detached worker ignores `SIGHUP` and stops cleanly on `SIGTERM`.
+  `kill <pid>` stop hint, and exits 0 immediately so an agent asked in chat
+  ("stream this to Entire") or a slash-command plugin can return the link
+  and continue the session. The detached worker ignores `SIGHUP` and stops
+  cleanly on `SIGTERM`.
 - Without `--detach`, it locates the session in this checkout, claims the
   session's stream lock via `agentrun.StartStreaming` (refusing
   already-streamed sessions with `*agentrun.SessionStreamedError`), prints
