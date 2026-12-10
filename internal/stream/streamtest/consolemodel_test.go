@@ -87,7 +87,7 @@ func replay(t *testing.T, flow wireFlow) {
 	now := m.now
 	vars := strings.NewReplacer("{{host_a}}", mintULID(t, now.Add(time.Hour)), "{{host_b}}", mintULID(t, now.Add(-time.Hour)),
 		"{{host_c}}", mintULID(t, now))
-	base := url + "/api/v0/repos/" + RepoGroupID + "/stream/sessions/" + session + "/"
+	base := url + "/api/v1/repos/" + RepoGroupID + "/stream/sessions/" + session + "/"
 	for i, step := range flow.Steps {
 		m.Advance(time.Duration(step.AdvanceS * float64(time.Second)))
 		token, ok := tokens[step.As]

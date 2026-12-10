@@ -88,7 +88,7 @@ func (m *Model) PendingRequest(id string) string {
 // Page posts the page's write to session id's console route (stop,
 // permissions/<id>/propose, end) as the owner, and returns the answer.
 func (m *Model) Page(id, route, body string) (int, string, error) {
-	req, err := http.NewRequest(http.MethodPost, m.url+"/api/v0/repos/"+RepoGroupID+"/stream/sessions/"+id+"/console/"+route, strings.NewReader(body)) //nolint:noctx // a test model's own call
+	req, err := http.NewRequest(http.MethodPost, m.url+"/api/v1/repos/"+RepoGroupID+"/stream/sessions/"+id+"/console/"+route, strings.NewReader(body)) //nolint:noctx // a test model's own call
 	if err != nil {
 		return 0, "", err
 	}
