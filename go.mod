@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/charmbracelet/lipgloss v1.1.0
-	github.com/entireio/cli v0.13.8-nightly.202612101420.ce4ef666e.0.20261211000233-dd15c5dd7a8b
+	github.com/entireio/cli v0.13.8-nightly.202612101420.ce4ef666e.0.20261211040056-3d5ced9ed1b8
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/spf13/cobra v1.10.2
 	github.com/yuin/goldmark v1.8.6
