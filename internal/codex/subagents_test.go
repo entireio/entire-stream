@@ -517,9 +517,7 @@ func TestLocateChildRefusesABusyDayFolder(t *testing.T) {
 
 func TestLocateChildRetriesAnUnreadableDayFolder(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root reads any folder")
-	}
+	skipUnreadable(t)
 	cfg := rolloutConfig(t)
 	path := writeRollout(t, cfg, childDay(t, threadB, 0), childRolloutName(threadB), subagentMeta(threadB, threadA))
 	dir := filepath.Dir(path)
