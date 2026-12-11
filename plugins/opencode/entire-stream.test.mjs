@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import EntireStreamPlugin from "./entire-stream.ts";
+
+function withFakeEntire(t, script) {
+  const dir = mkdtempSync(path.join(tmpdir(), "opencode-entire-stream-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const argsFile = path.join(dir, "args.log");
+  if (script !== null) {
+    const bin = path.join(dir, "entire");
+    writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${argsFile}"\n${script}`, "utf8");
+    chmodSync(bin, 0o755);
+  }
+  const prevPath = process.env.PATH || "";
+  process.env.PATH = script !== null ? `${dir}${path.delimiter}${prevPath}` : dir;
+  t.after(() => {
+    process.env.PATH = prevPath;
+  });
+  return {
+    dir,
+    readArgs: () => {
+      try {
+        return readFileSync(argsFile, "utf8");
+      } catch {
+        return "";
+      }
+    },
+  };
+}
+
+const LIVE_SCRIPT = `
+echo "entire stream: live: session ses_1 at https://entire.com/gh/entireio/entire-stream/live/ses_1 (OpenCode)"
+exec sleep 30
+`;
+
+test("registers /entire command, starts streaming, reports status, and stops cleanly", async (t) => {
+  const env = withFakeEntire(t, LIVE_SCRIPT);
+  const toasts = [];
+  const hooks = await EntireStreamPlugin({
+    directory: env.dir,
+    client: {
+      tui: {
+        showToast: async ({ body }) => {
+          toasts.push(body);
+        },
+      },
+    },
+  });
+
+  const cfg = {};
+  await hooks.config(cfg);
+  assert.ok(cfg.command?.entire?.description);
+
+  const out1 = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out1);
+  assert.match(out1.parts[0].text, /https:\/\/entire\.com\/gh\/entireio\/entire-stream\/live\/ses_1/);
+  assert.match(out1.parts[0].text, /built-in secret redaction/);
+  assert.equal(toasts.at(-1).variant, "success");
+
+  // Duplicate start does not spawn a second attach process.
+  const outDup = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, outDup);
+  assert.match(outDup.parts[0].text, /Already streaming/);
+  assert.equal(env.readArgs().trim().split("\n").length, 1);
+
+  const outStatus = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream status" }, outStatus);
+  assert.match(outStatus.parts[0].text, /Streaming session ses_1/);
+
+  const outOff = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream off" }, outOff);
+  assert.match(outOff.parts[0].text, /Stopped streaming/);
+
+  const outAfter = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream status" }, outAfter);
+  assert.match(outAfter.parts[0].text, /Not streaming/);
+
+  await hooks.dispose();
+});
+
+test("keeps streams isolated per session and stops on session.deleted / dispose", async (t) => {
+  const env = withFakeEntire(t, LIVE_SCRIPT);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a", arguments: "stream" }, { parts: [] });
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_b", arguments: "stream" }, { parts: [] });
+
+  await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_a" } } } });
+
+  const statusA = { parts: [] };
+  const statusB = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a", arguments: "stream status" }, statusA);
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_b", arguments: "stream status" }, statusB);
+  assert.match(statusA.parts[0].text, /Not streaming/);
+  assert.match(statusB.parts[0].text, /Streaming session ses_b/);
+
+  await hooks.dispose();
+  const statusBAfter = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_b", arguments: "stream status" }, statusBAfter);
+  assert.match(statusBAfter.parts[0].text, /Not streaming/);
+});
+
+test("explains missing session and refuses invalid session ID", async (t) => {
+  const env = withFakeEntire(t, `echo "the OpenCode session to attach: opencode: no such OpenCode session ses_1" >&2; exit 1\n`);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  const bad = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "../bad id", arguments: "stream" }, bad);
+  assert.match(bad.parts[0].text, /valid OpenCode session ID/);
+  assert.equal(env.readArgs(), "");
+
+  const missing = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, missing);
+  assert.match(missing.parts[0].text, /Waiting for the first message/);
+});
+
+test("explains missing entire binary cleanly", async (t) => {
+  const env = withFakeEntire(t, null);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  const out = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out);
+  assert.match(out.parts[0].text, /Could not find `entire` on PATH/);
+});

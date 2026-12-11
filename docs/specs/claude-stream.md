@@ -1418,6 +1418,18 @@ An optional Claude Code plugin module registers `/entire` with `/entire stream`,
 - `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) stop streaming and say so: each ends the session the person opted in for, and the next one streams only after `/entire stream`. A stream whose child exits on its own clears the status line and says so.
 - Streams are kept per session id, so a module instance serving more than one session keeps them apart.
 
+#### Optional OpenCode plugin (`plugins/opencode`)
+
+An optional OpenCode plugin (`plugins/opencode/entire-stream.ts`, copied to
+`~/.config/opencode/plugins/entire-stream.ts` or
+`.opencode/plugins/entire-stream.ts`) registers `/entire` with
+`/entire stream`, `/entire stream off`, and `/entire stream status` via
+`config` and `command.execute.before`. It spawns
+`entire stream attach opencode:<id>` via `node:child_process` (`shell: false`),
+tracks streams per session ID, reports built-in secret redaction, shows a TUI
+toast when available, and stops child processes on `/entire stream off`,
+`session.deleted`, `server.instance.disposed`, and `dispose()`.
+
 ### `entire stream list`
 
 `claude.List` (and the other agents' `List`), a table under the header

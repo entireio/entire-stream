@@ -54,6 +54,7 @@ streams.
   the real agents still write their sessions where the agent packages look
   ([docs](docs/agent-contract-tests.md)). No live stream behaviour.
 - `plugins/claude-code`: optional Claude Code plugin module (installed from `.claude-plugin/marketplace.json`, or `claude --plugin-dir plugins/claude-code`) adding `/entire stream`, `/entire stream off`, and `/entire stream status` on top of `entire stream attach`. It does nothing until a command runs and writes nothing to Claude's settings; the streaming pipeline stays in Go.
+- `plugins/opencode`: optional OpenCode plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`) adding `/entire stream`, `/entire stream off`, and `/entire stream status` on top of `entire stream attach opencode:<id>`. It does nothing until invoked and leaves the streaming pipeline in Go.
 
 Follow [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and
