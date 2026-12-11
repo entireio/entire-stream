@@ -1233,15 +1233,19 @@ subagent's thread (Codex 0.172 to 0.176 write one per spawn, on the item
 and the response_item path alike; the later `completed` record is no
 spawn; a line over 1 MiB is skipped). The subagent's rollout is the first
 file `rollout-*-<thread>.jsonl` in its own day folder (from its thread
-ID's time, a UUIDv7, else around the spawn line's) or the next day's,
-never one through a link, not a walk from the launcher's day (a resumed
-session can spawn weeks later); its `session_meta` must name the thread,
-be a subagent's, and name the launcher
-(`source.subagent.thread_spawn.parent_thread_id`). One not written yet is
-looked for again when its day folders (watched from the spawn) change,
-and every 1 s, then 2 s, up to every 30 s. Another ID, not a subagent's,
-another parent, a link, or past 256 subagents a session (its subagents'
-own included): said once, never followed. Its stream starts as
+ID's time, a UUIDv7, else from the spawn line's) or the day before or
+after (Codex names its folders in its own time zone), never one through a
+link, not a walk from the launcher's day (a resumed session can spawn
+weeks later); its `session_meta` must name the thread, be a subagent's,
+and name its parent (`source.subagent.thread_spawn.parent_thread_id`):
+the launcher, or, when the subagent was named first by another rollout
+(a sibling's spawn read first, a fork's copied lines), the root or
+another subagent followed, which is then its launcher. One not written
+yet, or not readable for now (a system error), is looked for again when
+its day folders (watched from the spawn) change, and every 1 s, then
+2 s, up to every 30 s. Another ID, not a subagent's, an unrelated parent,
+a link, or past 256 subagents a session (its subagents' own included):
+said once, never followed. Its stream starts as
 `<root>:agent:<thread>`, a child of the launcher's stream (a subagent's own
 subagents too: all flat under the root), read from its first file with the
 CLI's `transcript.NewCodexResponseRolloutAdapter` (a subagent's rollout
@@ -1252,13 +1256,21 @@ subagent (`OnePerChild`: Codex names a subagent again in each later call
 that interacts with it), its `name` the spawn's `task_name`, else its
 agent path, else the tool's name, its `task` empty (the spawn's `message`
 is encrypted in the rollouts of Codex's own model provider, and a plain
-one can't be told from an encrypted one). Each subagent's file is also
-read to decide its path: one that takes the item path (a newer Codex) is
-never streamed with the response_item adapter; it is stopped, its stream
-left open, and said once. Subagents end with the root: after the root's
-settle (a subagent still writing gets the same), all close together, and
-the closing line counts them; each subagent never found or never started
-is said then. A follow that stops before its end (the root's file removed,
+one can't be told from an encrypted one). A subagent streams with the
+response_item adapter from its start, before its first turn decides its
+path; its file is also read to decide it (and decided again if
+rewritten from its start): one that turns out to take the item path (a
+newer Codex) is stopped there, what was sent so far having used the
+response_item adapter, its stream left open, and said once (follow-up
+162). Subagents end with the root: once codex exits, the follow settles
+(its files and the subagents' quiet), then drains while a turn of the
+root or of any subagent still runs (Codex runs them on in the
+background), their writes all counting toward `TurnIdle`; once none
+runs, all close together, and the closing line counts them; each
+subagent never found or never started is said then. A drain given up
+(`TurnIdle`) stops every stream, open; a Ctrl-C closes the root and each
+subagent whose turn is over, but stops each one whose turn still runs,
+its stream left open, said once (the terminal's notice says so too). A follow that stops before its end (the root's file removed,
 its log torn, the watch failing, a drain given up) says of each started
 subagent that it stopped with its stream left open; an interrupted run
 says nothing more. A continuation of the root restarts the root's stream

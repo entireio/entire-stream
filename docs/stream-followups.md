@@ -1037,17 +1037,24 @@ Missing features, gaps for less common options, and robustness.
     streamed, so the turns Codex saves to a resumed subagent's
     continuation are missing from its stream, which ends with the root as
     if complete.
-    Where: `codex` (`subagents.go`: `locateChild`, `startChild`; a
-    `rolloutChain` per subagent, as `rollout_follow.go` keeps the root's),
-    with a contract test that resumes a subagent to see where Codex saves
-    its next turns.
+    The same holds when a resumed root re-activates a subagent of an
+    earlier run (the resumed root sends it a message): its
+    spawn record is old, its first file is found and streamed again from
+    its stream's last ack, but its new turns, saved to a continuation,
+    are not. Where: `codex` (`subagents.go`: `locateChild`, `startChild`;
+    a `rolloutChain` per subagent, as `rollout_follow.go` keeps the
+    root's), with a contract test that resumes a subagent, and one that
+    resumes a root whose subagent is then messaged again, to see where
+    Codex saves their next turns.
 
 - **162. A Codex subagent stopped by the item-path guard is left open.**
     _(Codex)_ What: close a subagent's stream without reading on, when its
     rollout turns out to take the item path after its stream started.
-    Why: the guard (`itemPath`) stops the stream so nothing is sent with
-    the wrong adapter, which leaves it open: the viewer shows it live with
-    nothing following it. Closing it needs a way to end a
+    Why: a subagent streams with the response_item adapter from its
+    start, before its first turn decides its path, so what was sent before
+    the decision used that adapter; the guard (`itemPath`) then stops the
+    stream so nothing more is, which leaves it open: the viewer shows it
+    live with nothing following it. Closing it needs a way to end a
     `sessionsource.Session` without reading on (`Ended` and `Flush` send
     what the transcript has first, through the wrong adapter). Where: `sessionsource` (an end
     that sends only `session.close`), then `codex` (`subagents.go`,

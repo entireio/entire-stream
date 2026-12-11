@@ -573,26 +573,38 @@ session of the launch folder, which the command repeats in the summary.
   subagent's thread. A thread not seen yet is tracked (at most 256 a root,
   its subagents' own included, then said once) and located
   (`locateChild`): the first file `rollout-*-<thread>.jsonl` of its own
-  day folder (from its UUIDv7's time, else around the spawn line's) and
-  the next day's, never through a link, its `session_meta` naming the
-  thread, a subagent's, spawned by the launcher. Not written yet
-  (`ErrUnknownSession`): looked for again when its day folders, watched
-  from the spawn, change, and on the tick, each wait twice the last, 1 s
-  to 30 s; refused (`errChildRefused`): said once, never again. Its stream
+  day folder (from its UUIDv7's time, else from the spawn line's) or the
+  day before or after, never through a link, its `session_meta` naming
+  the thread, a subagent's, spawned by the launcher; spawned by another
+  parent (`otherParentError`) that is the root or a subagent followed,
+  that parent becomes its launcher (a sibling's spawn read first, a
+  fork's copied lines). Not written yet or not readable for now (a system
+  error) (`ErrUnknownSession`): looked for again when its day folders,
+  watched from the spawn, change, and on the tick, each wait twice the
+  last, 1 s to 30 s; refused (`errChildRefused`): said once, never
+  again. A `spawnScan` keeps its file's first bytes: a file rewritten
+  from its start is read again from it. Its stream
   is a `Transcript` with `ParentSessionID` its launcher's stream ID, its
   first file opened by `openRollout`, the CLI's
   `transcript.NewCodexResponseRolloutAdapter` (a subagent's rollout takes
   the response_item path), the root's `formatRollout`, `Edits` and
   `subagentNaming(root)`; a start that fails is said once and tried again
-  on the same waits. A `CodexItemRolloutDecider` fed each subagent's file
-  guards it: one that takes the item path (a newer Codex) is stopped (its
-  stream open) and said once, never streamed with the wrong adapter. The
+  on the same waits. A subagent streams with the response_item adapter
+  from its start, before its first turn decides its path; a
+  `CodexItemRolloutDecider` fed its file (afresh if rewritten from its
+  start) guards it: one that turns out to take the item path (a newer
+  Codex) is stopped there (what was sent so far used the response_item
+  adapter), its stream left open, and said once (follow-up 162). The
   watch's matchers read a mutex-guarded set of the tracked threads, so a
   subagent's file is its stream's change, never judged as another new
-  session. `combine` restarts the root's stream only (`stopRoot`); `finish`
-  ends the root and its started subagents together through
-  `sessionsource.End` after the root's settle, and says each subagent
-  never found or started. A follow over before its end (the root's file
+  session. `combine` restarts the root's stream only (`stopRoot`), its
+  subagents streaming on meanwhile. Each subagent's turns are read
+  (`turnState`): after codex exits and the files settle, the drain goes
+  on while the root's or any subagent's turn runs, their writes all
+  counting toward `TurnIdle`; `finish` then ends the root and its
+  started subagents together through `sessionsource.End`, and says each
+  subagent never found or started. On a Ctrl-C a subagent whose turn
+  still runs is stopped instead, its stream open, and said once. A follow over before its end (the root's file
   gone, its log torn, the watch failed, a drain given up) stops each
   subagent's stream open and says so (`leaveChildren`); ctx's end says
   nothing. A resume reads spawn records from line 1 of every file, so the
