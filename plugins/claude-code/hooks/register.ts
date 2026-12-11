@@ -73,7 +73,7 @@ type ConsoleEntry = {
   output: string;
   ready: Promise<Outcome>;
   currentTurnId: string;
-  pendingPromptSeq: number | null;
+  pendingPromptSeqs: number[];
   pendingPerms: Map<string, PendingPerm>;
 };
 
@@ -258,11 +258,12 @@ async function handleBridgeMsg(
     return false;
   }
   if (msg.kind === "cmd.prompt" && typeof msg.text === "string" && typeof msg.seq === "number") {
-    entry.pendingPromptSeq = msg.seq;
+    entry.pendingPromptSeqs.push(msg.seq);
     try {
       await $.prompt.submit({ text: msg.text });
     } catch {
-      entry.pendingPromptSeq = null;
+      const idx = entry.pendingPromptSeqs.lastIndexOf(msg.seq);
+      if (idx >= 0) entry.pendingPromptSeqs.splice(idx, 1);
       await sendBridge($, entry, { kind: "prompt.cancelled", seq: msg.seq, why: "write_failed" });
     }
     return false;
@@ -341,7 +342,7 @@ async function startConsole($: EngineInterface, ctx: Ctx, id: string): Promise<C
       settle = resolve;
     }),
     currentTurnId: "",
-    pendingPromptSeq: null,
+    pendingPromptSeqs: [],
     pendingPerms: new Map(),
   };
   ctx.sessions.set(id, entry);
@@ -541,9 +542,8 @@ export const register: Register = (on, options) => {
       if (entry?.kind === "console") {
         entry.currentTurnId = e.turnId;
         await sendBridge($, entry, { kind: "turn.start", turn_id: e.turnId });
-        if (entry.pendingPromptSeq !== null) {
-          const seq = entry.pendingPromptSeq;
-          entry.pendingPromptSeq = null;
+        const seq = entry.pendingPromptSeqs.shift();
+        if (seq !== undefined) {
           await sendBridge($, entry, { kind: "prompt.read", seq, turn_id: e.turnId });
         }
       }

@@ -411,19 +411,23 @@ test("console mode starts, submits prompts, stops turns, and ends cleanly", asyn
   expect(w.statuses.at(-1)).toBe("● console");
   expect((await entire($, "status")).text).toMatch(/Console mode active/);
 
-  // Web prompt -> $.prompt.submit, then turn.start -> prompt.read.
+  // Two queued web prompts before turn.start -> both emit prompt.read in FIFO order.
   c.pushStdout({ kind: "cmd.prompt", seq: 7, text: "fix the build" });
+  c.pushStdout({ kind: "cmd.prompt", seq: 8, text: "then run tests" });
   await clock.settle();
-  expect(c.submitted).toEqual(["fix the build"]);
+  expect(c.submitted).toEqual(["fix the build", "then run tests"]);
 
   await $.turn.start({ text: "fix the build", turnId: "t-1" });
   expect(c.sent).toContainEqual({ kind: "turn.start", turn_id: "t-1" });
   expect(c.sent).toContainEqual({ kind: "prompt.read", seq: 7, turn_id: "t-1" });
 
+  await $.turn.start({ text: "then run tests", turnId: "t-2" });
+  expect(c.sent).toContainEqual({ kind: "prompt.read", seq: 8, turn_id: "t-2" });
+
   // Web stop -> $.turn.abort.
-  c.pushStdout({ kind: "cmd.stop", turn_id: "t-1" });
+  c.pushStdout({ kind: "cmd.stop", turn_id: "t-2" });
   await clock.settle();
-  expect(c.aborted).toEqual(["t-1"]);
+  expect(c.aborted).toEqual(["t-2"]);
 
   // Web end -> aborts active turn, closes bridge, clears status, logs notice.
   c.pushStdout({ kind: "cmd.end" });
