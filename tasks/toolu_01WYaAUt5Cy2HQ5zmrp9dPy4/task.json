@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01WYaAUt5Cy2HQ5zmrp9dPy4",
+  "agent_id": "a51a2127ccd5d3a23",
+  "subagent_type": "general-purpose",
+  "task_description": "Final review 3: adversarial",
+  "token_usage": {
+    "input_tokens": 146,
+    "cache_creation_tokens": 1003153,
+    "cache_read_tokens": 11970355,
+    "output_tokens": 75475,
+    "api_call_count": 69
+  },
+  "started_at": "2026-12-10T16:58:36.620788-08:00",
+  "completed_at": "2026-12-10T17:05:20.530128-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01MQXj7xMkntf96FXgMe1giY",
+  "agent_id": "a470aa42b1976e44f",
+  "subagent_type": "general-purpose",
+  "task_description": "Task 8: e2e, refs, docs",
+  "token_usage": {
+    "input_tokens": 156,
+    "cache_creation_tokens": 200549,
+    "cache_read_tokens": 11909773,
+    "output_tokens": 42105,
+    "api_call_count": 78
+  },
+  "started_at": "2026-12-10T16:44:58.690661-08:00",
+  "completed_at": "2026-12-10T16:58:08.104731-08:00"
+}

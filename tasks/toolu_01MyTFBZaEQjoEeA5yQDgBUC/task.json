@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01MyTFBZaEQjoEeA5yQDgBUC",
+  "agent_id": "a94c0cb094733f47f",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Final review 2: spec, docs, tests",
+  "token_usage": {
+    "input_tokens": 72,
+    "cache_creation_tokens": 366628,
+    "cache_read_tokens": 4590804,
+    "output_tokens": 21637,
+    "api_call_count": 32
+  },
+  "started_at": "2026-12-10T16:58:36.582485-08:00",
+  "completed_at": "2026-12-10T17:01:19.171377-08:00"
+}
