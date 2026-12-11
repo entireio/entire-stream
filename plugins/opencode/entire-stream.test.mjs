@@ -125,3 +125,61 @@ test("explains missing entire binary cleanly", async (t) => {
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out);
   assert.match(out.parts[0].text, /Could not find `entire` on PATH/);
 });
+
+test("returns background-starting message when attach takes longer than startTimeoutMs", async (t) => {
+  const env = withFakeEntire(t, "exec sleep 30\n");
+  const hooks = await EntireStreamPlugin({ directory: env.dir }, { startTimeoutMs: 50 });
+
+  const out = { parts: [{ type: "text", text: "placeholder" }] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out);
+  assert.match(out.parts[0].text, /Still starting the stream in the background/);
+
+  const statusOut = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream status" }, statusOut);
+  assert.match(statusOut.parts[0].text, /Starting stream for session ses_1/);
+
+  await hooks.dispose();
+});
+
+test("notifies and clears state when attach child exits unexpectedly after starting", async (t) => {
+  const exitSoon = `
+echo "entire stream: live: session ses_1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_1/events (OpenCode)"
+sleep 0.05
+exit 2
+`;
+  const env = withFakeEntire(t, exitSoon);
+  const toasts = [];
+  const hooks = await EntireStreamPlugin({
+    directory: env.dir,
+    client: {
+      tui: {
+        showToast: async ({ body }) => {
+          toasts.push(body);
+        },
+      },
+    },
+  });
+
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, { parts: [] });
+  await new Promise((r) => setTimeout(r, 150));
+
+  assert.ok(toasts.some((toast) => toast.variant === "warning" && /stopped unexpectedly/.test(toast.message)));
+  const statusOut = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream status" }, statusOut);
+  assert.match(statusOut.parts[0].text, /Not streaming/);
+});
+
+test("shows web viewer URL when attach prints one", async (t) => {
+  const webScript = `
+echo "entire stream: live: session ses_1 at https://entire.com/gh/entireio/entire-stream/live/ses_1 (OpenCode)"
+exec sleep 30
+`;
+  const env = withFakeEntire(t, webScript);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  const out = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out);
+  assert.match(out.parts[0].text, /https:\/\/entire\.com\/gh\/entireio\/entire-stream\/live\/ses_1/);
+
+  await hooks.dispose();
+});

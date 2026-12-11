@@ -20,7 +20,7 @@ cp plugins/opencode/entire-stream.ts ~/.config/opencode/plugins/entire-stream.ts
 Inside an OpenCode session (after at least one message has been saved):
 
 - `/entire stream` — start streaming the current session live to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet)
-- `/entire stream status` — show whether this session is streaming and its live link
+- `/entire stream status` — show whether this session is streaming (and its web link when available)
 - `/entire stream off` — stop streaming (the session remains resumable)
 
 Streams are tracked per session ID and stopped automatically (`SIGTERM`) on `/entire stream off`, `session.deleted`, `server.instance.disposed`, and plugin `dispose()`.

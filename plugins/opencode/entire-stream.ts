@@ -6,7 +6,7 @@
 // Commands:
 //   /entire stream        — attach `entire stream attach opencode:<id>` to this session
 //   /entire stream off    — stop streaming this session (remains resumable)
-//   /entire stream status — show whether this session is streaming and its live link
+//   /entire stream status — show whether this session is streaming (and its web link when available)
 //
 // Uses node:child_process so hooks work under both Bun (OpenCode CLI/TUI) and
 // Node (OpenCode Desktop) with no shell interpolation.
@@ -80,7 +80,15 @@ function formatAttachError(output: string, code: number | null): string {
 	return `Could not start streaming: ${clean(msg.split("\n").pop() || `exited with code ${code ?? "unknown"}`)}`;
 }
 
-const EntireStreamPlugin = async ({ directory, client }: PluginInput) => {
+type PluginOptions = {
+	startTimeoutMs?: number;
+};
+
+const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: PluginOptions) => {
+	const startTimeoutMs =
+		typeof options?.startTimeoutMs === "number" && options.startTimeoutMs > 0
+			? options.startTimeoutMs
+			: START_TIMEOUT_MS;
 	const streams = new Map<string, StreamState>();
 	const stopping = new Map<string, Promise<void>>();
 
@@ -169,7 +177,7 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput) => {
 
 		const timer = setTimeout(() => {
 			finishStart({ timeout: true });
-		}, START_TIMEOUT_MS);
+		}, startTimeoutMs);
 
 		const onChunk = (chunk: Buffer | string) => {
 			if (state.live) return;

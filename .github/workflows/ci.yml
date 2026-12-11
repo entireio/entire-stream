@@ -23,7 +23,7 @@ jobs:
       - name: Unit tests
         run: mise run test:ci
       - name: OpenCode plugin tests
-        run: node --test plugins/opencode/entire-stream.test.mjs
+        run: node --experimental-strip-types --test plugins/opencode/entire-stream.test.mjs
 
   # The Claude Code plugin's checks run on Claude Code's own engine: `plugin
   # test` loads the module as a session does, and `validate --strict`
