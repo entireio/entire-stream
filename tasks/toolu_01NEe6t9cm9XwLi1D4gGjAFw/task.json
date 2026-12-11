@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01NEe6t9cm9XwLi1D4gGjAFw",
+  "agent_id": "a02e2f75a92f22b4b",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review Task 7 commit",
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 300555,
+    "cache_read_tokens": 3484254,
+    "output_tokens": 25391,
+    "api_call_count": 28
+  },
+  "started_at": "2026-12-10T16:32:45.614159-08:00",
+  "completed_at": "2026-12-10T16:36:08.531081-08:00"
+}
