@@ -95,18 +95,27 @@ export function register(on) {
       lastEndedSessionId = null;
 
       const id = await $.session.id();
-      const argv = id
-        ? ["entire", "stream", "attach", `claude:${id}`]
-        : ["entire", "stream", "attach"];
+      if (!id) {
+        return { text: "Could not determine the current Claude session ID." };
+      }
 
-      const proc = $.process.spawn({ argv });
+      const proc = $.process.spawn({ argv: ["entire", "stream", "attach", `claude:${id}`] });
+      activeProc = proc;
+      activeSessionId = id;
+      activeLink = null;
       let output = "";
       let link = null;
 
       try {
-        while (true) {
+        while (activeProc === proc) {
           const step = await proc.next();
+          if (activeProc !== proc) {
+            return { text: "Streaming cancelled before it finished starting." };
+          }
           if (step.done) {
+            activeProc = null;
+            activeSessionId = null;
+            activeLink = null;
             return { text: formatStartError(output, step.value?.code) };
           }
           output += step.value?.text || "";
@@ -116,6 +125,11 @@ export function register(on) {
           }
         }
       } catch (err) {
+        if (activeProc === proc) {
+          activeProc = null;
+          activeSessionId = null;
+          activeLink = null;
+        }
         try {
           await proc.return();
         } catch {
@@ -124,8 +138,9 @@ export function register(on) {
         return { text: `Could not start streaming: ${err?.message || String(err)}` };
       }
 
-      activeProc = proc;
-      activeSessionId = id;
+      if (activeProc !== proc) {
+        return { text: "Streaming cancelled before it finished starting." };
+      }
       activeLink = link;
       $.ui.status("● streaming");
 
