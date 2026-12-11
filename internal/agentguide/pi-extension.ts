@@ -25,6 +25,7 @@ const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 type StreamState = {
 	child: ChildProcess;
 	sessionId: string;
+	live: boolean;
 	link: string | null;
 	stopped: boolean;
 };
@@ -38,12 +39,13 @@ function appendBounded(buf: string, chunk: string): string {
 	return (buf + chunk).slice(0, MAX_OUTPUT_CHARS);
 }
 
-function extractLink(text: string): string | null {
+function parseLiveLine(text: string): { live: true; url: string | null } | null {
 	const match = text.match(/entire stream:\s*live:\s*([^\r\n]+)\r?\n/);
 	if (!match) return null;
 	const line = match[1].trim();
 	const urlMatch = line.match(/https?:\/\/\S+/);
-	return urlMatch ? urlMatch[0] : line;
+	const url = urlMatch && !/\/api\/v\d+\/repos\/[^/\s]+\/stream\/sessions\//.test(urlMatch[0]) ? urlMatch[0] : null;
+	return { live: true, url };
 }
 
 function formatAttachError(output: string, code: number | null): string {
@@ -195,8 +197,10 @@ export default function (pi: ExtensionAPI) {
 						return;
 					}
 					notify(
-						active.link
-							? `Streaming session ${active.sessionId}: ${active.link}`
+						active.live
+							? active.link
+								? `Streaming session ${active.sessionId}: ${active.link}`
+								: `Streaming session ${active.sessionId} to Entire.`
 							: `Starting stream for session ${active.sessionId}…`,
 					);
 					return;
@@ -215,8 +219,10 @@ export default function (pi: ExtensionAPI) {
 
 				if (active && active.sessionId === id) {
 					notify(
-						active.link
-							? `Already streaming this session: ${active.link}`
+						active.live
+							? active.link
+								? `Already streaming this session: ${active.link}`
+								: `Already streaming session ${id} to Entire.`
 							: `Already starting stream for session ${id}…`,
 					);
 					return;
@@ -233,18 +239,18 @@ export default function (pi: ExtensionAPI) {
 					shell: false,
 					stdio: ["ignore", "pipe", "pipe"],
 				});
-				const state: StreamState = { child, sessionId: id, link: null, stopped: false };
+				const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false };
 				active = state;
 				ctx.ui.setStatus?.(STATUS_KEY, "● streaming (starting)");
 
 				let output = "";
 				let settled = false;
-				let resolveStart!: (result: { ok: true; link: string } | { ok: false; msg: string } | { timeout: true }) => void;
-				const started = new Promise<{ ok: true; link: string } | { ok: false; msg: string } | { timeout: true }>((r) => {
+				let resolveStart!: (result: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => void;
+				const started = new Promise<{ ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }>((r) => {
 					resolveStart = r;
 				});
 
-				const finishStart = (res: { ok: true; link: string } | { ok: false; msg: string } | { timeout: true }) => {
+				const finishStart = (res: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => {
 					if (settled) return;
 					settled = true;
 					clearTimeout(timer);
@@ -256,13 +262,14 @@ export default function (pi: ExtensionAPI) {
 				}, START_TIMEOUT_MS);
 
 				const onChunk = (chunk: Buffer | string) => {
-					if (state.link) return;
+					if (state.live) return;
 					output = appendBounded(output, chunk.toString());
-					const link = extractLink(output);
-					if (link && active === state && !state.stopped) {
-						state.link = link;
+					const parsed = parseLiveLine(output);
+					if (parsed && active === state && !state.stopped) {
+						state.live = true;
+						state.link = parsed.url;
 						ctx.ui.setStatus?.(STATUS_KEY, "● streaming");
-						finishStart({ ok: true, link });
+						finishStart({ ok: true, link: parsed.url });
 					}
 				};
 				child.stdout?.on("data", onChunk);
@@ -296,10 +303,10 @@ export default function (pi: ExtensionAPI) {
 						});
 					} else if (!state.stopped) {
 						notify(
-							state.link
+							state.live
 								? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"}). Run /entire stream to resume.`
 								: formatAttachError(output, code),
-							state.link ? "warning" : "error",
+							state.live ? "warning" : "error",
 						);
 					}
 				});
@@ -311,7 +318,9 @@ export default function (pi: ExtensionAPI) {
 					);
 				} else if (res.ok) {
 					notify(
-						`Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): ${res.link}. Run /entire stream off to stop.`,
+						res.link
+							? `Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): ${res.link}. Run /entire stream off to stop.`
+							: "Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream off to stop.",
 					);
 				} else {
 					notify(res.msg, "error");

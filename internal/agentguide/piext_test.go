@@ -377,6 +377,8 @@ for (const s of steps) {
     await cmds.entire.handler(s.args ?? "", ctx);
   } else if (s.kind === "event") {
     await on[s.event]?.({}, ctx);
+  } else if (s.kind === "sleep") {
+    await new Promise((r) => setTimeout(r, Number(s.args || 50)));
   }
   out.push(step);
 }
@@ -433,7 +435,11 @@ func runPiCommand(t *testing.T, script string, steps ...piCmdStep) ([]piCmdOutco
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), node, filepath.Join(dir, "harness.mjs"), filepath.Join(dir, "ext.ts"), string(js))
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if script == "" {
+		cmd.Env = append(os.Environ(), "PATH="+bin)
+	} else {
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -458,7 +464,7 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 		streamArg    = "stream"
 		streamStatus = "stream status"
 		piSess2      = "pi-sess-2"
-		liveScript   = `echo "entire stream: live: session pi-sess-1 at https://entire.com/gh/entireio/entire-stream/live/pi-sess-1 (Pi)"
+		liveScript   = `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
 exec sleep 30
 `
 	)
@@ -474,8 +480,8 @@ exec sleep 30
 		if strings.Count(args, "stream attach pi:pi-sess-1") != 1 {
 			t.Fatalf("expected 1 attach call, got:\n%s", args)
 		}
-		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "https://entire.com/gh/entireio/entire-stream/live/pi-sess-1") || !strings.Contains(got[0].Notes[0].Msg, "built-in secret redaction") {
-			t.Fatalf("start note = %+v", got[0].Notes)
+		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "built-in secret redaction") || strings.Contains(got[0].Notes[0].Msg, "/api/v0/") {
+			t.Fatalf("start note = %+v (must not expose raw API /events URL)", got[0].Notes)
 		}
 		if last := got[0].Statuses[len(got[0].Statuses)-1]; last.Text == nil || *last.Text != "● streaming" {
 			t.Fatalf("start status = %+v", got[0].Statuses)
@@ -537,6 +543,32 @@ exec sleep 30
 		}
 		if len(got[4].Statuses) == 0 || got[4].Statuses[0].Text != nil {
 			t.Fatalf("session_shutdown did not clear status: %+v", got[4].Statuses)
+		}
+	})
+
+	t.Run("missing entire binary explained cleanly", func(t *testing.T) {
+		t.Parallel()
+		got, _ := runPiCommand(t, "",
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+		)
+		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "Could not find `entire` on PATH") {
+			t.Fatalf("note = %+v", got[0].Notes)
+		}
+	})
+
+	t.Run("unexpected exit after start notifies and clears status", func(t *testing.T) {
+		t.Parallel()
+		exitSoon := `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
+sleep 0.05
+exit 2
+`
+		got, _ := runPiCommand(t, exitSoon,
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: "sleep", Args: "150"},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
+		)
+		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Not streaming") {
+			t.Fatalf("after unexpected exit status = %+v", got[2].Notes)
 		}
 	})
 }
