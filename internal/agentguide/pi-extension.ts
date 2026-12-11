@@ -359,6 +359,32 @@ export default function (pi: ExtensionAPI) {
 				if (act !== "start" && act !== "stop" && act !== "status") {
 					return { content: [{ type: "text", text: 'Expected action to be "start", "stop", or "status".' }], details: undefined };
 				}
+				if (act === "start" || act === "stop") {
+					if (!ctx.hasUI) {
+						return {
+							content: [
+								{
+									type: "text",
+									text: "Cannot start or stop live streaming without interactive user confirmation. Run `/entire stream` or `/entire stream off` directly.",
+								},
+							],
+							details: undefined,
+						};
+					}
+					// No comes first, so Enter alone (or Escape) does not confirm.
+					const prompt =
+						act === "start"
+							? "Start streaming this session to Entire? This uploads the conversation so far (built-in secret redaction; repo redaction settings are not applied yet) and follows it live."
+							: "Stop streaming this session to Entire?";
+					const yes = act === "start" ? "Yes, start streaming" : "Yes, stop streaming";
+					const no = act === "start" ? "No, don't stream" : "No, keep streaming";
+					if ((await ctx.ui.select(prompt, [no, yes])) !== yes) {
+						return {
+							content: [{ type: "text", text: `Cancelled by user: did not ${act} live streaming.` }],
+							details: undefined,
+						};
+					}
+				}
 				const { msg } = await runStreamAction(act, ctx);
 				return { content: [{ type: "text", text: msg }], details: undefined };
 			},

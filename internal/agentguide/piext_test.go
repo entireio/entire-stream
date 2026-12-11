@@ -365,14 +365,18 @@ let sid = "pi-sess-1";
 const out = [];
 for (const s of steps) {
   if (s.sessionId !== undefined) sid = s.sessionId;
-  const step = { notes: [], statuses: [] };
+  const step = { notes: [], statuses: [], asked: [] };
   const ctx = {
     cwd: s.cwd,
-    hasUI: true,
+    hasUI: s.noUI ? false : true,
     sessionManager: { getSessionId: () => sid },
     ui: {
       notify: (m, level) => step.notes.push({ msg: m, level: level ?? "info" }),
       setStatus: (k, v) => step.statuses.push({ key: k, text: v ?? null }),
+      select: async (prompt, choices) => {
+        step.asked.push(prompt);
+        return s.confirm ? choices[1] : choices[0];
+      },
     },
   };
   if (s.kind === "cmd") {
@@ -396,6 +400,8 @@ type piCmdStep struct {
 	Event     string `json:"event,omitempty"`
 	SessionID string `json:"sessionId,omitempty"`
 	Cwd       string `json:"cwd"`
+	Confirm   bool   `json:"confirm,omitempty"`
+	NoUI      bool   `json:"noUI,omitempty"`
 }
 
 type piCmdOutcome struct {
@@ -407,6 +413,7 @@ type piCmdOutcome struct {
 		Key  string  `json:"key"`
 		Text *string `json:"text"`
 	} `json:"statuses"`
+	Asked []string `json:"asked"`
 }
 
 func runPiCommand(t *testing.T, script string, steps ...piCmdStep) ([]piCmdOutcome, string) {
@@ -578,21 +585,33 @@ exit 2
 		}
 	})
 
-	t.Run("entire_stream tool starts, checks status, and stops in-process", func(t *testing.T) {
+	t.Run("entire_stream tool requires confirmation and works in-process", func(t *testing.T) {
 		t.Parallel()
-		got, _ := runPiCommand(t, liveScript,
-			piCmdStep{Kind: kindTool, Args: "start"},
+		const startAct = "start"
+		got, args := runPiCommand(t, liveScript,
+			piCmdStep{Kind: kindTool, Args: startAct, NoUI: true},
+			piCmdStep{Kind: kindTool, Args: startAct, Confirm: false},
+			piCmdStep{Kind: kindTool, Args: startAct, Confirm: true},
 			piCmdStep{Kind: kindTool, Args: "status"},
-			piCmdStep{Kind: kindTool, Args: "stop"},
+			piCmdStep{Kind: kindTool, Args: "stop", Confirm: true},
 		)
-		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "Streaming to Entire") {
-			t.Fatalf("tool start = %+v", got[0].Notes)
+		if strings.Count(args, "stream attach pi:pi-sess-1") != 1 {
+			t.Fatalf("expected 1 attach call after refusal/headless, got:\n%s", args)
 		}
-		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Streaming session pi-sess-1") {
-			t.Fatalf("tool status = %+v", got[1].Notes)
+		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "interactive user confirmation") {
+			t.Fatalf("headless start = %+v", got[0].Notes)
 		}
-		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Stopped streaming") {
-			t.Fatalf("tool stop = %+v", got[2].Notes)
+		if len(got[1].Asked) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Cancelled by user") {
+			t.Fatalf("declined start = %+v (asked=%v)", got[1].Notes, got[1].Asked)
+		}
+		if len(got[2].Asked) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Streaming to Entire") {
+			t.Fatalf("confirmed start = %+v", got[2].Notes)
+		}
+		if len(got[3].Asked) != 0 || !strings.Contains(got[3].Notes[0].Msg, "Streaming session pi-sess-1") {
+			t.Fatalf("tool status = %+v (asked=%v)", got[3].Notes, got[3].Asked)
+		}
+		if len(got[4].Asked) != 1 || !strings.Contains(got[4].Notes[0].Msg, "Stopped streaming") {
+			t.Fatalf("confirmed stop = %+v", got[4].Notes)
 		}
 	})
 }
