@@ -1,6 +1,6 @@
 # Entire Stream — Claude Code Plugin
 
-Adds `/entire stream`, `/entire stream off`, and `/entire stream status` slash commands to Claude Code so you can start or stop live streaming mid-session without launching Claude through `entire stream claude`.
+Adds `/entire stream`, `/entire console`, `/entire off`, and `/entire status` slash commands to Claude Code so you can start live streaming or interactive console control mid-session without launching Claude through `entire stream claude`.
 
 ## Prerequisites
 
@@ -33,16 +33,18 @@ If Claude Code cannot find `entire` on its `PATH` (common in the desktop app), s
 Inside a Claude Code session (after at least one message has been written to the session transcript):
 
 - `/entire stream` — start streaming the current session live to Entire (`● streaming` appears in the status line). Teammates see the whole conversation so far, then each new message live (built-in secret redaction; repo redaction settings are not applied yet).
-- `/entire stream status` — show whether this session is streaming
-- `/entire stream off` — stop streaming (the session remains resumable)
+- `/entire console` — start live streaming plus interactive web control (`● console` appears in the status line) so you can send prompts, approve/deny tool prompts, Stop, or End from `entire.com` while keeping your native Claude TUI open.
+- `/entire status` (`/entire stream status`, `/entire console status`) — show whether this session is streaming or in console mode
+- `/entire off` (`/entire stream off`, `/entire console off`) — stop streaming or console mode (the session remains open and resumable)
 
 `/entire stream` also works while Claude is mid-turn. If the stream takes more than a few seconds to start, the command returns and the stream keeps starting in the background; `/entire stream status` shows when it is live.
 
 ### Lifecycle
 
-- Streaming is opt-in per session and passive (nothing prompts or controls Claude).
-- The plugin spawns `entire stream attach claude:<session-id>` via `$.process.spawn`, so Claude Code owns the child process and stops it on `/entire stream off`, session end, module reload, or exit.
-- `/clear` and `/resume` stop streaming: each ends the session you opted in for. Run `/entire stream` again to stream the new one.
+- Streaming and console mode are opt-in per session. `/entire stream` is passive (nothing prompts or controls Claude).
+- The plugin spawns `entire stream attach claude:<session-id>` via `$.process.spawn` for `/entire stream`, and `entire stream attach --console claude:<session-id>` via `$.process.open` for `/entire console`, so Claude Code owns the child process and stops it on `/entire off`, session end, module reload, or exit.
+- In console mode, `tool.check` delegates to Claude's own permission rules first (`await next(e)`) and only forwards to `entire.com` when Claude itself asks (`decision === "ask"`). If no answer arrives within 120 s (or the turn/session ends), it falls back to Claude's native prompt. Page `End` aborts any active turn and stops console mode while keeping your Claude TUI open.
+- `/clear` and `/resume` stop streaming/console: each ends the session you opted in for. Run `/entire stream` or `/entire console` again on the new session.
 
 ## Validation & Tests
 
