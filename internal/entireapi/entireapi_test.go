@@ -18,11 +18,12 @@ import (
 )
 
 const (
-	testToken  = "eyJhbGciOiJIUzI1NiJ9.c2VjcmV0LXRva2Vu.c2lnbmF0dXJl"
-	testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
-	viewOut    = "view.out"
-	localAPI   = "http://localhost:8082"
-	viewJSON   = `{"repo":"/gh/acme/web","repoId":"` + testRepoID + `","apiUrl":"` + localAPI + `/"}`
+	testToken    = "eyJhbGciOiJIUzI1NiJ9.c2VjcmV0LXRva2Vu.c2lnbmF0dXJl"
+	testRepoID   = "01M5CMNQ3J4T730J7VG190KSD0"
+	testRepoPath = "/gh/acme/web"
+	viewOut      = "view.out"
+	localAPI     = "http://localhost:8082"
+	viewJSON     = `{"repo":"` + testRepoPath + `","repoId":"` + testRepoID + `","apiUrl":"` + localAPI + `/"}`
 )
 
 // fakeEntire is a fake entire binary whose replies are files in dir: for each
@@ -119,7 +120,7 @@ func TestTokenAndTargetAreCachedUntilRefreshed(t *testing.T) {
 		if err != nil || apiURL != localAPI || repoID != testRepoID {
 			t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
 		}
-		if repoPath, err := r.Repo(ctx); err != nil || repoPath != "/gh/acme/web" {
+		if repoPath, err := r.Repo(ctx); err != nil || repoPath != testRepoPath {
 			t.Fatalf("Repo = %q, %v; want repo view's repo", repoPath, err)
 		}
 	}
@@ -287,11 +288,11 @@ func TestRepoIDOverrideOfAnotherRepoHasNoPath(t *testing.T) {
 		t.Fatalf("Repo with another repo's ID = %q, %v; want none", repoPath, err)
 	}
 	same := entireapi.New(f.bin, "", realDir(t), entireapi.WithRepoID("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
-	if repoPath, err := same.Repo(t.Context()); err != nil || repoPath != "/gh/acme/web" {
+	if repoPath, err := same.Repo(t.Context()); err != nil || repoPath != testRepoPath {
 		t.Fatalf("Repo with the checkout's own ID = %q, %v; want repo view's", repoPath, err)
 	}
 	lower := entireapi.New(f.bin, "", realDir(t), entireapi.WithRepoID("01arz3ndektsv4rrffq69g5fav"))
-	if repoPath, err := lower.Repo(t.Context()); err != nil || repoPath != "/gh/acme/web" {
+	if repoPath, err := lower.Repo(t.Context()); err != nil || repoPath != testRepoPath {
 		t.Fatalf("Repo with lowercase checkout ID = %q, %v; want repo view's", repoPath, err)
 	}
 }
