@@ -1225,6 +1225,48 @@ experimental_thread_store=…` (no local session files; one set in
 `config.toml` isn't seen, and its session is never found), `-C`/`--cd`,
 `--worktree`, `--help` and `--version`.
 
+Codex's subagents (`spawn_agent`'s `thread_spawn` children) stream too.
+Each file streamed, the session's and each subagent's, is read for spawn
+records as it grows: an `event_msg` `item_completed` whose item is a
+`SubAgentActivity` of `kind` `started`, its `agent_thread_id` the
+subagent's thread (Codex 0.172 to 0.176 write one per spawn, on the item
+and the response_item path alike; the later `completed` record is no
+spawn; a line over 1 MiB is skipped). The subagent's rollout is the first
+file `rollout-*-<thread>.jsonl` in its own day folder (from its thread
+ID's time, a UUIDv7, else around the spawn line's) or the next day's,
+never one through a link, not a walk from the launcher's day (a resumed
+session can spawn weeks later); its `session_meta` must name the thread,
+be a subagent's, and name the launcher
+(`source.subagent.thread_spawn.parent_thread_id`). One not written yet is
+looked for again when its day folders (watched from the spawn) change,
+and every 1 s, then 2 s, up to every 30 s. Another ID, not a subagent's,
+another parent, a link, or past 256 subagents a session (its subagents'
+own included): said once, never followed. Its stream starts as
+`<root>:agent:<thread>`, a child of the launcher's stream (a subagent's own
+subagents too: all flat under the root), read from its first file with the
+CLI's `transcript.NewCodexResponseRolloutAdapter` (a subagent's rollout
+takes the response_item path; its folded records equal `Convert`'s), its
+edits counted as the root's are; a start that fails is said once and
+tried again on the same waits. The launcher's `subagent.spawned` is one per
+subagent (`OnePerChild`: Codex names a subagent again in each later call
+that interacts with it), its `name` the spawn's `task_name`, else its
+agent path, else the tool's name, its `task` empty (the spawn's `message`
+is encrypted in the rollouts of Codex's own model provider, and a plain
+one can't be told from an encrypted one). Each subagent's file is also
+read to decide its path: one that takes the item path (a newer Codex) is
+never streamed with the response_item adapter; it is stopped, its stream
+left open, and said once. Subagents end with the root: after the root's
+settle (a subagent still writing gets the same), all close together, and
+the closing line counts them; each subagent never found or never started
+is said then. A follow that stops before its end (the root's file removed,
+its log torn, the watch failing, a drain given up) says of each started
+subagent that it stopped with its stream left open; an interrupted run
+says nothing more. A continuation of the root restarts the root's stream
+only. On a resume, spawn records are read from line 1 of every file, so
+the subagents are found again and their streams resume by ID, nothing sent
+twice. Only a subagent's first file streams (a resumed subagent's
+continuation isn't followed). `list` shows root sessions only.
+
 `entire stream opencode` does the same for `opencode`, 1.x or 2.x (it reads
 `opencode --version` first, and takes that version's arguments and
 commands). OpenCode names a new session at the first prompt, so none given
@@ -1613,7 +1655,8 @@ What a user meets (moved here from the README):
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
   subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't
-  listed. Codex's subagents aren't followed either.
+  listed. Of a Codex subagent only its first file streams (follow-up 161),
+  and its spawn's card shows no task (follow-up 164).
 - Codex: `/new`, `/resume` and `/fork` inside a running Codex start
   another session, which is not followed (a new one in the folder is
   reported). Each step streams once Codex saves it, complete: no word by
@@ -1744,6 +1787,20 @@ Each package with fakes at its boundary:
   transcript for its `--session-id` or `--resume`) and a fake ingest; no
   request carries a planted secret, and a failing scanner stops the stream
   before any records are sent, with the reason in the summary.
+- `codex` subagents: `TestContractSubagent` (the nightly agent contract
+  tests, the latest Codex; run by hand on 0.172 and 0.176; a scripted
+  local model) checks where a subagent's
+  rollout is saved and its spawn record, and captured the committed
+  parent/child fixture; unit tests with the fixture and hand-made files:
+  spawn records (forged and quoted ones name nothing), locating and
+  verifying a subagent's rollout (another parent, not a subagent's, a
+  continuation, a link), one stream per subagent as the root's child whose
+  events fold to `Convert`'s, a rollout saved after its spawn, nested
+  subagents, the cap, a start failing then retried, the item-path guard,
+  restated spawns, a continuation of the root, a resume resuming both
+  streams with nothing sent twice, and the follow stopping early; end to
+  end, `stream/codex` with a fake `codex` saving the fixture pair as Codex
+  does to the `httptest` ingest.
 - Real server (phase 4): `tools/stream-replay` replays a transcript file
   through `sessionsource`, `livestream` and `entireapi` to a local entire-api,
   and `--check` compares the session's snapshot with the transcript redacted
@@ -1815,7 +1872,7 @@ For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned to the nightly tag `v0.13.7-nightly.202612040616.f95c480b1`, the first with entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi and Codex adapters and the compact transcript's `anchor` line). It contains #2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses), the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results. Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
+- `github.com/entireio/cli` is pinned to `v0.13.8-nightly.202612101420.ce4ef666e.0.20261211000233-dd15c5dd7a8b`, the head of entireio/cli#3343 (`transcript.NewCodexResponseRolloutAdapter`, the live adapter for a Codex subagent's response_item rollout) on the nightly `v0.13.8-nightly.202612101420.ce4ef666e`; `mise run lint:pins` refuses it until #3343 merges, and it is pinned to the merged commit before this is merged. The nightly includes `v0.13.7-nightly.202612040616.f95c480b1`, the first with entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi and Codex adapters and the compact transcript's `anchor` line). It contains #2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses), the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results. Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude

@@ -432,8 +432,9 @@ read time; the transcript has tool calls but no tool results.
 
 **Does:** finds a Codex session's saved rollout files, watches them, and
 says when they changed or ended, for `entire stream codex` (which runs
-plain `codex`). Codex's subagents are not streamed
-here.
+plain `codex`). Its subagents (`spawn_agent`'s `thread_spawn` children)
+stream as child sessions of the root, through the same follower: each a
+`<root>:agent:<thread>` stream whose parent is its launcher's.
 
 **Interface:** the same shape as `droid`'s. `Expect(cfg, dir)` (the new
 session codex is about to start in `dir`: Codex names its rollout, at the
@@ -563,9 +564,40 @@ session of the launch folder, which the command repeats in the summary.
   and the working folder the rollout's `session_meta` cwd, resolved, so a
   launch and a resume give the same events. Shell commands are
   no edits.
-- Subagents: `subagentNaming` sets `OnePerChild`, since Codex names a
-  child again in each later call that interacts with it; its card stays
-  on the call that spawned it.
+- Subagents (`subagents.go`): `subagentNaming` sets `OnePerChild`, since
+  Codex names a child again in each later call that interacts with it; its
+  card stays on the call that spawned it. Every file the follow streams
+  (the root's chain, each subagent's) has a `spawnScan`, which reads its
+  complete lines once (each at most 1 MiB) for spawn records: an
+  `item_completed` `SubAgentActivity` of `kind` `started` names the
+  subagent's thread. A thread not seen yet is tracked (at most 256 a root,
+  its subagents' own included, then said once) and located
+  (`locateChild`): the first file `rollout-*-<thread>.jsonl` of its own
+  day folder (from its UUIDv7's time, else around the spawn line's) and
+  the next day's, never through a link, its `session_meta` naming the
+  thread, a subagent's, spawned by the launcher. Not written yet
+  (`ErrUnknownSession`): looked for again when its day folders, watched
+  from the spawn, change, and on the tick, each wait twice the last, 1 s
+  to 30 s; refused (`errChildRefused`): said once, never again. Its stream
+  is a `Transcript` with `ParentSessionID` its launcher's stream ID, its
+  first file opened by `openRollout`, the CLI's
+  `transcript.NewCodexResponseRolloutAdapter` (a subagent's rollout takes
+  the response_item path), the root's `formatRollout`, `Edits` and
+  `subagentNaming(root)`; a start that fails is said once and tried again
+  on the same waits. A `CodexItemRolloutDecider` fed each subagent's file
+  guards it: one that takes the item path (a newer Codex) is stopped (its
+  stream open) and said once, never streamed with the wrong adapter. The
+  watch's matchers read a mutex-guarded set of the tracked threads, so a
+  subagent's file is its stream's change, never judged as another new
+  session. `combine` restarts the root's stream only (`stopRoot`); `finish`
+  ends the root and its started subagents together through
+  `sessionsource.End` after the root's settle, and says each subagent
+  never found or started. A follow over before its end (the root's file
+  gone, its log torn, the watch failed, a drain given up) stops each
+  subagent's stream open and says so (`leaveChildren`); ctx's end says
+  nothing. A resume reads spawn records from line 1 of every file, so the
+  subagents are found again and their streams resume by ID. Only a
+  subagent's first file is streamed (follow-up 161).
 - The stream format's tag, `codex-rollout/3`: a stream an earlier build
   recorded from Codex's app-server (`codex-daemon`), or from its rollouts
   before file changes were sent (`codex-rollout`) or before subagents were

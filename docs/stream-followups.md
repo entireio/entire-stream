@@ -311,9 +311,9 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 Missing features, gaps for less common options, and robustness.
 
 - **22. Subagents of subagents.** _(Subagents)_ What: link a Claude subagent's own launches
-    (`subagent.spawned` on the child's stream). Why: for Claude and Codex
-    only root sessions get `Transcript.Subagents` (OpenCode's subagents get
-    the naming too), so a Claude subagent that launches another one streams
+    (`subagent.spawned` on the child's stream). Why: for Claude only root
+    sessions get `Transcript.Subagents` (OpenCode's and Codex's subagents
+    get the naming too), so a Claude subagent that launches another one streams
     it, but its card isn't linked. And the CLI's exported Claude adapter
     sets `agent.id` only from `toolUseResult.agentId`, which Claude Code
     2.1.311+ no longer writes in subagent transcripts (the CLI reads the
@@ -837,25 +837,6 @@ Missing features, gaps for less common options, and robustness.
     (`Expect`, `discover`), `internal/stream/codex` (`otherCodex`); better, a session
     ID option or the TUI's PID in `session_meta` if Codex adds one.
 
-- **87. Codex subagents.** _(Codex)_ What: stream a Codex session's subagents as
-    linked child sessions. Why: out of scope for the first version: their
-    rollouts are skipped by discovery and `list`, and a spawn shows as a
-    tool call without a linked child. And a `thread_spawn` child's rollout
-    takes the CLI's response_item path, which
-    `transcript.NewCodexRolloutAdapter` doesn't implement, so
-    `internal/codex` refuses such rollouts. Where: first a CLI PR (an
-    exported live adapter for the response_item path whose folded output
-    equals `Convert`'s for the same bytes), then `codex`, pinning that CLI:
-    a child is named by a tracked rollout's spawn records (`agent.id`, the
-    child's thread ID; the item path gives two tool calls per spawn, so the
-    naming keeps one launch per child), its rollout found as the CLI finds
-    it (`rollout-*-<id>.jsonl` in the day folders, verified by
-    `session_meta.payload.id`; copied, not imported) and looked for again
-    while not yet written; the refusal of subagent rollouts stays for root
-    discovery only; a child ends with its root, with the same 5 s settle.
-    Before that, one manual Codex run with `spawn_agent` for a committed
-    parent and child fixture.
-
 - **88. Codex's resumed-session logs are never cleaned up.** _(Codex)_ What: remove
     old logs from `.entire/tmp/codex/`. Why: a session saved in more than
     one file (Codex 0.156's continuations; 0.166 appends to one file, which
@@ -1009,8 +990,10 @@ Missing features, gaps for less common options, and robustness.
     shows root sessions only and reads only the root's stream state and
     log, so a root whose subagent still has events to send, or whose
     subagent's last export failed (`<child>.export-failed`), shows as all
-    sent. Where: `internal/stream/list.go` and each agent's `List`
-    (`opencode.List`: the child folder).
+    sent. Codex's `list` likewise reads only the root's stream state.
+    Where: `internal/stream/list.go` and each agent's `List`
+    (`opencode.List`: the child folder; `codex.List`: the subagents'
+    stream states, `<root>:agent:<thread>`).
 
 - **121. A nested subagent's failed first export isn't retried after its
     launcher's last export.** _(OpenCode)_ What: retry a subagent whose
@@ -1046,12 +1029,52 @@ Missing features, gaps for less common options, and robustness.
     lets a user do this (tests never run real OpenCode). Where: `opencode`
     (`follow.go`, `look` and `due`; `cli.go`'s session list).
 
+- **161. A resumed Codex subagent's continuation isn't followed.**
+    _(Codex)_ What: follow a Codex subagent's continuation files
+    (`rollout-…-<thread>_<window id>.jsonl`, which Codex saves when a
+    subagent is resumed), as the root's are, through a redacted log of its
+    files' lines. Why: only a subagent's first file is located and
+    streamed, so the turns Codex saves to a resumed subagent's
+    continuation are missing from its stream, which ends with the root as
+    if complete.
+    Where: `codex` (`subagents.go`: `locateChild`, `startChild`; a
+    `rolloutChain` per subagent, as `rollout_follow.go` keeps the root's),
+    with a contract test that resumes a subagent to see where Codex saves
+    its next turns.
+
+- **162. A Codex subagent stopped by the item-path guard is left open.**
+    _(Codex)_ What: close a subagent's stream without reading on, when its
+    rollout turns out to take the item path after its stream started.
+    Why: the guard (`itemPath`) stops the stream so nothing is sent with
+    the wrong adapter, which leaves it open: the viewer shows it live with
+    nothing following it. Closing it needs a way to end a
+    `sessionsource.Session` without reading on (`Ended` and `Flush` send
+    what the transcript has first, through the wrong adapter). Where: `sessionsource` (an end
+    that sends only `session.close`), then `codex` (`subagents.go`,
+    `itemPath`); or, better, an item-path adapter for subagents once a
+    Codex writes them so.
+
+- **163. The Codex root follower's read-failure lines alternate.**
+    _(Codex)_ What: say "can't read its saved file for now" and "its saved
+    files can be read again" once each per failure. Why: while the rescan
+    for continuations fails to read (a day folder unreadable, say) but the
+    session's files sync, each tick's rescan reports the failure
+    (`readError` sets `unread`) and the next sync clears it
+    (`copyChain` and `startStream` report it readable again), so the two
+    lines alternate every second in the log. On `main` too, before
+    subagents. Where: `codex` (`rollout_follow.go`: `fire`'s rescan, a
+    separate flag for the rescan's failure from the files' own).
+
 ## Low
 
 Edge cases, checks and tidying.
 
-- **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins the
-    nightly tag `v0.13.7-nightly.202612040616.f95c480b1`, the first with
+- **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins
+    entireio/cli#3343's head (`transcript.NewCodexResponseRolloutAdapter`,
+    for Codex's subagents; pinned to its merged commit before Codex's
+    subagents merge) on the nightly
+    `v0.13.8-nightly.202612101420.ce4ef666e`, which includes
+    `v0.13.7-nightly.202612040616.f95c480b1`, the first with
     entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi
     and Codex adapters; it includes #2953, the Codex rollout adapter and
     `CodexItemRolloutDecider`, #2904, the Pi adapter, and #2858, #2859 and
@@ -1429,3 +1452,23 @@ Edge cases, checks and tidying.
     own, with its own cap). Where: entire-api's ingest count, else
     `opencode` (the log's lines: a growing message's parts apart); see 3
     and 102.
+
+- **164. A Codex spawn's task isn't shown.** _(Codex)_ What: send the
+    spawn's task (its `message` argument) as `subagent.spawned`'s `task`.
+    Why: in the rollouts of Codex's own model provider the `message` is
+    encrypted, and a plain string can't be told from an encrypted one by
+    its shape, so `describeSpawn` sends an empty task rather than risk
+    showing ciphertext; the card shows the task name only. Where: `codex`
+    (`subagents.go`, `describeSpawn`), once the encrypted form is known
+    (a marker or a field beside it), or the task read from the subagent's
+    own first user message.
+
+- **165. Old day folders are watched for a late-resumed session's
+    subagents.** _(Codex)_ What: nothing, unless it costs. Why: a
+    subagent's day folders come from its thread ID's time, so a session
+    resumed weeks after a subagent ran watches that subagent's old day
+    folders (two a subagent, at most 256 subagents) for as long as it
+    streams; with kqueue each watched folder holds a descriptor per entry.
+    Bounded and harmless so far. Where: `codex` (`subagents.go`,
+    `childDays` and `watchChild`: stop watching a located subagent's
+    other day folder, or a finished subagent's).

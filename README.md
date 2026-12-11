@@ -21,8 +21,8 @@ its settings, and no hooks are installed: you start your agent through
 
 - Live sessions for Claude Code, Codex, OpenCode, Pi, Cursor CLI and Factory
   AI Droid, converted the same way Entire's checkpoints convert them.
-- Claude Code and OpenCode subagents streamed as their own sessions, linked
-  to the parent.
+- Claude Code, Codex and OpenCode subagents streamed as their own sessions,
+  linked to the parent.
 - The model in use.
 - Experimental: the files the agent edits (Claude Code, Codex, OpenCode and
   Pi), sent as it edits them, and `entire stream list --live --touching`, the
@@ -247,7 +247,8 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
 - Switching sessions inside a running agent (`/clear`, `/resume`, `/new`,
   `/fork`) starts a session that isn't followed; quit and resume it under
   `entire stream`.
-- Subagents are followed for Claude Code and OpenCode.
+- Subagents are followed for Claude Code, Codex and OpenCode (of a Codex
+  subagent, only its first saved file: not the turns of a resumed one).
 - Codex streams each step once Codex saves it: no word-by-word text or live
   command output.
 - The server caps a session at 32 MiB; past it the stream stops, and the
