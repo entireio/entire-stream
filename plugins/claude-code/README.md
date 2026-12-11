@@ -4,29 +4,45 @@ Adds `/entire stream`, `/entire stream off`, and `/entire stream status` slash c
 
 ## Prerequisites
 
-- `entire` CLI and the `entire-stream` plugin (`entire stream attach`) on `PATH`
-- Claude Code with plugin module support (`claude --plugin-dir`)
+- The `entire` CLI with the stream plugin (`entire plugin install stream`), new enough to have `entire stream attach`
+- Claude Code with plugin module support
 
-## Usage
+## Install
 
-Load the plugin locally:
+```
+/plugin install entire-stream --marketplace entireio/entire-stream
+```
+
+Or from a shell:
+
+```sh
+claude plugin marketplace add entireio/entire-stream
+claude plugin install entire-stream@entire-stream
+```
+
+For development, load it from a checkout instead:
 
 ```sh
 claude --plugin-dir /path/to/entire-stream/plugins/claude-code
 ```
 
+If Claude Code cannot find `entire` on its `PATH` (common in the desktop app), set the plugin's **Entire binary** option in `/config` to the full path of `entire`.
+
+## Usage
+
 Inside a Claude Code session (after at least one message has been written to the session transcript):
 
-- `/entire stream` — start streaming the current session live to Entire and print the live link (`● streaming` appears in the status line)
-- `/entire stream status` — show the current streaming status and live link
+- `/entire stream` — start streaming the current session live to Entire (`● streaming` appears in the status line). Teammates see the whole conversation so far, then each new message live; secrets are redacted.
+- `/entire stream status` — show whether this session is streaming
 - `/entire stream off` — stop streaming (the session remains resumable)
+
+`/entire stream` also works while Claude is mid-turn. If the stream takes more than a few seconds to start, the command returns and the stream keeps starting in the background; `/entire stream status` shows when it is live.
 
 ### Lifecycle
 
 - Streaming is opt-in per session and passive (nothing prompts or controls Claude).
-- The plugin spawns `entire stream attach claude:<session-id>` via `$.process.spawn`, so Claude Code owns the child process and stops it automatically on `/entire stream off`, module reload, or exit.
-- `/clear` stops streaming.
-- `/resume` stops the previous session's stream and automatically attaches to the resumed session on its next turn.
+- The plugin spawns `entire stream attach claude:<session-id>` via `$.process.spawn`, so Claude Code owns the child process and stops it on `/entire stream off`, session end, module reload, or exit.
+- `/clear` and `/resume` stop streaming: each ends the session you opted in for. Run `/entire stream` again to stream the new one.
 
 ## Validation & Tests
 

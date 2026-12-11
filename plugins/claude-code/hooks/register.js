@@ -1,19 +1,27 @@
 // Entire live-streaming plugin module for Claude Code.
 //
 // Commands:
-//   /entire stream        — attach `entire stream attach claude:<id>` to this session
-//   /entire stream off    — stop streaming (session remains resumable)
-//   /entire stream status — show whether this session is streaming and its link
+//   /entire stream        — run `entire stream attach claude:<id>` for this session
+//   /entire stream off    — stop streaming (the session remains resumable)
+//   /entire stream status — say whether this session is streaming
 //
 // Lifecycle:
-//   - Uses $.process.spawn so Claude Code owns the child process and terminates
-//     it automatically on /entire stream off, module reload, or session exit.
-//   - On /clear (reason === "clear") or exit, streaming stops.
-//   - On /resume (reason === "resume"), the previous stream stops and the
-//     resumed session re-attaches automatically on its next turn.
+//   - Streaming is per session and only ever starts on /entire stream: it
+//     sends the whole conversation so far, then follows it live.
+//   - $.process.spawn ties the child to this module: /entire stream off,
+//     session end, a module reload or exit stops it.
+//   - /clear and /resume end the session the person opted in for, so both
+//     stop streaming; the next session streams only after /entire stream.
+//   - State is kept per session id, so a module instance that serves more
+//     than one session never mixes their streams.
 
 const MAX_OUTPUT_CHARS = 64 * 1024;
+const START_TIMEOUT_MS = 10_000;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
+// The line `entire stream` prints once a session's stream has started.
+const LIVE_RE = /(^|\n)entire stream: live: /;
+const STATUS_STREAMING = "● streaming";
+const STATUS_STARTING = "● streaming (starting)";
 
 function isValidSessionId(id) {
   return typeof id === "string" && id.length > 0 && id.length <= 128 && SESSION_ID_RE.test(id);
@@ -24,249 +32,195 @@ function appendBounded(buf, chunk) {
   return (buf + chunk).slice(0, MAX_OUTPUT_CHARS);
 }
 
-function extractLink(text) {
-  const match = text.match(/entire stream:\s*live:\s*([^\r\n]+)\r?\n/);
-  if (!match) return null;
-  const line = match[1].trim();
-  const urlMatch = line.match(/https?:\/\/\S+/);
-  return urlMatch ? urlMatch[0] : line;
+function lastLines(text, n) {
+  return text.trim().split(/\r?\n/).slice(-n).join("\n");
 }
 
-function formatStartError(output, code) {
+function formatStartError(output, outcome, bin) {
   const msg = output.trim();
-  if (msg.includes("no such Claude session")) {
-    return "Waiting for the first message in this session — send a message first, then run `/entire stream` again.";
+  if (outcome.error) {
+    return `Could not run \`${bin}\`: ${outcome.error}. Set the path to the \`entire\` binary in /config (entire-stream: Entire binary).`;
   }
-  return `Could not start streaming: ${msg || `exited with code ${code ?? "unknown"}`}`;
+  if (msg.includes("no such Claude session")) {
+    return "Waiting for the first message in this session: send a message first, then run `/entire stream` again.";
+  }
+  if (msg.includes('unknown command "attach"')) {
+    return "Your Entire stream plugin is too old for `/entire stream`: run `entire plugin upgrade stream`.";
+  }
+  if (/^Usage:\s*\n\s*entire \[flags\]/.test(msg)) {
+    return "The Entire stream plugin is not installed: run `entire plugin install stream`.";
+  }
+  if (msg.includes("is already being streamed")) {
+    return "This session is already being streamed by another run (for example `entire stream claude`).";
+  }
+  const detail = lastLines(msg, 5) || `exited with code ${outcome.code ?? "unknown"}`;
+  return `Could not start streaming:\n${detail}`;
 }
 
-export function register(on) {
-  let activeProc = null;
-  let activeSessionId = null;
-  let activeLink = null;
-  let starting = false;
-  let resumeStreaming = false;
-  let lastEndedSessionId = null;
+// The engine follows $ only into top-level functions, so the per-module
+// state (the binary and the sessions) is passed in as ctx.
+function startStream($, ctx, id) {
+  const proc = $.process.spawn({ argv: [ctx.bin, "stream", "attach", `claude:${id}`] });
+  let settle;
+  const entry = {
+    proc,
+    live: false,
+    stopped: false,
+    output: "",
+    ready: new Promise((resolve) => {
+      settle = resolve;
+    }),
+  };
+  ctx.sessions.set(id, entry);
 
-  async function stopActiveProc() {
-    const proc = activeProc;
-    activeProc = null;
-    activeSessionId = null;
-    activeLink = null;
-    if (!proc) return false;
+  // One loop reads the child for its whole life: it marks the stream live
+  // when `entire stream` says so, and cleans up however the child ends.
+  void (async () => {
+    let outcome = {};
     try {
-      await proc.return();
-    } catch {
-      // Child may have already exited.
+      while (true) {
+        const step = await proc.next();
+        if (step.done) {
+          outcome = { code: step.value?.code };
+          break;
+        }
+        if (!entry.live) {
+          entry.output = appendBounded(entry.output, step.value?.text || "");
+          if (LIVE_RE.test(entry.output)) {
+            entry.live = true;
+            if (ctx.sessions.get(id) === entry) $.ui.status(STATUS_STREAMING);
+            settle({ live: true });
+          }
+        }
+      }
+    } catch (err) {
+      outcome = { error: err?.message || String(err) };
+    } finally {
+      if (ctx.sessions.get(id) === entry) {
+        ctx.sessions.delete(id);
+        $.ui.status(undefined);
+        if (entry.live && !entry.stopped) {
+          $.ui.log("Entire: streaming this session stopped unexpectedly. Run `/entire stream` to start it again.");
+        }
+      }
+      settle({ live: false, ...outcome });
     }
-    return true;
+  })();
+
+  return entry;
+}
+
+async function stopStream(ctx, id) {
+  const entry = ctx.sessions.get(id);
+  if (!entry) return false;
+  ctx.sessions.delete(id);
+  entry.stopped = true;
+  try {
+    await entry.proc.return();
+  } catch {
+    // The child may have exited already.
   }
+  return true;
+}
+
+async function start($, ctx, id) {
+  const existing = ctx.sessions.get(id);
+  if (existing) {
+    return {
+      text: existing.live
+        ? `Already streaming this session (${id}) to Entire.`
+        : `Already starting to stream this session (${id}).`,
+    };
+  }
+
+  const entry = startStream($, ctx, id);
+  if (!entry.live) $.ui.status(STATUS_STARTING);
+  const timer = new AbortController();
+  const outcome = await Promise.race([
+    entry.ready,
+    $.clock.sleep(START_TIMEOUT_MS, { signal: timer.signal }).then(
+      () => ({ timeout: true }),
+      () => ({ timeout: true }),
+    ),
+  ]);
+  timer.abort();
+
+  if (outcome.live) {
+    return {
+      text:
+        `Streaming this session (${id}) to Entire: teammates can follow it live, ` +
+        "starting with the conversation so far (secrets redacted). " +
+        "Run `/entire stream off` to stop.",
+    };
+  }
+  if (outcome.timeout) {
+    return {
+      text: "Still starting to stream this session. Run `/entire stream status` to check, or `/entire stream off` to cancel.",
+    };
+  }
+  if (entry.stopped) {
+    return { text: "Streaming cancelled before it finished starting." };
+  }
+  return { text: formatStartError(entry.output, outcome, ctx.bin) };
+}
+
+
+export function register(on, options) {
+  const ctx = {
+    bin: String(options?.entireBinary ?? "").trim() || "entire",
+    // session id -> { proc, live, stopped, output, ready }
+    sessions: new Map(),
+  };
+
 
   on("session.start", async ($, e, next) => {
     await $.command.register({
       name: "entire",
-      description: "Control Entire live streaming (stream | stream off | stream status)",
+      description: "Stream this session live to Entire (stream | stream off | stream status)",
       argumentHint: "stream [off|status]",
+      immediate: true,
     });
     return next(e);
   });
 
   on("command.run", { command: "entire" }, async ($, e) => {
-    const arg = String(e.args || "").trim().toLowerCase();
+    const arg = String(e.args || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const id = await $.session.id();
+    if (!isValidSessionId(id)) {
+      return { text: "Could not determine a valid Claude session ID." };
+    }
 
     if (arg === "stream off" || arg === "off") {
-      const wasPending = resumeStreaming;
-      resumeStreaming = false;
-      lastEndedSessionId = null;
-      const stopped = await stopActiveProc();
-      $.ui.status(undefined);
-      if (!stopped && !wasPending) {
-        return { text: "This session is not currently streaming." };
+      if (!(await stopStream(ctx, id))) {
+        return { text: "This session is not streaming." };
       }
+      $.ui.status(undefined);
       return { text: "Stopped streaming this session to Entire (the session remains resumable)." };
     }
 
     if (arg === "stream status" || arg === "status") {
-      if (activeProc) {
-        return {
-          text: `Streaming session ${activeSessionId}: ${activeLink || "(connecting...)"}`,
-        };
-      }
-      if (resumeStreaming) {
-        return { text: "Streaming will resume automatically on the next turn in this session." };
-      }
-      return { text: "Not streaming. Run `/entire stream` to start." };
+      const entry = ctx.sessions.get(id);
+      if (!entry) return { text: "Not streaming. Run `/entire stream` to start." };
+      return {
+        text: entry.live
+          ? `Streaming this session (${id}) to Entire.`
+          : `Starting to stream this session (${id}).`,
+      };
     }
 
     if (arg === "" || arg === "stream") {
-      if (activeProc || starting) {
-        return {
-          text: `Already streaming this session: ${activeLink || activeSessionId || "(starting...)"}`,
-        };
-      }
-      starting = true;
-      resumeStreaming = false;
-      lastEndedSessionId = null;
-
-      let id;
-      try {
-        id = await $.session.id();
-      } finally {
-        starting = false;
-      }
-      if (activeProc) {
-        return {
-          text: `Already streaming this session: ${activeLink || activeSessionId}`,
-        };
-      }
-      if (!isValidSessionId(id)) {
-        return { text: "Could not determine a valid Claude session ID." };
-      }
-
-      const proc = $.process.spawn({ argv: ["entire", "stream", "attach", `claude:${id}`] });
-      activeProc = proc;
-      activeSessionId = id;
-      activeLink = null;
-      let output = "";
-      let link = null;
-
-      try {
-        while (activeProc === proc) {
-          const step = await proc.next();
-          if (activeProc !== proc) {
-            return { text: "Streaming cancelled before it finished starting." };
-          }
-          if (step.done) {
-            activeProc = null;
-            activeSessionId = null;
-            activeLink = null;
-            return { text: formatStartError(output, step.value?.code) };
-          }
-          output = appendBounded(output, step.value?.text || "");
-          link = extractLink(output);
-          if (link) {
-            break;
-          }
-        }
-      } catch (err) {
-        if (activeProc === proc) {
-          activeProc = null;
-          activeSessionId = null;
-          activeLink = null;
-        }
-        try {
-          await proc.return();
-        } catch {
-          // ignore
-        }
-        return { text: `Could not start streaming: ${err?.message || String(err)}` };
-      }
-
-      if (activeProc !== proc) {
-        return { text: "Streaming cancelled before it finished starting." };
-      }
-      activeLink = link;
-      $.ui.status("● streaming");
-
-      void (async () => {
-        try {
-          while (activeProc === proc) {
-            const step = await proc.next();
-            if (step.done) break;
-          }
-        } catch {
-          // ignore
-        } finally {
-          if (activeProc === proc) {
-            activeProc = null;
-            activeSessionId = null;
-            activeLink = null;
-            if (!resumeStreaming) {
-              $.ui.status(undefined);
-            }
-          }
-        }
-      })();
-
-      return {
-        text: `Streaming to Entire: ${link}\nRun \`/entire stream off\` to stop.`,
-      };
+      return start($, ctx, id);
     }
 
     return { text: "Usage: `/entire stream`, `/entire stream off`, or `/entire stream status`" };
   });
 
-  on("turn.start", async ($, e, next) => {
-    if (resumeStreaming && !activeProc) {
-      const id = await $.session.id();
-      if (resumeStreaming && !activeProc && isValidSessionId(id) && id !== lastEndedSessionId) {
-        const proc = $.process.spawn({ argv: ["entire", "stream", "attach", `claude:${id}`] });
-        activeProc = proc;
-        activeSessionId = id;
-        activeLink = null;
-        $.ui.status("● streaming (resuming)");
-
-        void (async () => {
-          let output = "";
-          let exitCode;
-          try {
-            while (activeProc === proc) {
-              const step = await proc.next();
-              if (step.done) {
-                exitCode = step.value?.code;
-                break;
-              }
-              if (!activeLink) {
-                output = appendBounded(output, step.value?.text || "");
-                const link = extractLink(output);
-                if (link && activeProc === proc) {
-                  activeLink = link;
-                  resumeStreaming = false;
-                  lastEndedSessionId = null;
-                  $.ui.status("● streaming");
-                }
-              }
-            }
-          } catch {
-            // ignore
-          } finally {
-            if (activeProc === proc) {
-              const linked = Boolean(activeLink);
-              activeProc = null;
-              activeSessionId = null;
-              activeLink = null;
-              if (!linked && output.includes("no such Claude session")) {
-                // Transcript not on disk yet; keep resumeStreaming true to retry next turn.
-                $.ui.status("● streaming (resuming)");
-              } else {
-                if (!linked) {
-                  resumeStreaming = false;
-                  lastEndedSessionId = null;
-                  $.ui.log(formatStartError(output, exitCode));
-                }
-                if (!resumeStreaming) {
-                  $.ui.status(undefined);
-                }
-              }
-            }
-          }
-        })();
-      }
-    }
-    return next(e);
-  });
-
   on("session.end", async ($, e, next) => {
-    const wasStreaming = Boolean(activeProc);
-    await stopActiveProc();
-    if (wasStreaming && e?.reason === "resume") {
-      resumeStreaming = true;
-      lastEndedSessionId = e?.sessionId || null;
-      $.ui.status("● streaming (resuming)");
-    } else {
-      resumeStreaming = false;
-      lastEndedSessionId = null;
+    if (await stopStream(ctx, e?.sessionId)) {
       $.ui.status(undefined);
+      if (e?.reason === "clear" || e?.reason === "resume") {
+        $.ui.log("Entire: stopped streaming the previous session. Run `/entire stream` to stream this one.");
+      }
     }
     return next(e);
   });

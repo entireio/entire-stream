@@ -74,13 +74,7 @@ one is placed on purpose.
 
 ### Optional agent plugins: `plugins/claude-code`
 
-`plugins/claude-code/` is an optional, user-loaded Claude Code plugin module
-(`claude --plugin-dir plugins/claude-code`) that adds `/entire stream`,
-`/entire stream off`, and `/entire stream status` slash commands. It is a thin
-trigger over `entire stream attach claude:<id>` via Claude Code's in-process
-`$.process.spawn` API: it writes nothing to Claude's settings, installs no
-hooks automatically, and leaves all transcript reading and streaming in the
-Go layers above.
+`plugins/claude-code/` is an optional Claude Code plugin module (installed from this repository's marketplace, or loaded with `claude --plugin-dir plugins/claude-code`) that adds `/entire stream`, `/entire stream off`, and `/entire stream status` slash commands. It is a thin trigger over `entire stream attach claude:<id>` via Claude Code's in-process `$.process.spawn` API: it writes nothing to Claude's settings, does nothing until a command runs, and leaves all transcript reading and streaming in the Go layers above.
 
 ### Protocol: `livestream`
 
