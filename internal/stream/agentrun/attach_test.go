@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -50,8 +51,12 @@ func TestDetachAttachLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DetachAttach(ok): %v", err)
 		}
-		if !strings.Contains(out, "entire stream: live: session test-1 (Claude)") || !strings.Contains(out, "to stop: kill ") {
-			t.Fatalf("stdout = %q", out)
+		wantStop := "to stop: kill "
+		if runtime.GOOS == "windows" {
+			wantStop = "to stop: taskkill /PID "
+		}
+		if !strings.Contains(out, "entire stream: live: session test-1 (Claude)") || !strings.Contains(out, wantStop) {
+			t.Fatalf("stdout = %q, want live link and %q", out, wantStop)
 		}
 	})
 

@@ -39,7 +39,8 @@ streams.
   `internal/selfupdate` (temporary, for testers: a released build starts
   `entire plugin upgrade stream` in the background, at most hourly).
 - `internal/agentguide`: the guide for coding agents (check live sessions
-  before editing) and `init-agents`' writing of it: `.entire/stream-guide.md`
+  before editing, and run `entire stream attach --detach` when asked by the
+  user in chat) and `init-agents`' writing of it: `.entire/stream-guide.md`
   and its own block in the repo's `AGENTS.md` and `CLAUDE.md`, and with
   `--pi` a Pi extension (`.pi/extensions/entire-stream.ts`) that runs the
   check before Pi's edits, on the user's command only. It is entire stream's own, apart from brain's and
