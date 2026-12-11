@@ -231,12 +231,11 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     `.zip` on Windows (that is the CLI's code, not verified here).
 
 - **19. Viewers.** _(Dependencies, release and cleanup)_ What: commit the v2 viewer's fixes (one multiplexed
-    connection instead of one per session; subagent ids sent with plain `:`),
-    give it per-session URLs so `entire stream` can print a deep link, and have
-    entire.io's production viewer render live sessions. Why: the v2 fixes are
-    uncommitted in `web-viewer-v2`, the live link today is the API's event
-    stream URL, and production has no live view yet. Where: `web-viewer-v2`,
-    then `stream/agentrun` (`liveLink`), and entire.io.
+    connection instead of one per session; subagent ids sent with plain `:`)
+    and finish production viewer polish. (`stream/agentrun`'s `liveLink` now
+    prints `<web>/<forge>/<owner>/<repo>/live/<id>` when the web origin and
+    repo path are known, falling back to the API's event stream URL.) Where:
+    `web-viewer-v2` and entire.io.
 
 - **17. Server: the live-to-stored handover** _(Dependencies, release and cleanup)_ (for entire-api's owners).
     Done: the ingest and viewer routes (`soph/live-session-stream`,
