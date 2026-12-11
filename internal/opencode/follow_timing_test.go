@@ -76,7 +76,9 @@ func (c *manualClock) Ticker(d time.Duration) (<-chan time.Time, func()) {
 }
 
 // Advance moves time on by d and fires the timers due.
-func (c *manualClock) Advance(d time.Duration) {
+func (c *manualClock) Advance(d time.Duration) { c.advance(d) }
+
+func (c *manualClock) advance(d time.Duration) (fired []chan time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
@@ -85,6 +87,29 @@ func (c *manualClock) Advance(d time.Duration) {
 			return false
 		}
 		tm.c <- c.now
+		fired = append(fired, tm.c)
+		return true
+	})
+	return fired
+}
+
+// Fire fires the timers due now (Advance(0)), failing if there is none,
+// and returns once Follow took them. A Tick sent after Fire is then taken
+// only once the look the timer started is done: without the wait, Follow
+// may take the tick first (both ready, its select picks either), and asks
+// for no timer then, its look still pending.
+func (c *manualClock) Fire(t *testing.T) {
+	t.Helper()
+	fired := c.advance(0)
+	if len(fired) == 0 {
+		t.Fatal("no timer was due")
+	}
+	waitFor(t, "Follow to take its timer", func() bool {
+		for _, ch := range fired {
+			if len(ch) > 0 {
+				return false
+			}
+		}
 		return true
 	})
 }
@@ -380,9 +405,9 @@ func TestFollowTimingPollAndActive(t *testing.T) {
 	// the database is as the last run left it.
 	for at := active; at <= active+2*poll; at += poll {
 		to(at)
-		m.clk.Tick(t) // also: the look before is done
+		m.clk.Tick(t) // also: the look before is done (Fire)
 		m.clk.Armed(t)
-		m.clk.Advance(0)
+		m.clk.Fire(t)
 	}
 	to(active + 3*poll)
 	m.clk.Tick(t)
@@ -457,7 +482,7 @@ func TestFollowTimingConfirmsOnce(t *testing.T) {
 		m.clk.Advance(active)
 		m.clk.Tick(t)
 		m.clk.Armed(t)
-		m.clk.Advance(0)
+		m.clk.Fire(t)
 	}
 	m.clk.Tick(t)
 	if got := o.runs(); got != 2 {
