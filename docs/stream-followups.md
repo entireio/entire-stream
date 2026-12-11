@@ -15,14 +15,16 @@ Content the stream must not send, or a stream that silently sends nothing.
 
 - **118. Attached sessions do not auto-close (`entire stream attach`).** _(Command shape)_
    What: end or close an attached stream once the agent session is gone (or
-   after an idle timeout), instead of running until the user sends Ctrl-C /
-   `kill <pid>` / `taskkill /PID <pid>`. Why: `agentrun.Attach` passes
-   `end == nil` because it does not own the agent process, so a `--detach`
-   worker keeps holding the session lock and never sends `session.close`
-   until explicitly stopped (while agent plugins like Claude Code's
-   `$.process.spawn` own and terminate the child on `session.end`). Where:
-   `internal/stream/agentrun` (`Attach`, `DetachAttach`), e.g. an optional
-   idle timeout or explicit `entire stream stop` / agent-plugin lifecycle.
+   after an idle timeout), instead of leaving the stream unclosed on the
+   server. Why: `agentrun.Attach` passes `end == nil` because it does not own
+   the agent process, so Ctrl-C / `SIGTERM` stops following without sending
+   `session.close`. A `--detach` worker also keeps holding the session lock
+   until explicitly stopped (`kill <pid>` / `taskkill /PID <pid>`). Agent
+   plugins like Claude Code's `$.process.spawn` terminate the worker process
+   on `session.end` (so no worker leaks), but because that stops via `SIGTERM`
+   the server still never receives `session.close`. Where:
+   `internal/stream/agentrun` (`Attach`, `DetachAttach`) and
+   `plugins/claude-code` (e.g. a dedicated close path or idle timeout).
 
 - **119. Contract tests for agent session-ID environment variables.** _(Agent contracts)_
    What: verify in the nightly agent contract tests that real Codex,
