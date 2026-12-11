@@ -184,19 +184,48 @@ exec sleep 30
   await hooks.dispose();
 });
 
-test("entire_stream tool starts, checks status, and stops in-process", async (t) => {
+test("entire_stream tool requires confirmation and works in-process", async (t) => {
   const env = withFakeEntire(t, LIVE_SCRIPT);
   const hooks = await EntireStreamPlugin({ directory: env.dir });
 
-  const startMsg = await hooks.tool.entire_stream.execute({ action: "start" }, { sessionID: "ses_t1" });
+  // Missing context.ask must refuse rather than starting silently.
+  const noAskMsg = await hooks.tool.entire_stream.execute({ action: "start" }, { sessionID: "ses_t1" });
+  assert.match(noAskMsg, /without explicit user confirmation/);
+
+  // Rejected confirmation must cancel without starting.
+  const deniedMsg = await hooks.tool.entire_stream.execute(
+    { action: "start" },
+    {
+      sessionID: "ses_t1",
+      ask: async () => {
+        throw new Error("rejected");
+      },
+    },
+  );
+  assert.match(deniedMsg, /Cancelled by user/);
+
+  const asked = [];
+  const allowAsk = async (req) => {
+    asked.push(req);
+  };
+
+  const startMsg = await hooks.tool.entire_stream.execute({ action: "start" }, { sessionID: "ses_t1", ask: allowAsk });
   assert.match(startMsg, /Streaming to Entire/);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].permission, "entire_stream");
+  assert.deepEqual(asked[0].patterns, ["start"]);
+  assert.deepEqual(asked[0].always, []);
 
-  const statusMsg = await hooks.tool.entire_stream.execute({ action: "status" }, { sessionID: "ses_t1" });
+  // status does not prompt.
+  const statusMsg = await hooks.tool.entire_stream.execute({ action: "status" }, { sessionID: "ses_t1", ask: allowAsk });
   assert.match(statusMsg, /Streaming session ses_t1/);
+  assert.equal(asked.length, 1);
 
-  const stopMsg = await hooks.tool.entire_stream.execute({ action: "stop" }, { sessionID: "ses_t1" });
+  const stopMsg = await hooks.tool.entire_stream.execute({ action: "stop" }, { sessionID: "ses_t1", ask: allowAsk });
   assert.match(stopMsg, /Stopped streaming/);
+  assert.equal(asked.length, 2);
+  assert.deepEqual(asked[1].patterns, ["stop"]);
 
-  const badMsg = await hooks.tool.entire_stream.execute({ action: "bogus" }, { sessionID: "ses_t1" });
+  const badMsg = await hooks.tool.entire_stream.execute({ action: "bogus" }, { sessionID: "ses_t1", ask: allowAsk });
   assert.match(badMsg, /Expected action/);
 });
