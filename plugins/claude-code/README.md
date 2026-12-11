@@ -17,8 +17,8 @@ claude --plugin-dir /path/to/entire-stream/plugins/claude-code
 
 Inside a Claude Code session (after at least one message has been written to the session transcript):
 
-- `/entire stream` — start streaming the current session live to Entire and print the viewer URL (`● streaming` appears in the status line)
-- `/entire stream status` — show the current streaming status and viewer URL
+- `/entire stream` — start streaming the current session live to Entire and print the live link (`● streaming` appears in the status line)
+- `/entire stream status` — show the current streaming status and live link
 - `/entire stream off` — stop streaming (the session remains resumable)
 
 ### Lifecycle

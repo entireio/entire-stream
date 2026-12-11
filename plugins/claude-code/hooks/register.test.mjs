@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { register } from "./register.js";
+
+const hooksDir = path.dirname(fileURLToPath(import.meta.url));
+const pluginRoot = path.resolve(hooksDir, "..");
 
 function createFakeProc(chunks, exitCode = 0) {
   const queue = chunks.map((text) => ({ stream: "stderr", text }));
@@ -213,4 +219,63 @@ test("cancels cleanly if /entire stream off runs while startup is still waiting"
 
   const startRes = await startPromise;
   assert.match(startRes.text, /cancelled/i);
+});
+
+test("clears status and state when the attach child exits unexpectedly", async () => {
+  const proc = createFakeProc([
+    "entire stream: live: session s1 at https://entire.com/gh/entireio/entire-stream/live/s1\n",
+  ]);
+  const h = setupHarness({ sessionId: "s1", onSpawn: () => proc });
+
+  await h.runCommand("stream");
+  assert.equal(h.statuses.at(-1), "● streaming");
+
+  proc.finish(1);
+  // Let the background drain loop observe EOF and run its finally block.
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(h.statuses.at(-1), undefined);
+  const statusRes = await h.runCommand("stream status");
+  assert.match(statusRes.text, /Not streaming/);
+});
+
+test("clears status and state when resume auto-attach fails", async () => {
+  const first = createFakeProc([
+    "entire stream: live: session s1 at https://entire.com/gh/entireio/entire-stream/live/s1\n",
+  ]);
+  const failedResume = createFakeProc(["entire stream: attach failed\n"], 1);
+  failedResume.finish(1);
+
+  let idx = 0;
+  const procs = [first, failedResume];
+  const h = setupHarness({ sessionId: "s1", onSpawn: () => procs[idx++] });
+
+  await h.runCommand("stream");
+  await h.runEnd("resume", "s1");
+
+  h.setSessionId("s2");
+  await h.runTurnStart();
+  assert.equal(h.spawned.length, 2);
+
+  // Let the background drain loop observe the immediate failure exit.
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(h.statuses.at(-1), undefined);
+  const statusRes = await h.runCommand("stream status");
+  assert.match(statusRes.text, /Not streaming/);
+});
+
+test("plugin manifest and hooks.json wire up register.js", async () => {
+  const manifest = JSON.parse(
+    readFileSync(path.join(pluginRoot, ".claude-plugin", "plugin.json"), "utf8"),
+  );
+  assert.equal(manifest.name, "entire-stream");
+  assert.ok(manifest.version);
+
+  const hooks = JSON.parse(readFileSync(path.join(hooksDir, "hooks.json"), "utf8"));
+  assert.ok(Array.isArray(hooks.modules) && hooks.modules.includes("./register.js"));
+  for (const rel of hooks.modules) {
+    const mod = await import(path.join(hooksDir, rel));
+    assert.equal(typeof mod.register, "function");
+  }
 });
