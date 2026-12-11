@@ -458,10 +458,11 @@ func TestContractSubagent(t *testing.T) {
 		if f.err == nil && len(f.calls) == 1 {
 			var data []byte
 			if data, f.err = export(ctx, cfg, f.calls[0].child); f.err == nil {
-				f.parent = exportParent(data)
 				var lines [][]byte
-				if lines, f.err = transcript.OpenCodeSnapshotLines(data); f.err == nil {
-					f.unfinished = unfinished(lines)
+				if f.parent, f.err = exportParent(data); f.err == nil {
+					if lines, f.err = transcript.OpenCodeSnapshotLines(data); f.err == nil {
+						f.unfinished = unfinished(lines)
+					}
 				}
 			}
 		}
@@ -571,7 +572,9 @@ func rootLaunches(ctx context.Context, cfg Config) (string, []launch, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		if exportParent(data) != "" {
+		if p, err := exportParent(data); err != nil {
+			return "", nil, err
+		} else if p != "" {
 			continue
 		}
 		lines, err := transcript.OpenCodeSnapshotLines(data)

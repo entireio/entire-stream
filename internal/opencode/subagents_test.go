@@ -105,7 +105,9 @@ func TestUnfinished(t *testing.T) {
 		{"reply completed", exportOf(testID, "", true, `{"id":"prt_t","type":"text","text":"hi"}`), false},
 		{"a tool running in a completed reply", exportOf(testID, "", true, bash("running")), true},
 		{"tools done", exportOf(testID, "", true, bash("completed")), false},
-		{"empty", `{"info":{"id":"` + testID + `"},"messages":[]}`, false},
+		// No message yet (a background call done before the subagent
+		// wrote one): its work is still to come.
+		{"empty", `{"info":{"id":"` + testID + `"},"messages":[]}`, true},
 	} {
 		if got := unfinished(snapshotLines(t, tt.export)); got != tt.want {
 			t.Errorf("%s: unfinished = %v, want %v", tt.name, got, tt.want)
@@ -119,10 +121,16 @@ func TestExportParent(t *testing.T) {
 		{exportOf(testChild, testID, false), testID},
 		{exportV2Of(testChild, testID, "ses_g1", "running"), testID},
 		{exportOf(testChild, "", false), ""},
-		{"not json", ""},
 	} {
-		if got := exportParent([]byte(tt.export)); got != tt.want {
-			t.Errorf("exportParent(%.60s…) = %q, want %q", tt.export, got, tt.want)
+		if got, err := exportParent([]byte(tt.export)); err != nil || got != tt.want {
+			t.Errorf("exportParent(%.60s…) = %q, %v; want %q", tt.export, got, err, tt.want)
+		}
+	}
+	// One it can't read is an error, never "no parent" (which refuses the
+	// subagent for good).
+	for _, bad := range []string{"not json", exportOf(testChild, testID, false)[:40], ""} {
+		if got, err := exportParent([]byte(bad)); err == nil {
+			t.Errorf("exportParent(%q) = %q, no error", bad, got)
 		}
 	}
 }

@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/entireio/entire-stream/internal/sessionsource"
@@ -24,6 +25,12 @@ const (
 	// maxTaskRunes caps a subagent's task taken from its description or
 	// prompt.
 	maxTaskRunes = 200
+	// formatSubagents is the stream format's tag (Transcript.FormatTag) of
+	// an OpenCode session whose task calls insert subagent.spawned events
+	// (Transcript.Subagents). A stream recorded before (no tag) starts
+	// again once from seq 1: resumed, its later events would otherwise be
+	// renumbered.
+	formatSubagents = "opencode/2"
 )
 
 // launch is a task call that names a subagent session.
@@ -78,7 +85,8 @@ func launches(lines [][]byte) []launch {
 }
 
 // unfinished is whether a session's normalized snapshots show work not
-// done: a tool part pending or running, or a last message that is the
+// done: no message yet (a background call done before its subagent wrote
+// one), a tool part pending or running, or a last message that is the
 // user's (no reply yet) or an assistant's not completed. OpenCode 2's
 // export of a subagent's result normalizes to a user message too: a
 // session whose last message is one counts as unfinished, until its reply
@@ -97,22 +105,23 @@ func unfinished(lines [][]byte) bool {
 			}
 		}
 	}
-	return last == "user" || last == "assistant" && !completed
+	return last == "" || last == "user" || last == "assistant" && !completed
 }
 
 // exportParent is the session an export names as its parent
-// (info.parentID, in OpenCode 1 and 2 exports alike); "" for none or an
-// export it can't read.
-func exportParent(export []byte) string {
+// (info.parentID, in OpenCode 1 and 2 exports alike); "" for none. An
+// export it can't read (cut short, or stray output) is an error: it says
+// nothing of the parent, and is tried again as a failed export is.
+func exportParent(export []byte) (string, error) {
 	var e struct {
 		Info struct {
 			ParentID string `json:"parentID"`
 		} `json:"info"`
 	}
-	if json.Unmarshal(export, &e) != nil {
-		return ""
+	if err := json.Unmarshal(export, &e); err != nil {
+		return "", fmt.Errorf("read the export: %w", err)
 	}
-	return e.Info.ParentID
+	return e.Info.ParentID, nil
 }
 
 // childStreamID is the stream ID of root session root's subagent child;

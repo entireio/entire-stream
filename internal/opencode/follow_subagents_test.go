@@ -155,8 +155,8 @@ func TestFollowStreamsARunningSubagent(t *testing.T) {
 			end, done := startFollow(t, o, testID, st)
 			waitFor(t, "the subagent's stream", func() bool { _, ok := st.transcript(childStream(testChild)); return ok })
 			tr, _ := st.transcript(childStream(testChild))
-			if tr.ParentSessionID != testID || tr.Subagents == nil || tr.Subagents.ChildSessionID(grandChild) != childStream(grandChild) {
-				t.Errorf("subagent transcript: parent %q, naming %v", tr.ParentSessionID, tr.Subagents)
+			if tr.ParentSessionID != testID || tr.Subagents == nil || tr.Subagents.ChildSessionID(grandChild) != childStream(grandChild) || tr.FormatTag != formatSubagents {
+				t.Errorf("subagent transcript: parent %q, naming %v, format %q", tr.ParentSessionID, tr.Subagents, tr.FormatTag)
 			}
 			if root, _ := st.transcript(testID); root.ParentSessionID != "" || root.Subagents == nil {
 				t.Errorf("root transcript: parent %q, naming %v", root.ParentSessionID, root.Subagents)
@@ -278,6 +278,31 @@ func TestFollowRetriesASubagentsFirstExport(t *testing.T) {
 	waitFor(t, "the subagent's stream", func() bool { _, ok := st.transcript(childStream(testChild)); return ok })
 	close(end)
 	finished(t, done)
+}
+
+// A subagent whose first export can't be read (opencode ran, but its
+// output is cut short) is tried again when its launcher is exported again,
+// as a failed one is: it is not refused.
+func TestFollowRetriesASubagentsUnreadableFirstExport(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.exportsAs(t, testID, exportOf(testID, "", false, taskPart("prt_t1", testChild, "running")))
+	full := exportOf(testChild, testID, false)
+	o.exportsAs(t, testChild, full[:len(full)/2])
+	st := &fakeStarter{}
+	end, done := startFollow(t, o, testID, st)
+	waitFor(t, "the failure's report", func() bool { return strings.Contains(o.reports.String(), "Cannot export OpenCode subagent "+testChild) })
+	if _, ok := st.transcript(childStream(testChild)); ok {
+		t.Fatal("a subagent whose export can't be read was started")
+	}
+	o.exportsAs(t, testChild, full)
+	o.touch(t)
+	waitFor(t, "the subagent's stream", func() bool { _, ok := st.transcript(childStream(testChild)); return ok })
+	close(end)
+	finished(t, done)
+	if r := o.reports.String(); strings.Contains(r, refusal(testID, testChild)) {
+		t.Errorf("a subagent whose first export was cut short was refused:\n%s", r)
+	}
 }
 
 // A subagent whose export fails every time it is named is never started:

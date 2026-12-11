@@ -325,7 +325,9 @@ func TestFollowFindsTheNewSession(t *testing.T) {
 				t.Errorf("session calls %q, want it ended and flushed", got)
 			}
 			tr := st.starts[0]
-			if tr.Agent != AgentName || tr.CWD != o.cfg.Repo || tr.RewritesInPlace {
+			// Tagged: a stream an earlier build recorded (no subagent.spawned
+			// events, so numbered otherwise) starts again once from seq 1.
+			if tr.Agent != AgentName || tr.CWD != o.cfg.Repo || tr.RewritesInPlace || tr.FormatTag != formatSubagents {
 				t.Errorf("transcript %+v", tr)
 			}
 			if r := o.reports.String(); strings.Count(r, "Skipping new OpenCode session ses_elsewhere") != 1 {

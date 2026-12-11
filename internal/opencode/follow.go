@@ -407,6 +407,7 @@ func (f *follower) look(force bool) {
 	}
 	f.confirmAll, f.recheck = f.recheck, false
 	f.looks++
+	started := f.clock.Now()
 	if f.busy != nil {
 		f.busy(true)
 		defer f.busy(false) // after the time and fingerprint below
@@ -427,6 +428,32 @@ func (f *follower) look(force bool) {
 		if c := f.children[i]; c.looked != f.looks && due(c, f.clock.Now(), force || changed, f.ending) {
 			f.exportTracked(c)
 		}
+	}
+	if f.ending {
+		f.exportFinished(started.Add(f.cfg.FinalFlush))
+	}
+}
+
+// exportFinished exports once more, on the end's look, each subagent the
+// look did not export (a finished one), so that a change made in it with
+// no new call naming it (the user switched into it, prompted it or
+// reverted in it) is not lost. It exports until deadline (FinalFlush after
+// the look began) and says how many were left.
+func (f *follower) exportFinished(deadline time.Time) {
+	left := 0
+	for i := 0; i < len(f.children); i++ { //nolint:intrange // the list grows as it is walked
+		c := f.children[i]
+		switch {
+		case c.looked == f.looks:
+		case f.ctx.Err() != nil || !f.clock.Now().Before(deadline):
+			left++
+		default:
+			f.exportTracked(c)
+		}
+	}
+	if left > 0 && f.ctx.Err() == nil {
+		f.cfg.Report(fmt.Sprintf("%s %s's %d finished subagents' later changes, if any: the end's %v ran out before they were exported again.",
+			NotStreaming, f.root.id(), left, f.cfg.FinalFlush))
 	}
 }
 
@@ -585,7 +612,8 @@ func (f *follower) adopt(l *tracked, lines [][]byte) {
 // follow starts following subagent child, which launcher l's export names.
 // In order:
 //  1. Within the cap and with an ID entire-api takes, it is exported.
-//  2. Its export must name l as its parent.
+//  2. Its export must name l as its parent (one it can't read fails, as a
+//     failed export does: it is no refusal).
 //  3. Its .parent is written, its log created and its stream started.
 //  4. The export is taken.
 //
@@ -622,7 +650,13 @@ func (f *follower) follow(l *tracked, child string) {
 		}
 		return
 	}
-	if p := exportParent(data); p != l.id() {
+	p, err := exportParent(data)
+	if err != nil {
+		f.unstarted[child] = "its export could not be read"
+		f.reportOnce("Cannot export OpenCode subagent " + child + " (tried again when it is named again): " + err.Error())
+		return
+	}
+	if p != l.id() {
 		f.skip(child, fmt.Sprintf("%s: it names %.40q as its parent, not %s.", f.refusal(child), p, l.id()))
 		return
 	}
@@ -729,6 +763,7 @@ func (f *follower) open(t *tracked) error {
 		Edits:           editNaming(repo, f.s.Dir),
 		ParentSessionID: t.parent,
 		Subagents:       subagentNaming(f.s.ID),
+		FormatTag:       formatSubagents,
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {

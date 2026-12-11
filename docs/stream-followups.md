@@ -1034,6 +1034,18 @@ Missing features, gaps for less common options, and robustness.
     under test. Where: `internal/stream/opencode` (`opencode_test.go`) and
     `internal/opencode/contract_test.go`.
 
+- **129. A finished OpenCode subagent changed between task calls.**
+    _(OpenCode)_ What: stream, during the run, a change to a finished
+    subagent that no new task call names (the user switches into the child
+    session in OpenCode and prompts it, or reverts in it), e.g. by reading
+    which sessions the database change touched (`session list`'s
+    `updated`) and exporting those. Why: a finished subagent is exported
+    again only when a launcher's new call names it, or once more at the
+    end (within the final flush's 5 s); such a change shows only at the
+    end, or not at all past that time. We have not confirmed OpenCode
+    lets a user do this (tests never run real OpenCode). Where: `opencode`
+    (`follow.go`, `look` and `due`; `cli.go`'s session list).
+
 ## Low
 
 Edge cases, checks and tidying.

@@ -684,7 +684,10 @@ names its launcher as `info.parentID`, logged the same way in
 the same `session.open`), and exported on the database's changes only while
 active (a call naming it running, work not done in its own export, or 10 s
 after a change; the first two for at most 5 minutes without a change), then
-once more; at most 256 a session.
+once more, and every one once more on the end's look, within the final
+flush's time; at most 256 a session. The stream format's tag, `opencode/2`:
+a stream recorded before subagents (no `subagent.spawned`) starts again
+once.
 
 **Promises:** only the given session and its subagents (those its and
 their exports name, and those an earlier run followed, from the child

@@ -472,7 +472,8 @@ local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
 bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`;
 a change an agent package makes to what its adapter reads bumps that agent's
-`Transcript.FormatTag` instead (Claude's `claude/2`, Pi's `pi/2`), so only
+`Transcript.FormatTag` instead (Claude's `claude/2`, Pi's `pi/2`,
+OpenCode's `opencode/2`), so only
 that agent's streams start again.
 
 ### Size caps
@@ -1248,15 +1249,16 @@ the stream started as `<root>:agent:<child>`, a child of the launcher's
 stream (a subagent's own subagents too: all flat under the root, each
 `Transcript.Subagents` naming them so). Not an OpenCode ID, a stream ID
 over 128 characters, past 256 subagents a session, or another parent:
-reported once, never followed. A failed first export leaves no file; an
+reported once, never followed. A failed first export (one `opencode`
+printed but that can't be read, cut short say, too) leaves no file; an
 export or start that fails is reported and tried again when its launcher
 names it again, and a failed start can leave `.parent` and the log, from
 which a resume starts it. Each export runs `opencode`, so a subagent is
 exported on the database's changes only while it is active: for 10 s after
 an export that changed it (every 2 s then, as the root), while a call
 naming it is pending or running, or while its own export shows work not
-done (a tool part pending or running, a last message the user's or an
-assistant's not completed). The last two hold for at most 5 minutes with
+done (no message yet, a tool part pending or running, a last message the
+user's or an assistant's not completed). The last two hold for at most 5 minutes with
 nothing changing in it; past that it is exported at most once a minute
 while the database changes. A call naming it not seen before (a new call,
 a reuse through `task_id`, a background call done at launch) makes it
@@ -1267,7 +1269,12 @@ reported, marked (`<child>.export-failed`) and tried again on the next
 change. A subagent whose launching message is undone stays followed. When
 `opencode` exits, the root gets a last export, and so does each subagent
 not exported since it was last active, stuck (however recent its last
-export), or whose last export failed; all close together; the closing line
+export), or whose last export failed; then every other subagent (a
+finished one) gets one more, until 5 s (the final flush's time) after
+that look began, so that a change made in it with no new call naming it
+(the user switched into it and prompted it, say) is not lost; those left
+are reported. During the run such a change waits for the end (follow-up
+129). All close together; the closing line
 counts the subagents, and the closing summary names each subagent whose
 last export failed and each never started because its export or start
 failed (a seeded one's start too). On a resume, the subagents in the child
@@ -1275,7 +1282,10 @@ folder whose `.parent` names the root or one of its subagents are started
 again with that parent (so their `session.open` is the first run's), each
 exported once; one whose `.parent` is unreadable or names another session
 is reported and skipped, and one whose start fails is reported and tried
-again when a launcher names it. `list` shows root sessions only. The log
+again when a launcher names it. The stream format's tag is `opencode/2`
+(the root's and each subagent's task calls insert `subagent.spawned`
+events): a stream recorded before starts again once from seq 1 rather than
+resume with its later events renumbered. `list` shows root sessions only. The log
 is trusted as the session's own (a resumed session's is streamed again
 from its first line), so when git tracks a file in `.entire/tmp/opencode/`
 (one committed to the repository, which may plant a session's log for
