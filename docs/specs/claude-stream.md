@@ -1418,6 +1418,16 @@ An optional Claude Code plugin module registers `/entire` with `/entire stream`,
 - `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) stop streaming and say so: each ends the session the person opted in for, and the next one streams only after `/entire stream`. A stream whose child exits on its own clears the status line and says so.
 - Streams are kept per session id, so a module instance serving more than one session keeps them apart.
 
+#### Pi extension (`internal/agentguide/pi-extension.ts`)
+
+`entire stream init-agents --pi` writes `.pi/extensions/entire-stream.ts`
+(which can also be copied to `~/.pi/agent/extensions/entire-stream.ts` to
+load globally across repos). In addition to the pre-edit overlap check, it
+registers `/entire` (`stream`, `stream off`, `stream status`) on top of
+`entire stream attach pi:<id>`, shows `● streaming` in Pi's status bar,
+stops on `/entire stream off`, session switch (`session_start`), or
+`session_shutdown`, and reports built-in secret redaction.
+
 ### `entire stream list`
 
 `claude.List` (and the other agents' `List`), a table under the header
