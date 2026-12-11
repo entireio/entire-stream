@@ -9,11 +9,18 @@ Adds `/entire stream`, `/entire console`, `/entire off`, and `/entire status` sl
 
 ## Install
 
+From the `entire-skills` marketplace (alongside `entire@entire-skills`):
+
+```sh
+claude plugin marketplace add entireio/skills
+claude plugin install entire-stream@entire-skills
+```
+
+Or directly from this repository:
+
 ```
 /plugin install entire-stream --marketplace entireio/entire-stream
 ```
-
-Or from a shell:
 
 ```sh
 claude plugin marketplace add entireio/entire-stream
