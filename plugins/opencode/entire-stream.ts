@@ -13,6 +13,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 
 const START_TIMEOUT_MS = 10_000;
+const STOP_WAIT_MS = 2_000;
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 
@@ -34,6 +35,7 @@ type PluginConfig = {
 type StreamState = {
 	child: ChildProcess;
 	sessionId: string;
+	live: boolean;
 	link: string | null;
 	stopped: boolean;
 };
@@ -52,12 +54,13 @@ function appendBounded(buf: string, chunk: string): string {
 	return (buf + chunk).slice(0, MAX_OUTPUT_CHARS);
 }
 
-function extractLink(text: string): string | null {
+function parseLiveLine(text: string): { live: true; url: string | null } | null {
 	const match = text.match(/entire stream:\s*live:\s*([^\r\n]+)\r?\n/);
 	if (!match) return null;
 	const line = match[1].trim();
 	const urlMatch = line.match(/https?:\/\/\S+/);
-	return urlMatch ? urlMatch[0] : line;
+	const url = urlMatch && !/\/api\/v\d+\/repos\/[^/\s]+\/stream\/sessions\//.test(urlMatch[0]) ? urlMatch[0] : null;
+	return { live: true, url };
 }
 
 function formatAttachError(output: string, code: number | null): string {
@@ -77,8 +80,9 @@ function formatAttachError(output: string, code: number | null): string {
 	return `Could not start streaming: ${clean(msg.split("\n").pop() || `exited with code ${code ?? "unknown"}`)}`;
 }
 
-export const EntireStreamPlugin = async ({ directory, client }: PluginInput) => {
+const EntireStreamPlugin = async ({ directory, client }: PluginInput) => {
 	const streams = new Map<string, StreamState>();
+	const stopping = new Map<string, Promise<void>>();
 
 	const toast = async (message: string, variant: ToastVariant = "info") => {
 		try {
@@ -88,34 +92,54 @@ export const EntireStreamPlugin = async ({ directory, client }: PluginInput) => 
 		}
 	};
 
-	const stopSession = (sessionId: string): boolean => {
+	const stopSession = (sessionId: string): Promise<boolean> => {
 		const cur = streams.get(sessionId);
-		if (!cur) return false;
+		if (!cur) return Promise.resolve(false);
 		streams.delete(sessionId);
 		cur.stopped = true;
+		const exited =
+			cur.child.exitCode !== null || cur.child.signalCode !== null
+				? Promise.resolve()
+				: new Promise<void>((resolve) => {
+						const done = () => {
+							clearTimeout(t);
+							resolve();
+						};
+						const t = setTimeout(done, STOP_WAIT_MS);
+						cur.child.once("close", done);
+						cur.child.once("error", done);
+					});
 		try {
 			cur.child.kill("SIGTERM");
 		} catch {
 			// Child may have already exited.
 		}
-		return true;
+		const wait = exited.finally(() => {
+			if (stopping.get(sessionId) === wait) stopping.delete(sessionId);
+		});
+		stopping.set(sessionId, wait);
+		return wait.then(() => true);
 	};
 
-	const stopAll = () => {
-		for (const sid of [...streams.keys()]) {
-			stopSession(sid);
-		}
+	const stopAll = async () => {
+		await Promise.all([...streams.keys()].map((sid) => stopSession(sid)));
 	};
 
 	const startSession = async (sessionId: string): Promise<{ message: string; variant: ToastVariant }> => {
 		if (!isValidSessionId(sessionId)) {
 			return { message: "Could not determine a valid OpenCode session ID.", variant: "error" };
 		}
+		const pendingStop = stopping.get(sessionId);
+		if (pendingStop) {
+			await pendingStop;
+		}
 		const existing = streams.get(sessionId);
 		if (existing) {
 			return {
-				message: existing.link
-					? `Already streaming this session: ${existing.link}`
+				message: existing.live
+					? existing.link
+						? `Already streaming this session: ${existing.link}`
+						: `Already streaming session ${sessionId} to Entire.`
 					: `Already starting stream for session ${sessionId}…`,
 				variant: "info",
 			};
@@ -126,17 +150,17 @@ export const EntireStreamPlugin = async ({ directory, client }: PluginInput) => 
 			shell: false,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		const state: StreamState = { child, sessionId, link: null, stopped: false };
+		const state: StreamState = { child, sessionId, live: false, link: null, stopped: false };
 		streams.set(sessionId, state);
 
 		let output = "";
 		let settled = false;
-		let resolveStart!: (res: { ok: true; link: string } | { ok: false; msg: string } | { timeout: true }) => void;
-		const started = new Promise<{ ok: true; link: string } | { ok: false; msg: string } | { timeout: true }>((r) => {
+		let resolveStart!: (res: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => void;
+		const started = new Promise<{ ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }>((r) => {
 			resolveStart = r;
 		});
 
-		const finishStart = (res: { ok: true; link: string } | { ok: false; msg: string } | { timeout: true }) => {
+		const finishStart = (res: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
@@ -148,12 +172,13 @@ export const EntireStreamPlugin = async ({ directory, client }: PluginInput) => 
 		}, START_TIMEOUT_MS);
 
 		const onChunk = (chunk: Buffer | string) => {
-			if (state.link) return;
+			if (state.live) return;
 			output = appendBounded(output, chunk.toString());
-			const link = extractLink(output);
-			if (link && streams.get(sessionId) === state && !state.stopped) {
-				state.link = link;
-				finishStart({ ok: true, link });
+			const parsed = parseLiveLine(output);
+			if (parsed && streams.get(sessionId) === state && !state.stopped) {
+				state.live = true;
+				state.link = parsed.url;
+				finishStart({ ok: true, link: parsed.url });
 			}
 		};
 		child.stdout?.on("data", onChunk);
@@ -183,8 +208,13 @@ export const EntireStreamPlugin = async ({ directory, client }: PluginInput) => 
 					ok: false,
 					msg: state.stopped ? "Streaming cancelled." : formatAttachError(output, code),
 				});
-			} else if (!state.stopped && !state.link) {
-				void toast(formatAttachError(output, code), "error");
+			} else if (!state.stopped) {
+				void toast(
+					state.live
+						? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"}). Run /entire stream to resume.`
+						: formatAttachError(output, code),
+					state.live ? "warning" : "error",
+				);
 			}
 		});
 
@@ -198,7 +228,9 @@ export const EntireStreamPlugin = async ({ directory, client }: PluginInput) => 
 		}
 		if (res.ok) {
 			return {
-				message: `Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): ${res.link}. Run /entire stream off to stop.`,
+				message: res.link
+					? `Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): ${res.link}. Run /entire stream off to stop.`
+					: "Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream off to stop.",
 				variant: "success",
 			};
 		}
@@ -206,9 +238,9 @@ export const EntireStreamPlugin = async ({ directory, client }: PluginInput) => 
 	};
 
 	const handleCommand = async (sessionId: string, rawArgs: string): Promise<{ message: string; variant: ToastVariant }> => {
-		const arg = rawArgs.trim().toLowerCase();
+		const arg = rawArgs.trim().replace(/^["']|["']$/g, "").trim().toLowerCase();
 		if (arg === "stream off" || arg === "off") {
-			if (!stopSession(sessionId)) {
+			if (!(await stopSession(sessionId))) {
 				return { message: "This session is not currently streaming.", variant: "info" };
 			}
 			return {
@@ -222,8 +254,10 @@ export const EntireStreamPlugin = async ({ directory, client }: PluginInput) => 
 				return { message: "Not streaming. Run /entire stream to start.", variant: "info" };
 			}
 			return {
-				message: cur.link
-					? `Streaming session ${cur.sessionId}: ${cur.link}`
+				message: cur.live
+					? cur.link
+						? `Streaming session ${cur.sessionId}: ${cur.link}`
+						: `Streaming session ${cur.sessionId} to Entire.`
 					: `Starting stream for session ${cur.sessionId}…`,
 				variant: "info",
 			};
@@ -253,25 +287,26 @@ export const EntireStreamPlugin = async ({ directory, client }: PluginInput) => 
 			if (input.command !== "entire") return;
 			const { message, variant } = await handleCommand(input.sessionID, input.arguments || "");
 			await toast(message, variant);
-			output.parts = [
-				{
-					type: "text",
-					text: `Reply to the user with this exact message and nothing else (do not run any tools):\n\n${message}`,
-				},
-			];
+			const promptText = `Reply to the user with this exact message and nothing else (do not run any tools):\n\n${message}`;
+			if (output.parts.length > 0 && output.parts[0]?.type === "text") {
+				output.parts[0].text = promptText;
+				output.parts.length = 1;
+			} else {
+				output.parts.splice(0, output.parts.length, { type: "text", text: promptText });
+			}
 		},
 
 		event: async ({ event }: { event: { type?: string; properties?: { info?: { id?: string }; sessionID?: string } } }) => {
 			if (event?.type === "session.deleted") {
 				const sid = event.properties?.info?.id || event.properties?.sessionID;
-				if (sid) stopSession(sid);
+				if (sid) await stopSession(sid);
 			} else if (event?.type === "server.instance.disposed") {
-				stopAll();
+				await stopAll();
 			}
 		},
 
 		dispose: async () => {
-			stopAll();
+			await stopAll();
 		},
 	};
 };

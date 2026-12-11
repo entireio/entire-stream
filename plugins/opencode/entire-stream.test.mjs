@@ -32,7 +32,7 @@ function withFakeEntire(t, script) {
 }
 
 const LIVE_SCRIPT = `
-echo "entire stream: live: session ses_1 at https://entire.com/gh/entireio/entire-stream/live/ses_1 (OpenCode)"
+echo "entire stream: live: session ses_1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_1/events (OpenCode)"
 exec sleep 30
 `;
 
@@ -54,10 +54,10 @@ test("registers /entire command, starts streaming, reports status, and stops cle
   await hooks.config(cfg);
   assert.ok(cfg.command?.entire?.description);
 
-  const out1 = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out1);
-  assert.match(out1.parts[0].text, /https:\/\/entire\.com\/gh\/entireio\/entire-stream\/live\/ses_1/);
+  const out1 = { parts: [{ type: "text", text: "placeholder" }] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: '"stream"' }, out1);
   assert.match(out1.parts[0].text, /built-in secret redaction/);
+  assert.doesNotMatch(out1.parts[0].text, /\/api\/v0\//);
   assert.equal(toasts.at(-1).variant, "success");
 
   // Duplicate start does not spawn a second attach process.
