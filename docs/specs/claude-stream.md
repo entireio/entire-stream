@@ -1247,7 +1247,7 @@ file not read yet may name it), waits for it, on the waits below, never
 refused for it (two rollouts naming each other, or one naming another
 session's subagent, never verify: it never streams, and the end says
 which parent it waited for). A parent dropped, or the subagent itself,
-is refused. A located subagent's file rewritten from its start (its
+is refused, as is a rollout naming no parent, or two that differ. A located subagent's file rewritten from its start (its
 first bytes differ from those read; a read error is no change) is
 verified again; unless it still is, it is stopped, its stream left open,
 said once, the new content never streamed. Its stream checks it too:

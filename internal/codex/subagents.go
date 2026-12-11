@@ -316,6 +316,8 @@ func checkChild(cfg Config, thread, launcher, day, name string) (Rollout, error)
 		return Rollout{}, fmt.Errorf("codex: %w %s: %s names session %q", errChildRefused, thread, printable(path), printable(meta.ID))
 	case !meta.subagent():
 		return Rollout{}, fmt.Errorf("codex: %w %s: %s is not a subagent's", errChildRefused, thread, printable(path))
+	case meta.parent() == "": // malformed: never waited for as another parent
+		return Rollout{}, fmt.Errorf("codex: %w %s: %s names no parent, or two that differ", errChildRefused, thread, printable(path))
 	case meta.parent() != launcher:
 		return Rollout{}, &otherParentError{fmt.Errorf("codex: %w %s: %s was spawned by %q, not %s", errChildRefused, thread, printable(path), printable(meta.parent()), launcher), meta.parent()}
 	}

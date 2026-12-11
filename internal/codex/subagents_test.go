@@ -398,6 +398,10 @@ func TestLocateChildNotYet(t *testing.T) {
 // otherParent is what locateChild says of a subagent of another session.
 const otherParent = "spawned by"
 
+// noParent is what locateChild says of a subagent's rollout naming no
+// parent, or two that differ.
+const noParent = "names no parent"
+
 func TestLocateChildRefuses(t *testing.T) {
 	t.Parallel()
 	thread, parent := threadB, threadA
@@ -411,8 +415,8 @@ func TestLocateChildRefuses(t *testing.T) {
 		{"another session's ID", thread, subagentMeta(threadC, parent), "names session", ""},
 		{"not a subagent", thread, metaLine("/repo", `"source":"exec"`), "not a subagent", ""},
 		{"another parent", thread, subagentMeta(thread, threadC), otherParent, ""},
-		{"a parent in neither field", thread, strings.ReplaceAll(subagentMeta(thread, parent), parent, ""), otherParent, ""},
-		{"the parent fields disagree", thread, strings.Replace(subagentMeta(thread, parent), `"parent_thread_id":"`+parent, `"parent_thread_id":"`+threadC, 1), otherParent, ""},
+		{"a parent in neither field", thread, strings.ReplaceAll(subagentMeta(thread, parent), parent, ""), noParent, ""},
+		{"the parent fields disagree", thread, strings.Replace(subagentMeta(thread, parent), `"parent_thread_id":"`+parent, `"parent_thread_id":"`+threadC, 1), noParent, ""},
 		{"not a rollout", thread, `{"type":"event_msg","payload":{}}` + "\n", "not a Codex rollout", ""},
 	} {
 		cfg := rolloutConfig(t)
@@ -426,6 +430,12 @@ func TestLocateChildRefuses(t *testing.T) {
 		_, err := locateChild(cfg, c.thread, time.Time{}, c.launcher)
 		if !errors.Is(err, errChildRefused) || errors.Is(err, ErrUnknownSession) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want refused (%q)", c.name, err, c.want)
+		}
+		// Only a rollout naming another parent is waited for (as that
+		// parent may verify later); one naming none is malformed.
+		var other *otherParentError
+		if errors.As(err, &other) != (c.want == otherParent) {
+			t.Errorf("%s: %v: another parent's refusal %v, want %v", c.name, err, errors.As(err, &other), c.want == otherParent)
 		}
 	}
 }
