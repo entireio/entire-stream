@@ -452,6 +452,8 @@ func (f *rolloutFollower) fire() (done bool) {
 	started, done := f.start()
 	if started {
 		f.sess.Changed()
+	} else if !done {
+		f.followChildren(false) // once it streamed, its subagents stream on while it can't
 	}
 	return done
 }

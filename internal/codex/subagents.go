@@ -125,10 +125,40 @@ func spawnedThreads(line []byte) []spawn {
 	return []spawn{{thread: it.AgentThreadID, at: at}}
 }
 
+// printLen bounds the first bytes of a file headPrint keeps.
+const printLen = 4 << 10
+
+// headPrint is a file's first bytes as read (up to printLen), to tell a
+// file rewritten from its start, even longer than before: Codex only
+// appends.
+type headPrint struct{ b []byte }
+
+// changed reports whether f's first bytes differ from those noted.
+func (h *headPrint) changed(f *os.File) bool {
+	if len(h.b) == 0 {
+		return false
+	}
+	buf := make([]byte, len(h.b))
+	n, _ := f.ReadAt(buf, 0) //nolint:errcheck // a short read is a change
+	return n < len(buf) || !bytes.Equal(buf, h.b)
+}
+
+// note keeps f's first bytes, of the read bytes of it, up to printLen.
+func (h *headPrint) note(f *os.File, read int64) {
+	want := min(read, printLen)
+	if int64(len(h.b)) >= want {
+		return
+	}
+	buf := make([]byte, want)
+	n, _ := f.ReadAt(buf, 0) //nolint:errcheck // what was read is kept
+	h.b = buf[:n]
+}
+
 // spawnScan finds the subagents one rollout file spawns, reading each
 // complete line once as the file grows.
 type spawnScan struct {
-	off int64 // bytes read, always up to a newline
+	off  int64 // bytes read, always up to a newline
+	head headPrint
 }
 
 // update reads the file's (opened with open) complete lines from where the
@@ -143,9 +173,10 @@ func (s *spawnScan) update(open func() (*os.File, error)) ([]spawn, error) {
 		return nil, fmt.Errorf("codex: read the session's subagents: %w", err)
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err == nil && st.Size() < s.off { // rewritten: read it again
-		s.off = 0
+	if st, err := f.Stat(); err == nil && st.Size() < s.off || s.head.changed(f) { // rewritten: read it again
+		s.off, s.head = 0, headPrint{}
 	}
+	defer func() { s.head.note(f, s.off) }()
 	if _, err := f.Seek(s.off, io.SeekStart); err != nil {
 		return nil, fmt.Errorf("codex: read the session's subagents: %w", err)
 	}
@@ -225,6 +256,15 @@ func locateChild(cfg Config, thread string, spawned time.Time, launcher string) 
 	return Rollout{}, fmt.Errorf("codex: %w %s: its rollout isn't written yet", ErrUnknownSession, thread)
 }
 
+// transient reports whether err, reading a subagent's rollout, is the
+// system's (its mode, too many open files): it is read again later. Not
+// a rollout, a session_meta too large, a link (localfs's own refusal) are
+// refused for good.
+func transient(err error) bool {
+	var sys *fs.PathError
+	return errors.As(err, &sys) && !errors.Is(err, errNotRollout) && !errors.Is(err, errHeaderTooLarge)
+}
+
 // otherParentError is locateChild's refusal of a subagent's rollout whose
 // session_meta names another parent than the launcher asked for.
 type otherParentError struct {
@@ -243,9 +283,9 @@ func (e *otherParentError) Unwrap() error { return e.err }
 func listError(thread string, err error) error {
 	var sys *fs.PathError
 	if errors.Is(err, errTooManyEntries) || !errors.As(err, &sys) {
-		return fmt.Errorf("%w %s: %w", errChildRefused, thread, err)
+		return fmt.Errorf("codex: %w %s: %w", errChildRefused, thread, err)
 	}
-	return fmt.Errorf("%w %s: %w", ErrUnknownSession, thread, err)
+	return fmt.Errorf("codex: %w %s: %w", ErrUnknownSession, thread, err)
 }
 
 // checkChild verifies the rollout name in day folder day is subagent
@@ -258,6 +298,8 @@ func checkChild(cfg Config, thread, launcher, day, name string) (Rollout, error)
 		return Rollout{}, fmt.Errorf("codex: subagent %s: %w", thread, err)
 	case errors.Is(err, fs.ErrNotExist): // removed since listed
 		return Rollout{}, fmt.Errorf("codex: %w %s: its rollout isn't written yet", ErrUnknownSession, thread)
+	case err != nil && transient(err):
+		return Rollout{}, fmt.Errorf("codex: %w %s: can't read %s for now: %w", ErrUnknownSession, thread, printable(path), err)
 	case err != nil:
 		return Rollout{}, fmt.Errorf("codex: %w %s: %s: %w", errChildRefused, thread, printable(path), err)
 	case meta.ID != thread:
@@ -290,6 +332,7 @@ type child struct {
 	decider   *transcript.CodexItemRolloutDecider // fed until decided
 	fed       int64                               // bytes fed to decider
 	decided   bool                                // decider decided: fed no more
+	head      headPrint                           // its first bytes as fed: a rewrite is decided again
 
 	sess      sessionsource.Session // nil until started
 	failed    bool                  // its stream couldn't start: started again at a later look
@@ -311,11 +354,19 @@ const (
 	maxRetry = 30 * time.Second
 )
 
-// later puts c's next look off: minRetry after the first failed one, then
-// twice the last wait, at most maxRetry.
-func (c *child) later(now time.Time) {
-	c.wait = min(max(2*c.wait, minRetry), maxRetry)
+// later puts c's next look off: from (minRetry but in tests) after the
+// first failed one, then twice the last wait, at most maxRetry (or from).
+func (c *child) later(now time.Time, from time.Duration) {
+	c.wait = min(max(2*c.wait, from), max(maxRetry, from))
 	c.next = now.Add(c.wait)
+}
+
+// firstRetry is a subagent's first wait between looks.
+func (cfg Config) firstRetry() time.Duration {
+	if cfg.retryFrom > 0 {
+		return cfg.retryFrom
+	}
+	return minRetry
 }
 
 // due reports whether c is to be looked at on the follow's tick: it isn't
@@ -446,7 +497,9 @@ func (f *rolloutFollower) drop(c *child, msg string) {
 // subagent's file, not only the ones whose change was noted or whose wait
 // is over (the end).
 func (f *rolloutFollower) followChildren(all bool) {
-	if f.chain == nil || f.sess == nil {
+	// Once the session streamed: while its own stream starts again (a
+	// continuation), its subagents stream on.
+	if f.chain == nil || !f.streamed {
 		return
 	}
 	now := time.Now()
@@ -473,7 +526,7 @@ func (f *rolloutFollower) followChildren(all bool) {
 		}
 		if c.r.Path == "" && !f.locate(c) {
 			c.dirty = false
-			c.later(now)
+			c.later(now, f.cfg.firstRetry())
 			continue
 		}
 		if c.unwatched {
@@ -482,7 +535,7 @@ func (f *rolloutFollower) followChildren(all bool) {
 		if c.sess == nil {
 			if !f.startChild(c) {
 				c.dirty = false
-				c.later(now)
+				c.later(now, f.cfg.firstRetry())
 				continue
 			}
 		} else if !c.dirty && !c.unwatched && !all {
@@ -602,11 +655,19 @@ func (f *rolloutFollower) startChild(c *child) bool {
 // items needs another adapter). final flushes the decider: the file is
 // complete.
 func (f *rolloutFollower) itemPath(c *child, final bool) bool {
+	file, err := openRollout(f.cfg.CodexHome, c.day, c.name)
+	if err == nil && c.head.changed(file) { // rewritten: decided again from its start
+		c.fed, c.decided, c.head = 0, false, headPrint{}
+		c.decider = transcript.NewCodexItemRolloutDecider()
+	}
 	if c.decided {
+		if err == nil {
+			_ = file.Close()
+		}
 		return false
 	}
 	var item, decided bool
-	if file, err := openRollout(f.cfg.CodexHome, c.day, c.name); err == nil {
+	if err == nil {
 		buf := make([]byte, 256<<10)
 		for !decided && c.fed <= maxDecide {
 			n, rerr := file.ReadAt(buf, c.fed)
@@ -618,6 +679,7 @@ func (f *rolloutFollower) itemPath(c *child, final bool) bool {
 				break
 			}
 		}
+		c.head.note(file, c.fed)
 		_ = file.Close()
 	}
 	if !decided && final {
@@ -724,7 +786,7 @@ func (f *rolloutFollower) leaveChildren() {
 		case c.sess != nil:
 			c.sess.Stop()
 			c.sess = nil
-			f.cfg.report(fmt.Sprintf("Codex subagent %s: stopped streaming with its session (see above); its stream stays open ('entire stream codex -- resume %s' resumes it)", c.thread, f.r.ID))
+			f.cfg.report(fmt.Sprintf("Codex subagent %s: stopped streaming with its session (its session's follow stopped); its stream stays open ('entire stream codex -- resume %s' resumes it)", c.thread, f.r.ID))
 		default:
 			f.unstarted(c)
 		}

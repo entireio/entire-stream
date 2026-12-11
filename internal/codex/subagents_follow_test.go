@@ -634,15 +634,16 @@ func TestFollowSubagentUnwatched(t *testing.T) {
 func TestFollowSubagentSavedLate(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
+	cfg.retryFrom = time.Minute // looked for at once, then not for a minute
 	thread := idAt(time.Now().AddDate(0, 0, -10), 1)
 	s, _ := spawningRoot(t, cfg, thread)
 	f := followOn(t, cfg, s, &fakeStarter{}, false)
 	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
-	time.Sleep(10 * time.Second) // looked for at about 0, 1, 3 and 7 s; next at 15 s or later
+	time.Sleep(2 * lookAgainEvery)
 	writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
 	saved := time.Now()
 	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+thread) })
-	if took := time.Since(saved); took > 4*time.Second {
+	if took := time.Since(saved); took > 15*time.Second {
 		t.Fatalf("the subagent started %s after its rollout was saved", took)
 	}
 }
@@ -653,7 +654,7 @@ func TestChildRetryBackoff(t *testing.T) {
 	now := time.Now()
 	var got []time.Duration
 	for range 7 {
-		c.later(now)
+		c.later(now, minRetry)
 		got = append(got, c.next.Sub(now))
 	}
 	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
@@ -688,7 +689,7 @@ func TestFollowSubagentRootUnreadableAtTheEnd(t *testing.T) {
 	cfg := rolloutConfig(t)
 	thread := fresh(1)
 	s, path := spawningRoot(t, cfg, thread)
-	writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+	childPath := writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
 	f := followOn(t, cfg, s, &fakeStarter{}, true)
 	id := rolloutID + ":agent:" + thread
 	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
@@ -697,11 +698,15 @@ func TestFollowSubagentRootUnreadableAtTheEnd(t *testing.T) {
 	}
 	writeRollout(t, cfg, dayFolder(time.Now()), continuationName("2030-01-03T09-00-00", windowID), resumedTurn(cfg.Repo))
 	waitFor(t, "the root's read failure", func() bool { return f.reports.count("can't read its saved file for now") >= 1 })
+	// The root's stream not started again yet, its subagent streams on.
+	sess := told(t, f.starter, id)
+	before := sess.changes()
+	appendFile(t, childPath, `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}`+"\n")
+	waitFor(t, "the subagent's change", func() bool { return sess.changes() > before })
 	if err := f.exit(t); err != nil {
 		t.Fatal(err)
 	}
-	_, sess := started(t, f.starter, id)
-	if sess.log() != callsStopped || f.reports.count("Codex subagent "+thread+": stopped streaming") != 1 || f.reports.count("nothing was streamed") != 0 {
+	if sess.log() != callsStopped || f.reports.count("Codex subagent "+thread+": stopped streaming with its session (its session's follow stopped)") != 1 || f.reports.count("nothing was streamed") != 0 {
 		t.Fatalf("subagent calls %q, reports %q", sess.log(), f.reports.all())
 	}
 }

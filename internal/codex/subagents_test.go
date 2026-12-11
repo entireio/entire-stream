@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/cli/transcript"
 )
 
 // The threads of the subagent fixture (testdata/subagent): the parent's
@@ -521,5 +524,84 @@ func TestLocateChildRetriesAnUnreadableDayFolder(t *testing.T) {
 	}
 	if _, err := locateChild(cfg, threadB, time.Time{}, threadA); err != nil {
 		t.Fatalf("readable again: %v", err)
+	}
+}
+
+// A subagent's rollout that can't be read for now (its mode: a system
+// error, as too many open files would be) is looked at again, not refused
+// for good; its listing message is Codex's too.
+func TestLocateChildRetriesAnUnreadableRollout(t *testing.T) {
+	t.Parallel()
+	skipUnreadable(t)
+	cfg := rolloutConfig(t)
+	path := writeRollout(t, cfg, childDay(t, threadB, 0), childRolloutName(threadB), subagentMeta(threadB, threadA))
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err := locateChild(cfg, threadB, time.Time{}, threadA)
+	if !errors.Is(err, ErrUnknownSession) || errors.Is(err, errChildRefused) {
+		t.Fatalf("an unreadable rollout: %v, want looked at again", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := locateChild(cfg, threadB, time.Time{}, threadA); err != nil {
+		t.Fatalf("readable again: %v", err)
+	}
+}
+
+func TestListErrorNamesCodex(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{listError(threadB, errTooManyEntries), listError(threadB, &fs.PathError{Op: "open", Path: "x", Err: fs.ErrPermission})} {
+		if !strings.HasPrefix(err.Error(), "codex: ") {
+			t.Errorf("%q has no codex: prefix", err)
+		}
+	}
+}
+
+// A rollout rewritten (its first bytes changed), longer than what was
+// read, is read again from its start: a spawn in it isn't missed.
+func TestSpawnScanRewrittenLonger(t *testing.T) {
+	t.Parallel()
+	f := newScanFile(t)
+	var s spawnScan
+	f.write(spawnLineOf(t, threadA))
+	if got := f.scan(&s); !slices.Equal(got, []string{threadA}) {
+		t.Fatalf("first scan %v", got)
+	}
+	f.write(spawnLineOf(t, threadB) + strings.Repeat("x", 4096) + "\n")
+	if got := f.scan(&s); !slices.Equal(got, []string{threadB}) {
+		t.Fatalf("rewritten longer: %v, want [%s]", got, threadB)
+	}
+	f.appendText(spawnLineOf(t, threadC)) // read on from there, not again
+	if got := f.scan(&s); !slices.Equal(got, []string{threadC}) {
+		t.Fatalf("appended: %v, want [%s]", got, threadC)
+	}
+}
+
+// A subagent's rollout rewritten from its start (its first bytes changed)
+// is decided again from its start: one now taking the item path is
+// stopped, though it was decided before.
+func TestChildDecidedAgainWhenRewritten(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	day := childDay(t, thread, 0)
+	start := `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"c1"}}` + "\n"
+	user := `{"timestamp":"2026-12-10T23:10:13.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"work"}]}}` + "\n"
+	done := `{"timestamp":"2026-12-10T23:10:14.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"c1"}}` + "\n"
+	path := writeRollout(t, cfg, day, childRolloutName(thread), subagentMeta(thread, threadA)+start+user+done)
+	f := &rolloutFollower{cfg: cfg, r: Rollout{ID: threadA}, reported: map[string]bool{}, threads: &childThreads{}}
+	c := &child{thread: thread, day: day, name: childRolloutName(thread), decider: transcript.NewCodexItemRolloutDecider()}
+	if f.itemPath(c, false) || !c.decided {
+		t.Fatalf("a response_item rollout: item path, or undecided (%v)", c.decided)
+	}
+	item := `{"timestamp":"2026-12-10T23:10:13.200Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"c1","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"work"}]}}}` + "\n"
+	rewritten := strings.Replace(subagentMeta(thread, threadA), "2026-12-10T23:10:12.473Z", "2026-12-10T23:10:12.999Z", 1) + start + item
+	if err := os.WriteFile(path, []byte(rewritten), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !f.itemPath(c, false) || !c.dropped {
+		t.Fatal("rewritten to the item path: not stopped")
 	}
 }

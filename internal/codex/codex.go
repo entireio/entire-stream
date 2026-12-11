@@ -66,6 +66,9 @@ type Config struct {
 	// failWatch, when set, fails the watch of a day folder (y/m/d) it
 	// returns an error for (tests).
 	failWatch func(day string) error
+	// retryFrom is a subagent's first wait between looks (child.later);
+	// zero means minRetry (tests raise it).
+	retryFrom time.Duration
 }
 
 func (cfg Config) report(s string) {
