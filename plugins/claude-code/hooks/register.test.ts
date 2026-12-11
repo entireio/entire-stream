@@ -313,3 +313,24 @@ test("answers unknown arguments with usage", async ($, on) => {
   expect((await entire($, "bogus")).text).toMatch(/^Usage: /);
   expect(w.spawned.length).toBe(0);
 });
+
+test("stream tool starts, reports status, and stops in-process", async ($, on) => {
+  const c = child([liveLine("s1")]);
+  const w = world(on, [c], "s1");
+  mock.clock(on);
+
+  const startRes = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_1", input: { action: "start" } });
+  expect(startRes.result).toMatch(/Streaming this session \(s1\)/);
+  expect(w.statuses.at(-1)).toBe("● streaming");
+
+  const statusRes = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_2", input: { action: "status" } });
+  expect(statusRes.result).toMatch(/Streaming this session \(s1\)/);
+
+  const stopRes = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_3", input: { action: "stop" } });
+  expect(stopRes.result).toMatch(/Stopped streaming/);
+  expect(c.closed).toBe(true);
+  expect(w.statuses.at(-1)).toBeUndefined();
+
+  const badRes = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_4", input: { action: "bogus" } });
+  expect(badRes.isError).toBe(true);
+});
