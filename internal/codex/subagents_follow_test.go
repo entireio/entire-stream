@@ -507,6 +507,18 @@ func (r *startRecorder) Start(ctx context.Context, t sessionsource.Transcript) (
 	return s, err
 }
 
+func (r *startRecorder) count(id string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, s := range r.ids {
+		if s == id {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *startRecorder) has(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -961,5 +973,66 @@ func TestFollowSubagentNestedEvents(t *testing.T) {
 	}
 	if open := in.received(grandchildID)[0]; open.kind != kindOpen || !strings.Contains(open.body, `"parentSessionId":"`+childID+`"`) {
 		t.Fatalf("the grandchild's first event: %+v", open)
+	}
+}
+
+// A forged spawn record of the root's own ID, or of the subagent itself,
+// in a subagent's file streams nothing more (isolation).
+func TestFollowSubagentSpawnOfItselfOrTheRoot(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	a := fresh(1)
+	s, _ := spawningRoot(t, cfg, a)
+	writeChild(t, cfg, a, childRollout(t, a, rolloutID)+spawnLineOf(t, rolloutID)+spawnLineOf(t, a))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "A's stream", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+a) })
+	time.Sleep(2 * lookAgainEvery)
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.starter.count(); n != 2 {
+		t.Fatalf("%d streams: %q", n, f.reports.all())
+	}
+}
+
+// Through the real sessionsource: the root's continuation restarts
+// its stream (combine); its one subagent.spawned is not sent twice, and the
+// child stream isn't restarted.
+func TestFollowSubagentCombineSendsNoSpawnTwice(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	child, err := os.ReadFile(filepath.Join("testdata", "subagent", "child.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeChild(t, cfg, fixtureChild, string(child))
+	s := fixtureRoot(t, cfg)
+	in := newIngest(t)
+	client := livestream.NewClient(livestream.Config{Credentials: testCredentials{in.srv.URL}})
+	t.Cleanup(client.Close)
+	rec := &startRecorder{Starter: sessionsource.NewStarter(client, sessionsource.Options{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- follow(ctx, cfg, s, rec, nil) }()
+	id := fixtureParent + ":agent:" + fixtureChild
+	waitFor(t, "both", func() bool { return rec.has(fixtureParent) && rec.has(id) })
+	waitQuiet(t, in, fixtureParent, id)
+	writeRollout(t, cfg, dayFolder(time.Now()), "rollout-2030-01-03T09-00-00-"+fixtureParent+"_"+windowID+".jsonl", resumedTurn(cfg.Repo))
+	waitFor(t, "the root's stream on its log", func() bool { return rec.count(fixtureParent) == 2 })
+	waitQuiet(t, in, fixtureParent, id)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	spawned := map[int64]int{}
+	streams := map[string]bool{}
+	for _, e := range in.received(fixtureParent) {
+		streams[e.stream] = true
+		if e.kind == kindSpawned {
+			spawned[e.seq]++
+		}
+	}
+	if len(spawned) != 1 || rec.count(id) != 1 {
+		t.Fatalf("the root's subagent.spawned by seq %v (%d streams); the subagent started %d times", spawned, len(streams), rec.count(id))
 	}
 }
