@@ -212,8 +212,9 @@ type rolloutFollower struct {
 	// the background), the follow drains: it goes on until the turn ends.
 	turns     turns
 	draining  bool
-	read      int64     // the session's bytes turns read
-	lastWrite time.Time // when turns last found them grown, while draining
+	read      int64        // the session's bytes turns read
+	lastWrite time.Time    // when turns last found them grown, while draining
+	running   turnsRunning // whose turns ran at turnRunning's last look
 }
 
 // loop reacts to the watch's Events (trigger debounces them) until ctx
@@ -238,11 +239,12 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 				return f.err
 			}
 			if f.turnRunning() {
-				// The user ends the session: the rest of the turn Codex runs
+				// The user ends the session: the rest of the turns Codex runs
 				// on isn't streamed (a resume of the session streams it).
-				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of the turn Codex still runs ('entire stream codex -- resume %s' streams the session again, with it)", f.r.ID, f.r.ID)
-				if len(f.childOrder) > 0 {
-					msg += "; its subagents whose turns still run are stopped, their streams left open"
+				what, _ := f.running.what("the turn")
+				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of %s Codex still runs ('entire stream codex -- resume %s' streams the session again, with it)", f.r.ID, what, f.r.ID)
+				if kids := f.running.kidsStopped(); kids != "" {
+					msg += "; " + kids
 				}
 				f.cfg.report(msg)
 				f.cfg.notice(msg)
@@ -276,7 +278,12 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 			if f.turnRunning() {
 				settled = nil
 				f.draining, f.lastWrite = true, time.Now() // read was set by turnRunning
-				msg := fmt.Sprintf("Codex session %s: codex exited while a turn was still running, and Codex goes on with it in the background; streaming until the turn ends (Ctrl-C ends the session now, without the rest of the turn)", f.r.ID)
+				what, plural := f.running.what("a turn")
+				was, it, ends := "was", "it", "it ends"
+				if plural {
+					was, it, ends = "were", "them", "they end"
+				}
+				msg := fmt.Sprintf("Codex session %s: codex exited while %s %s still running, and Codex goes on with %s in the background; streaming until %s (Ctrl-C ends the session now, without the rest of %s)", f.r.ID, what, was, it, ends, it)
 				f.cfg.report(msg)
 				f.cfg.notice(msg)
 				continue
@@ -323,7 +330,9 @@ func (f *rolloutFollower) turnRunning() bool {
 		running, read, err = f.turns.update(f.chain.files, f.chain.open)
 	}
 	// Its subagents' turns and writes count too: the root may wait on one.
-	childRunning, childRead := f.childTurns()
+	kids, childRead := f.childTurns()
+	f.running = turnsRunning{root: running || err != nil && f.draining, kids: kids}
+	childRunning := len(kids) > 0
 	running = running || childRunning
 	read += childRead
 	if read != f.read {
@@ -359,7 +368,8 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 	case running && quiet >= f.cfg.TurnIdle:
 		// A quiet turn may be a long command, not a dead one: the stream
 		// stops, open, never closed mid-turn.
-		msg := fmt.Sprintf("Codex session %s: its turn wrote nothing for %s after codex exited; stopped streaming and left the stream open ('entire stream codex -- resume %s' resumes it)", f.r.ID, f.cfg.TurnIdle, f.r.ID)
+		what, _ := f.running.what("its turn")
+		msg := fmt.Sprintf("Codex session %s: %s wrote nothing for %s after codex exited; stopped streaming and left the stream open ('entire stream codex -- resume %s' resumes it)", f.r.ID, what, f.cfg.TurnIdle, f.r.ID)
 		f.cfg.report(msg)
 		f.cfg.notice(msg)
 		return true

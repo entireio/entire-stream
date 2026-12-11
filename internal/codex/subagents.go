@@ -780,9 +780,10 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 }
 
 // childTurns reads the turns of the subagents found (turnState) and
-// returns whether one still runs and how many bytes of their files were
-// read in all. A file that can't be read keeps what it had.
-func (f *rolloutFollower) childTurns() (running bool, read int64) {
+// returns the threads of those whose turn still runs and how many bytes of
+// their files were read in all. A file that can't be read keeps what it
+// had.
+func (f *rolloutFollower) childTurns() (running []string, read int64) {
 	home := f.cfg.CodexHome
 	for _, c := range f.childOrder {
 		if c.dropped || c.r.Path == "" {
@@ -791,7 +792,9 @@ func (f *rolloutFollower) childTurns() (running bool, read int64) {
 		_ = c.turn.update(chainFile{day: c.day, name: c.name}, func(cf chainFile) (*os.File, error) { //nolint:errcheck // read again at the next look
 			return openRollout(home, cf.day, cf.name)
 		})
-		running = running || c.turn.running
+		if c.turn.running {
+			running = append(running, c.thread)
+		}
 		read += c.turn.off
 	}
 	return running, read
@@ -844,4 +847,53 @@ func (f *rolloutFollower) stopChildren() {
 			c.sess = nil
 		}
 	}
+}
+
+// turnsRunning is whose turns still run: the root's, its subagents' (by
+// thread).
+type turnsRunning struct {
+	root bool
+	kids []string
+}
+
+// what names the turns running, the root's as own ("the turn", "its
+// turn"), the subagents' by thread (up to three, else counted); plural
+// tells whether it names more than one.
+func (r turnsRunning) what(own string) (what string, plural bool) {
+	var parts []string
+	if r.root {
+		parts = append(parts, own)
+	}
+	switch n := len(r.kids); {
+	case n == 1:
+		parts = append(parts, "subagent "+r.kids[0]+"'s turn")
+	case n > 1 && n <= 3:
+		parts = append(parts, "the turns of subagents "+andList(r.kids))
+	case n > 3:
+		parts = append(parts, fmt.Sprintf("the turns of %d subagents", n))
+	}
+	return strings.Join(parts, " and "), len(parts) > 1 || len(r.kids) > 1
+}
+
+// kidsStopped says the subagents whose turns run are stopped, their
+// streams left open ("" when none runs).
+func (r turnsRunning) kidsStopped() string {
+	switch n := len(r.kids); {
+	case n == 0:
+		return ""
+	case n == 1:
+		return "subagent " + r.kids[0] + " is stopped, its stream left open"
+	case n <= 3:
+		return "subagents " + andList(r.kids) + " are stopped, their streams left open"
+	default:
+		return fmt.Sprintf("those %d subagents are stopped, their streams left open", n)
+	}
+}
+
+// andList joins s as "a", "a and b", "a, b and c".
+func andList(s []string) string {
+	if len(s) < 2 {
+		return strings.Join(s, "")
+	}
+	return strings.Join(s[:len(s)-1], ", ") + " and " + s[len(s)-1]
 }

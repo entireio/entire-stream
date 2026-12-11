@@ -819,6 +819,10 @@ func TestFollowSubagentTurnRunsAtTheEnd(t *testing.T) {
 	if sess.log() != callsEnded || root.log() != callsEnded || sess.changes() <= before {
 		t.Fatalf("calls: subagent %q (%d Changed, %d before its turn ended), root %q", sess.log(), sess.changes(), before, root.log())
 	}
+	// The drain names the subagent whose turn runs, not the root's.
+	if f.reports.count("codex exited while subagent "+thread+"'s turn was still running") != 1 {
+		t.Fatalf("reports %q", f.reports.all())
+	}
 }
 
 // Draining, the subagents' writes count: while the root waits on a subagent
@@ -849,7 +853,7 @@ func TestFollowSubagentDrainCountsItsWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, sess := started(t, f.starter, rolloutID+":agent:"+thread)
-	if sess.log() != callsStopped || f.reports.count("wrote nothing") != 1 || f.reports.count("Codex subagent "+thread+": stopped streaming") != 1 {
+	if sess.log() != callsStopped || f.reports.count("subagent "+thread+"'s turn wrote nothing") != 1 || f.reports.count("its turn wrote nothing") != 0 || f.reports.count("Codex subagent "+thread+": stopped streaming") != 1 {
 		t.Fatalf("subagent calls %q, reports %q", sess.log(), f.reports.all())
 	}
 }
@@ -885,8 +889,36 @@ func TestFollowSubagentQuitWhileItsTurnRuns(t *testing.T) {
 	if f.reports.count("Codex subagent "+running+": its turn still runs") != 1 || f.reports.count("Codex subagent "+done+": its turn") != 0 {
 		t.Fatalf("reports %q", f.reports.all())
 	}
-	if !slices.ContainsFunc(n.all(), func(s string) bool { return strings.Contains(s, "subagents") }) {
-		t.Fatalf("notices %q: the subagents not mentioned", n.all())
+	if !slices.ContainsFunc(n.all(), func(s string) bool {
+		return strings.Contains(s, "without the rest of subagent "+running+"'s turn") && strings.Contains(s, "subagent "+running+" is stopped") && !strings.Contains(s, done)
+	}) {
+		t.Fatalf("notices %q: the running subagent not named", n.all())
+	}
+}
+
+// A Ctrl-C while only the root's turn runs says nothing of its subagents,
+// whose turns are over.
+func TestFollowSubagentQuitWhileTheRootsTurnRuns(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	quit := make(chan struct{})
+	cfg.Quit = quit
+	var n notices
+	cfg.Notice = n.notice
+	thread := fresh(1)
+	s, path := spawningRoot(t, cfg, thread)
+	appendFile(t, path, `{"timestamp":"2030-01-02T03:06:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t3"}}`+"\n")
+	writeChild(t, cfg, thread, childMidTurn(thread)+childTurnDone)
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "the subagent", func() bool { return f.starter.count() == 2 })
+	close(f.end)
+	waitFor(t, "the drain", func() bool { return f.reports.count("codex exited while a turn was still running") == 1 })
+	close(quit)
+	if err := f.awaitDone(t); err != nil {
+		t.Fatal(err)
+	}
+	if all := n.all(); len(all) != 2 || !strings.Contains(all[1], "closing the session without the rest of the turn") || strings.Contains(all[1], "subagent") {
+		t.Fatalf("notices %q", n.all())
 	}
 }
 
