@@ -1240,7 +1240,12 @@ weeks later); its `session_meta` must name the thread, be a subagent's,
 and name its parent (`source.subagent.thread_spawn.parent_thread_id`):
 the launcher, or, when the subagent was named first by another rollout
 (a sibling's spawn read first, a fork's copied lines), the root or
-another subagent followed, which is then its launcher. One not written
+another subagent verified (its own rollout located, its parent verified
+in turn, back to the root), which is then its launcher; one naming a
+subagent followed but not verified yet waits for it (two rollouts naming
+each other never verify: neither streams, and the end says so). A
+subagent stopped for good stops the subagents it launched, and theirs,
+their streams left open, each said once. One not written
 yet, or not readable for now (a system error), is looked for again when
 its day folders (watched from the spawn) change, and every 1 s, then
 2 s, up to every 30 s. Another ID, not a subagent's, an unrelated parent,

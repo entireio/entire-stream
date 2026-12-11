@@ -1036,3 +1036,77 @@ func TestFollowSubagentCombineSendsNoSpawnTwice(t *testing.T) {
 		t.Fatalf("the root's subagent.spawned by seq %v (%d streams); the subagent started %d times", spawned, len(streams), rec.count(id))
 	}
 }
+
+// Two subagents the root names, whose rollouts name each other as their
+// parent (a cycle, neither the root's nor a streamed subagent's): neither
+// streams, and the end says why.
+func TestFollowSubagentParentsInACycle(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	x, y := fresh(1), fresh(2)
+	s, _ := spawningRoot(t, cfg, x, y)
+	writeChild(t, cfg, x, childRollout(t, x, y))
+	writeChild(t, cfg, y, childRollout(t, y, x))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	time.Sleep(3 * lookAgainEvery)
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range []string{x, y} {
+		if ts, _ := f.starter.of(rolloutID + ":agent:" + th); len(ts) > 0 {
+			t.Errorf("%s, in a cycle, streamed (parent %q)", th, ts[0].ParentSessionID)
+		}
+		if f.reports.count(refusalOf(th)) != 1 || f.reports.count("never found") != 0 {
+			t.Errorf("%s not said once, or said never found: %q", th, f.reports.all())
+		}
+	}
+}
+
+// A subagent the root names, whose rollout names a parent subagent the
+// follow hasn't verified yet (located after it), is not streamed while it
+// waits; once that parent is refused (a foreign session's), neither is.
+func TestFollowSubagentParentRefusedLater(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	x, p, foreign := fresh(1), fresh(2), fresh(3)
+	s, _ := spawningRoot(t, cfg, x, p)
+	writeChild(t, cfg, x, childRollout(t, x, p))
+	writeChild(t, cfg, p, childRollout(t, p, foreign))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	time.Sleep(3 * lookAgainEvery)
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range []string{x, p} {
+		if ts, _ := f.starter.of(rolloutID + ":agent:" + th); len(ts) > 0 {
+			t.Errorf("%s streamed (parent %q), its parent a foreign session's subagent", th, ts[0].ParentSessionID)
+		}
+		if f.reports.count(refusalOf(th)) != 1 {
+			t.Errorf("%s not said once: %q", th, f.reports.all())
+		}
+	}
+}
+
+// A subagent stopped for good (its rollout turns to the item path) stops
+// the subagents it launched too, their streams left open, each said once.
+func TestFollowSubagentLauncherStopped(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	p, g := fresh(1), fresh(2)
+	s, _ := spawningRoot(t, cfg, p)
+	turn := strings.SplitAfter(rolloutTurns, "\n")
+	path := writeChild(t, cfg, p, subagentMeta(p, rolloutID)+turn[0]+spawnLineOf(t, g)) // undecided
+	writeChild(t, cfg, g, childRollout(t, g, p))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	gid := rolloutID + ":agent:" + g
+	waitFor(t, "the grandchild's stream", func() bool { return startedOnce(f.starter, gid) })
+	appendFile(t, path, strings.Join(turn[1:], "")) // a user item: the item path
+	_, sess := started(t, f.starter, gid)
+	waitFor(t, "the grandchild stopped", func() bool { return sess.log() == callsStopped })
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if sess.log() != callsStopped || f.reports.count(refusalOf(g)) != 1 || f.reports.count(refusalOf(p)) != 1 {
+		t.Fatalf("calls %q, reports %q", sess.log(), f.reports.all())
+	}
+}
