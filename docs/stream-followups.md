@@ -1072,6 +1072,21 @@ Missing features, gaps for less common options, and robustness.
     subagents. Where: `codex` (`rollout_follow.go`: `fire`'s rescan, a
     separate flag for the rescan's failure from the files' own).
 
+- **166. A Codex subagent's file rewritten in place mid-read is read on.**
+    _(Codex, sessionsource)_ What: check a subagent's `session_meta`
+    before every read, not only at each open. Why: every open its stream
+    makes checks it (`openChild`), and a rewrite seen at the file's end
+    (`checkTail`) starts a new stream, whose open fails, so the stream
+    stops; but a file truncated and rewritten in place, longer, while the
+    stream is mid-read (a backlog larger than a batch, a send in flight)
+    is read on from the stream's offset through the handle it holds, with
+    no open, until the follower's own check (`reverified`, at the file's
+    next change) stops it. Codex only appends, so this takes a rewrite
+    no Codex makes. Where: `sessionsource` (a `Transcript` hook run
+    before each read of a held file, or `checkTail` at every read as
+    `RewritesInPlace` does, without its replay), then `codex`
+    (`subagents.go`, `startChild`).
+
 ## Low
 
 Edge cases, checks and tidying.

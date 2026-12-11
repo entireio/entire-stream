@@ -1248,9 +1248,17 @@ refused for it (two rollouts naming each other, or one naming another
 session's subagent, never verify: it never streams, and the end says
 which parent it waited for). A parent dropped, or the subagent itself,
 is refused. A located subagent's file rewritten from its start (its
-first bytes differ from those read) is verified again; unless it still
-is, it is stopped, its stream left open, said once, the new content
-never streamed. A subagent stopped for good stops the subagents it
+first bytes differ from those read; a read error is no change) is
+verified again; unless it still is, it is stopped, its stream left open,
+said once, the new content never streamed. Its stream checks it too:
+each open of the file the stream makes (its start, a reread, a new
+stream over a file rewritten) checks, through the handle it reads, that
+its `session_meta` still names the subagent and its launcher, and a file
+that doesn't is never read: the stream stops once the open has failed
+for sessionsource's wait, left open (follow-up 166: a file rewritten in
+place, longer, while the stream is mid-read). A subagent found looks
+again at once for the subagents waiting for it, and a look at the
+subagents lists each day folder once. A subagent stopped for good stops the subagents it
 launched, and theirs, their streams left open, each said once. One not written
 yet, or not readable for now (a system error, said at its first failure
 and, if it lasts, at the end), is looked for again when

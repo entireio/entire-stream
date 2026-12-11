@@ -207,6 +207,7 @@ type rolloutFollower struct {
 	childrenSaid bool // their end was said (endChildren, leaveChildren): never again
 	rootScans    map[string]*spawnScan
 	threads      *childThreads
+	listings     map[string][]fs.DirEntry // day folders listed in this look at the subagents (followChildren); nil between looks
 
 	// Once codex exited while a turn ran (Codex 0.167 keeps running it in
 	// the background), the follow drains: it goes on until the turn ends.

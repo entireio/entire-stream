@@ -139,8 +139,11 @@ func (h *headPrint) changed(f *os.File) bool {
 		return false
 	}
 	buf := make([]byte, len(h.b))
-	n, _ := f.ReadAt(buf, 0) //nolint:errcheck // a short read is a change
-	return n < len(buf) || !bytes.Equal(buf, h.b)
+	n, err := f.ReadAt(buf, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false // can't tell: looked at again next time
+	}
+	return n < len(buf) || !bytes.Equal(buf, h.b) // shorter (EOF) or other bytes
 }
 
 // note keeps f's first bytes, of the read bytes of it, up to printLen.
@@ -227,6 +230,13 @@ var errChildRefused = errors.New("not streaming the Codex subagent")
 // or its session_meta isn't written yet, or a day folder can't be listed
 // for now) or errChildRefused (never look again).
 func locateChild(cfg Config, thread string, spawned time.Time, launcher string) (Rollout, error) {
+	return locateChildIn(cfg, thread, spawned, launcher, func(day string) ([]fs.DirEntry, error) {
+		return readDayFolder(cfg.CodexHome, day)
+	})
+}
+
+// locateChildIn is locateChild, listing day folders with list.
+func locateChildIn(cfg Config, thread string, spawned time.Time, launcher string, list func(day string) ([]fs.DirEntry, error)) (Rollout, error) {
 	if !ValidID(thread) {
 		return Rollout{}, fmt.Errorf("codex: %w %q: %w", errChildRefused, thread, ErrInvalidID)
 	}
@@ -238,7 +248,7 @@ func locateChild(cfg Config, thread string, spawned time.Time, launcher string) 
 		return Rollout{}, fmt.Errorf("codex: %w %s: neither its ID nor its spawn line tells when it began", errChildRefused, thread)
 	}
 	for _, day := range days {
-		entries, err := readDayFolder(cfg.CodexHome, day)
+		entries, err := list(day)
 		if err != nil {
 			return Rollout{}, listError(thread, err)
 		}
@@ -525,6 +535,8 @@ func (f *rolloutFollower) followChildren(all bool) {
 		return
 	}
 	now := time.Now()
+	f.listings = map[string][]fs.DirEntry{}
+	defer func() { f.listings = nil }()
 	for _, cf := range f.chain.files {
 		key := cf.day + "/" + cf.name
 		scan := f.rootScans[key]
@@ -584,7 +596,7 @@ func (f *rolloutFollower) followChildren(all bool) {
 // c's launcher's subagent's is refused for good.
 func (f *rolloutFollower) locate(c *child) bool {
 	c.awaits, c.readErr = "", nil
-	r, err := locateChild(f.cfg, c.thread, c.spawned, c.launcher)
+	r, err := locateChildIn(f.cfg, c.thread, c.spawned, c.launcher, f.listDay)
 	var other *otherParentError
 	if errors.As(err, &other) {
 		// Named first by another rollout than its launcher's (a sibling's
@@ -596,7 +608,7 @@ func (f *rolloutFollower) locate(c *child) bool {
 			return false
 		case lerr == nil:
 			c.launcher, c.parent = launcher, parent
-			r, err = locateChild(f.cfg, c.thread, c.spawned, c.launcher)
+			r, err = locateChildIn(f.cfg, c.thread, c.spawned, c.launcher, f.listDay)
 		}
 	}
 	var sys *fs.PathError
@@ -623,7 +635,30 @@ func (f *rolloutFollower) locate(c *child) bool {
 	if f.folders[day] == nil {
 		f.watchChild(c)
 	}
+	// Those waiting for it are looked for again now, not after their wait:
+	// a chain named in reverse is found in one look. One looked at before
+	// it in this look starts at the next tick.
+	for _, d := range f.childOrder {
+		if !d.dropped && d.r.Path == "" && d.awaits == c.thread {
+			d.next = time.Time{}
+			f.locate(d)
+		}
+	}
 	return true
+}
+
+// listDay lists day folder day once per look at the subagents (listings):
+// many subagents saved in one busy folder cost one listing, not one each.
+// An error isn't kept: the next subagent lists it again.
+func (f *rolloutFollower) listDay(day string) ([]fs.DirEntry, error) {
+	if e, ok := f.listings[day]; ok {
+		return e, nil
+	}
+	e, err := readDayFolder(f.cfg.CodexHome, day)
+	if err == nil && f.listings != nil {
+		f.listings[day] = e
+	}
+	return e, err
 }
 
 // launcherOf is the launcher thread and stream ID for a subagent (thread)
@@ -691,14 +726,14 @@ func (f *rolloutFollower) startChild(c *child) bool {
 	if f.itemPath(c, false) {
 		return false
 	}
-	home, day, name := f.cfg.CodexHome, c.day, c.name
+	home, day, name, thread, launcher := f.cfg.CodexHome, c.day, c.name, c.thread, c.launcher
 	tr := sessionsource.Transcript{
 		SessionID:       c.id,
 		ParentSessionID: c.parent,
 		Agent:           AgentName,
 		CWD:             f.cfg.Repo,
 		NewAdapter:      func() sessionsource.Adapter { return transcript.NewCodexResponseRolloutAdapter() },
-		Open:            func() (*os.File, error) { return openRollout(home, day, name) },
+		Open:            func() (*os.File, error) { return openChild(home, day, name, thread, launcher) },
 		FormatTag:       formatRollout,
 		Edits:           editNaming(f.cfg.Repo, c.r.CWD),
 		Subagents:       subagentNaming(f.r.ID),
@@ -715,6 +750,37 @@ func (f *rolloutFollower) startChild(c *child) bool {
 	c.sess, c.failed, c.dirty = sess, false, true
 	f.cfg.report("Streaming Codex subagent " + c.thread + " of " + c.launcher)
 	return true
+}
+
+// errNotTheChild: a subagent's rollout, opened to stream it, no longer
+// names the subagent and its launcher (rewritten as another session's).
+var errNotTheChild = errors.New("codex: the subagent's saved file is another session's now")
+
+// openChild opens subagent thread's rollout (in day folder day, file name)
+// for its stream, launched by launcher: every open its stream makes (its
+// start, a reread, a new stream over a file rewritten, a reopen) checks the
+// file's session_meta, read through the handle returned, still names thread,
+// a subagent's, spawned by launcher. A file that doesn't (or whose
+// session_meta can't be read) isn't returned: the stream reads nothing of
+// it, and stops once the open has failed for sessionsource's wait (a
+// rewrite caught half written gets that long), its stream left open.
+func openChild(home, day, name, thread, launcher string) (*os.File, error) {
+	f, err := openRollout(home, day, name)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := readMeta(io.NewSectionReader(f, 0, maxRolloutHeader+1)) // ReadAt: f stays at its start
+	switch {
+	case err != nil:
+		err = fmt.Errorf("codex: subagent %s: %w", thread, err)
+	case meta.ID != thread || !meta.subagent() || meta.parent() != launcher:
+		err = fmt.Errorf("%w (subagent %s, launched by %s)", errNotTheChild, thread, launcher)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // itemPath feeds subagent c's decider what it hasn't read of c's file (up

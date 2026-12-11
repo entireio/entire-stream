@@ -1255,3 +1255,37 @@ func TestFollowSubagentParentFoundAtTheEnd(t *testing.T) {
 		}
 	}
 }
+
+// Subagents named in the worst order (each waits for the next, whose
+// rollout names the root last) are all found in one look: a subagent found
+// looks again at once for those waiting for it, not after their wait.
+func TestFollowSubagentChainFoundInOneLook(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	at := time.Now().AddDate(0, 0, -10) // day folders no one else watches
+	ths := []string{idAt(at, 1), idAt(at, 2), idAt(at, 3)}
+	days := childDays(spawn{thread: ths[0]})
+	cfg.failWatch = func(d string) error { // no Event: found only at a look
+		if slices.Contains(days, d) {
+			return errors.New("no more watches")
+		}
+		return nil
+	}
+	cfg.retryFrom = time.Minute
+	s, _ := spawningRoot(t, cfg, ths...)
+	for i, th := range ths {
+		parent := rolloutID
+		if i+1 < len(ths) {
+			parent = ths[i+1]
+		}
+		writeChild(t, cfg, th, childRollout(t, th, parent))
+	}
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	deadline := time.Now().Add(5 * time.Second)
+	for f.starter.count() < len(ths)+1 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := f.starter.count(); n != len(ths)+1 {
+		t.Fatalf("%d streams within 5 s, want %d; reports %q", n, len(ths)+1, f.reports.all())
+	}
+}

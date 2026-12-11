@@ -631,3 +631,30 @@ func TestChildTurnsReadAgainWhenRewritten(t *testing.T) {
 		t.Fatalf("rewritten longer, no turn started: running %v", running)
 	}
 }
+
+// A file whose first bytes can't be read (an I/O error, not a shorter
+// file) is taken as unchanged: looked at again next time.
+func TestHeadPrintReadErrorIsNoChange(t *testing.T) {
+	t.Parallel()
+	dir, err := os.Open(t.TempDir()) // ReadAt fails: a folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	h := headPrint{b: []byte("abc")}
+	if h.changed(dir) {
+		t.Fatal("a read error taken as a rewrite")
+	}
+	short := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(short, []byte("ab"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if !h.changed(f) {
+		t.Fatal("a file shorter than its first bytes noted: not a rewrite")
+	}
+}
