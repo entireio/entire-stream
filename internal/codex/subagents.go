@@ -732,7 +732,7 @@ func (f *rolloutFollower) startChild(c *child) bool {
 		ParentSessionID: c.parent,
 		Agent:           AgentName,
 		CWD:             f.cfg.Repo,
-		NewAdapter:      func() sessionsource.Adapter { return transcript.NewCodexResponseRolloutAdapter() },
+		NewAdapter:      subagentAdapter,
 		Open:            func() (*os.File, error) { return openChild(home, day, name, thread, launcher) },
 		FormatTag:       formatRollout,
 		Edits:           editNaming(f.cfg.Repo, c.r.CWD),
@@ -750,6 +750,29 @@ func (f *rolloutFollower) startChild(c *child) bool {
 	c.sess, c.failed, c.dirty = sess, false, true
 	f.cfg.report("Streaming Codex subagent " + c.thread + " of " + c.launcher)
 	return true
+}
+
+// sessionAdapter reads a session's saved rollout, as its stream does; a
+// subagent's takes the response_item path (subagentAdapter).
+func sessionAdapter() sessionsource.Adapter { return transcript.NewCodexRolloutAdapter() }
+
+// subagentAdapter reads a subagent's saved rollout, as its stream does: a
+// subagent's rollout takes the response_item path.
+func subagentAdapter() sessionsource.Adapter { return transcript.NewCodexResponseRolloutAdapter() }
+
+// RolloutAdapter is the adapter entire stream codex streams a saved rollout
+// with, by its session_meta (r's first line): a subagent's
+// (subagentAdapter), else a session's (sessionAdapter). For a tool that
+// replays a rollout as the stream reads it (stream-replay).
+func RolloutAdapter(r io.Reader) (func() sessionsource.Adapter, error) {
+	meta, err := readMeta(r)
+	if err != nil {
+		return nil, fmt.Errorf("codex: the rollout's session_meta: %w", err)
+	}
+	if meta.subagent() {
+		return subagentAdapter, nil
+	}
+	return sessionAdapter, nil
 }
 
 // errNotTheChild: a subagent's rollout, opened to stream it, no longer

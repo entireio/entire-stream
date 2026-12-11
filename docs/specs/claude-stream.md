@@ -1895,7 +1895,9 @@ session, `--agent cursor` and its transcript
 Codex session, `--agent codex` and its saved rollout
 (`~/.codex/sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl`), with `--transcript`
 repeated for each continuation, in order: that checks an `entire stream
-codex` stream exactly. For an OpenCode session,
+codex` stream exactly. A subagent's rollout is checked the same way, with
+`--session <root>:agent:<thread>`: its session_meta makes the tool read it
+on the response_item path, as the stream does (`codex.RolloutAdapter`). For an OpenCode session,
 `--agent opencode` and the stream's own session log
 (`.entire/tmp/opencode/<id>.redacted.jsonl` in the checkout), whose last
 state is what the snapshot must show.

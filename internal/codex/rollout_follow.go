@@ -930,7 +930,7 @@ func (f *rolloutFollower) startStream() (started, done bool) {
 		SessionID:  f.r.ID,
 		Agent:      AgentName,
 		CWD:        f.cfg.Repo,
-		NewAdapter: func() sessionsource.Adapter { return transcript.NewCodexRolloutAdapter() },
+		NewAdapter: sessionAdapter,
 		// The first file itself, or the session's files in order (its
 		// redacted log) once Codex saved a resumed turn to another.
 		Open:      open,
