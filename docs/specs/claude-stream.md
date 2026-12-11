@@ -1246,7 +1246,8 @@ subagent followed but not verified yet waits for it (two rollouts naming
 each other never verify: neither streams, and the end says so). A
 subagent stopped for good stops the subagents it launched, and theirs,
 their streams left open, each said once. One not written
-yet, or not readable for now (a system error), is looked for again when
+yet, or not readable for now (a system error, said at its first failure
+and, if it lasts, at the end), is looked for again when
 its day folders (watched from the spawn) change, and every 1 s, then
 2 s, up to every 30 s. Another ID, not a subagent's, an unrelated parent,
 a link, or past 256 subagents a session (its subagents' own included):

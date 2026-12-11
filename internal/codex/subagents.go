@@ -327,6 +327,8 @@ type child struct {
 
 	r         Rollout // its first file, once located and verified (r.Path "" until then)
 	awaits    string  // the parent its rollout names, followed but not verified yet: waited for
+	readErr   error   // the system's error reading its rollout or folder at the last look
+	readTold  bool    // that it couldn't be read was said
 	day, name string  // its day folder (y/m/d) and file name, once located
 	scan      spawnScan
 	turn      turnState                           // its turns: whether one runs, how much was read
@@ -571,7 +573,7 @@ func (f *rolloutFollower) followChildren(all bool) {
 // One not written yet is looked for again at the next look; one that isn't
 // c's launcher's subagent's is refused for good.
 func (f *rolloutFollower) locate(c *child) bool {
-	c.awaits = ""
+	c.awaits, c.readErr = "", nil
 	r, err := locateChild(f.cfg, c.thread, c.spawned, c.launcher)
 	var other *otherParentError
 	if errors.As(err, &other) {
@@ -587,9 +589,17 @@ func (f *rolloutFollower) locate(c *child) bool {
 			r, err = locateChild(f.cfg, c.thread, c.spawned, c.launcher)
 		}
 	}
+	var sys *fs.PathError
 	switch {
 	case errors.Is(err, errChildRefused):
 		f.drop(c, fmt.Sprintf("%s: %v", f.refusal(c.thread), err))
+		return false
+	case errors.As(err, &sys): // found, can't be read for now: said once
+		if !c.readTold {
+			c.readTold = true
+			f.cfg.report(fmt.Sprintf("Codex subagent %s: can't read its saved file for now (%v); reading it again shortly", c.thread, sys))
+		}
+		c.readErr = sys
 		return false
 	case err != nil:
 		return false
@@ -793,6 +803,9 @@ func (f *rolloutFollower) unstarted(c *child) {
 	switch {
 	case c.failed:
 		f.cfg.report(f.refusal(c.thread) + ": it could not be started (see above).")
+		return
+	case c.readErr != nil:
+		f.cfg.report(fmt.Sprintf("%s: it couldn't be read: %v.", f.refusal(c.thread), c.readErr))
 		return
 	case c.awaits != "":
 		f.cfg.report(fmt.Sprintf("%s: its saved file names subagent %s as its launcher, which was never streamed.", f.refusal(c.thread), c.awaits))

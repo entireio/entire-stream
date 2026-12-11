@@ -1110,3 +1110,28 @@ func TestFollowSubagentLauncherStopped(t *testing.T) {
 		t.Fatalf("calls %q, reports %q", sess.log(), f.reports.all())
 	}
 }
+
+// A subagent's rollout found but unreadable (its mode) is read again,
+// its error said once at its first failure, and the end says it couldn't
+// be read, not that it was never found.
+func TestFollowSubagentUnreadable(t *testing.T) {
+	t.Parallel()
+	skipUnreadable(t)
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	p := writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o600) }) //nolint:errcheck // readable again for TempDir's removal
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "the read error", func() bool { return f.reports.count("can't read its saved file for now") == 1 })
+	time.Sleep(3 * lookAgainEvery)
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if f.reports.count("can't read its saved file for now") != 1 || f.reports.count(refusalOf(thread)+": it couldn't be read: ") != 1 || f.reports.count("never found") != 0 {
+		t.Fatalf("reports %q", f.reports.all())
+	}
+}
