@@ -113,7 +113,14 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 							clearTimeout(t);
 							resolve();
 						};
-						const t = setTimeout(done, STOP_WAIT_MS);
+						const t = setTimeout(() => {
+							try {
+								cur.child.kill("SIGKILL");
+							} catch {
+								// Child may have already exited.
+							}
+							done();
+						}, STOP_WAIT_MS);
 						cur.child.once("close", done);
 						cur.child.once("error", done);
 					});
