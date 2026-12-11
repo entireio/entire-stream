@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Jd7ZohEtMLgeERTkmWsP11",
+  "agent_id": "a1305892c1fd7a876",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix the opencode timing test race",
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 88847,
+    "cache_read_tokens": 1709986,
+    "output_tokens": 10302,
+    "api_call_count": 20
+  },
+  "started_at": "2026-12-11T13:31:56.826137-08:00",
+  "completed_at": "2026-12-11T13:39:22.326949-08:00"
+}
