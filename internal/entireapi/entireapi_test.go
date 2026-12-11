@@ -290,6 +290,10 @@ func TestRepoIDOverrideOfAnotherRepoHasNoPath(t *testing.T) {
 	if repoPath, err := same.Repo(t.Context()); err != nil || repoPath != "/gh/acme/web" {
 		t.Fatalf("Repo with the checkout's own ID = %q, %v; want repo view's", repoPath, err)
 	}
+	lower := entireapi.New(f.bin, "", realDir(t), entireapi.WithRepoID("01arz3ndektsv4rrffq69g5fav"))
+	if repoPath, err := lower.Repo(t.Context()); err != nil || repoPath != "/gh/acme/web" {
+		t.Fatalf("Repo with lowercase checkout ID = %q, %v; want repo view's", repoPath, err)
+	}
 }
 
 func TestRepoIDOverrideMustBeAULID(t *testing.T) {

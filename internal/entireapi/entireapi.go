@@ -274,7 +274,7 @@ func (r *Resolver) fetchTarget(ctx context.Context) (target, error) {
 		repoID: strings.TrimSpace(view.RepoID),
 		repo:   strings.TrimSpace(view.Repo),
 	}
-	if r.repoID != "" && r.repoID != t.repoID {
+	if r.repoID != "" && !strings.EqualFold(r.repoID, t.repoID) {
 		// Streaming to another repo than the checkout's: its path is not
 		// this repo's, so there is none to link to.
 		t.repoID, t.repo = r.repoID, ""
