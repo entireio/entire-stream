@@ -5,9 +5,15 @@
 //   /entire stream off    — stop streaming (the session remains resumable)
 //   /entire stream status — say whether this session is streaming
 //
+// Tool:
+//   mcp__entire-stream__stream — passive, watch-only tool (`start` | `stop` | `status`)
+//     for natural-language requests in chat; `tool.check` always asks the user to
+//     confirm before starting or stopping.
+//
 // Lifecycle:
-//   - Streaming is per session and only ever starts on /entire stream: it
-//     sends the whole conversation so far, then follows it live.
+//   - Streaming is per session and only starts when the user runs /entire stream
+//     or confirms the stream tool prompt: it sends the whole conversation so far,
+//     then follows it live.
 //   - $.process.spawn ties the child to this module: /entire stream off,
 //     session end, a module reload or exit stops it.
 //   - /clear and /resume end the session the person opted in for, so both
@@ -257,6 +263,29 @@ export const register: Register = (on, options) => {
 
     return { text: "Usage: `/entire stream`, `/entire stream off`, or `/entire stream status`" };
   });
+
+  on("tool.check", { tool: "mcp__entire-stream__stream" }, async (_$, e, next) => {
+    const raw = (e.input as { action?: unknown } | undefined)?.action;
+    const action = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (action === "start") {
+      return {
+        decision: "ask" as const,
+        reason:
+          "Start streaming this session to Entire? This uploads the conversation so far " +
+          "(built-in secret redaction; repo redaction settings are not applied yet) and follows it live.",
+      };
+    }
+    if (action === "stop") {
+      return {
+        decision: "ask" as const,
+        reason: "Stop streaming this session to Entire?",
+      };
+    }
+    return next(e);
+  }).catch(() => ({
+    decision: "ask" as const,
+    reason: "Confirm running the Entire stream tool?",
+  }));
 
   on("tool.run", { tool: "mcp__entire-stream__stream" }, async ($, e) => {
     const raw = (e.input as { action?: unknown } | undefined)?.action;

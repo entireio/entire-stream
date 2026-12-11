@@ -36,6 +36,8 @@ Inside a Claude Code session (after at least one message has been written to the
 - `/entire stream status` — show whether this session is streaming
 - `/entire stream off` — stop streaming (the session remains resumable)
 
+The plugin also registers a passive, watch-only `stream` tool (`mcp__entire-stream__stream`, actions `start`, `stop`, `status`) so you can ask Claude in natural language (e.g. "stream this session to Entire"). `start` and `stop` always prompt you for explicit confirmation via `tool.check` before running, so untrusted file or tool output cannot start streaming silently.
+
 `/entire stream` also works while Claude is mid-turn. If the stream takes more than a few seconds to start, the command returns and the stream keeps starting in the background; `/entire stream status` shows when it is live.
 
 ### Lifecycle

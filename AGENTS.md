@@ -53,7 +53,7 @@ streams.
   `agentcontract`, `mise run test:agents`, nightly in CI), which check that
   the real agents still write their sessions where the agent packages look
   ([docs](docs/agent-contract-tests.md)). No live stream behaviour.
-- `plugins/claude-code`: optional Claude Code plugin module (installed from `.claude-plugin/marketplace.json`, or `claude --plugin-dir plugins/claude-code`) adding `/entire stream`, `/entire stream off`, and `/entire stream status` on top of `entire stream attach`. It does nothing until a command runs and writes nothing to Claude's settings; the streaming pipeline stays in Go.
+- `plugins/claude-code`: optional Claude Code plugin module (installed from `.claude-plugin/marketplace.json`, or `claude --plugin-dir plugins/claude-code`) adding `/entire stream`, `/entire stream off`, `/entire stream status`, and a watch-only `stream` tool (`mcp__entire-stream__stream`, which always asks the user to confirm before starting or stopping) on top of `entire stream attach`. It does nothing until a command runs or the user confirms the tool prompt, and writes nothing to Claude's settings; the streaming pipeline stays in Go.
 
 Follow [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and

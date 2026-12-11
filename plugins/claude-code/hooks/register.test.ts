@@ -334,3 +334,31 @@ test("stream tool starts, reports status, and stops in-process", async ($, on) =
   const badRes = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_4", input: { action: "bogus" } });
   expect(badRes.isError).toBe(true);
 });
+
+test("stream tool requires user confirmation on start and stop", async ($, on) => {
+  world(on, [], "s1");
+  on("tool.check", () => ({ decision: "allow" as const }));
+
+  const startCheck = await $.tool.check({
+    tool: "mcp__entire-stream__stream",
+    tool_use_id: "tc_1",
+    input: { action: "start" },
+  });
+  expect(startCheck.decision).toBe("ask");
+  expect(startCheck.reason).toMatch(/conversation so far/);
+  expect(startCheck.reason).toMatch(/built-in secret redaction/);
+
+  const stopCheck = await $.tool.check({
+    tool: "mcp__entire-stream__stream",
+    tool_use_id: "tc_2",
+    input: { action: "stop" },
+  });
+  expect(stopCheck.decision).toBe("ask");
+
+  const statusCheck = await $.tool.check({
+    tool: "mcp__entire-stream__stream",
+    tool_use_id: "tc_3",
+    input: { action: "status" },
+  });
+  expect(statusCheck.decision).toBe("allow");
+});
