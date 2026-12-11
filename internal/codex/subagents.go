@@ -358,6 +358,15 @@ const (
 	maxRetry = 30 * time.Second
 )
 
+// stopped says what dropping c does to its stream: none started, or
+// stopped and left open.
+func (c *child) stopped() string {
+	if c.sess != nil {
+		return "stopped streaming it, the stream stays open"
+	}
+	return "it is not streamed"
+}
+
 // later puts c's next look off: from (minRetry but in tests) after the
 // first failed one, then twice the last wait, at most maxRetry (or from).
 func (c *child) later(now time.Time, from time.Duration) {
@@ -495,10 +504,7 @@ func (f *rolloutFollower) drop(c *child, msg string) {
 		if d.dropped || d.launcher != c.thread {
 			continue
 		}
-		what := "it is not streamed"
-		if d.sess != nil {
-			what = "stopped streaming it, the stream stays open"
-		}
+		what := d.stopped()
 		f.drop(d, fmt.Sprintf("%s: its launcher, subagent %s, isn't streamed; %s.", f.refusal(d.thread), c.thread, what))
 	}
 }
@@ -543,6 +549,9 @@ func (f *rolloutFollower) followChildren(all bool) {
 		if c.r.Path == "" && !f.locate(c) {
 			c.dirty = false
 			c.later(now, f.cfg.firstRetry())
+			continue
+		}
+		if !f.reverified(c) {
 			continue
 		}
 		if c.unwatched {
@@ -620,22 +629,45 @@ func (f *rolloutFollower) locate(c *child) bool {
 // launcherOf is the launcher thread and stream ID for a subagent (thread)
 // whose rollout names parent: the root, or a subagent followed and
 // verified (located: its own rollout names its launcher, back to the
-// root), other than itself. A subagent followed but not verified yet is
-// waited for (ErrUnknownSession): two rollouts naming each other, or one
-// naming a foreign session's subagent, never verify. Any other parent is
-// refused (errChildRefused).
+// root), other than itself. Any other parent, followed but not verified
+// yet or not followed yet (named later, by a file not read yet), is waited
+// for (ErrUnknownSession): two rollouts naming each other, or one naming a
+// foreign session's subagent, never verify. A parent dropped, or the
+// subagent itself, is refused (errChildRefused).
 func (f *rolloutFollower) launcherOf(parent, thread string) (launcher, stream string, err error) {
 	if parent == f.r.ID {
 		return f.r.ID, f.r.ID, nil
 	}
 	p := f.children[parent]
 	switch {
-	case p == nil || p.dropped || parent == thread:
-		return "", "", fmt.Errorf("codex: %w %s: its parent %s isn't a subagent followed", errChildRefused, thread, parent)
-	case p.r.Path == "":
+	case parent == thread || p != nil && p.dropped:
+		return "", "", fmt.Errorf("codex: %w %s: its parent %s isn't a subagent streamed", errChildRefused, thread, parent)
+	case p == nil || p.r.Path == "":
 		return "", "", fmt.Errorf("codex: %w %s: its parent %s isn't verified yet", ErrUnknownSession, thread, parent)
 	}
 	return p.thread, p.id, nil
+}
+
+// reverified reports whether located subagent c's rollout is still its:
+// one rewritten from its start (its first bytes as read differ) is
+// verified again (checkChild), and c dropped, its subagents too, unless it
+// still is: the rewritten content is never streamed.
+func (f *rolloutFollower) reverified(c *child) bool {
+	file, err := openRollout(f.cfg.CodexHome, c.day, c.name)
+	if err != nil {
+		return true // looked at again at its next change
+	}
+	changed := c.head.changed(file) || c.scan.head.changed(file)
+	_ = file.Close()
+	if !changed {
+		return true
+	}
+	if _, err = checkChild(f.cfg, c.thread, c.launcher, c.day, c.name); err == nil {
+		return true
+	}
+	what := c.stopped()
+	f.drop(c, fmt.Sprintf("%s: its saved file was rewritten and isn't its own any more (%v); %s.", f.refusal(c.thread), err, what))
+	return false
 }
 
 // watchChild watches located subagent c's day folder. While it can't, c is
@@ -732,10 +764,7 @@ func (f *rolloutFollower) itemPath(c *child, final bool) bool {
 	if !item {
 		return false
 	}
-	what := "it is not streamed"
-	if c.sess != nil {
-		what = "stopped streaming it, the stream stays open"
-	}
+	what := c.stopped()
 	f.drop(c, fmt.Sprintf("%s: its saved file takes the item path, which a Codex subagent's stream doesn't read (a newer Codex); %s.", f.refusal(c.thread), what))
 	return true
 }
@@ -757,7 +786,19 @@ func (f *rolloutFollower) childrenDue(now time.Time) bool {
 // ones are returned for End, by name.
 func (f *rolloutFollower) endChildren() []sessionsource.Named {
 	f.childrenSaid = true
-	f.followChildren(true)
+	// Looked at until nothing changes (a parent found late in a look lets
+	// the subagent waiting for it start at the next). Each look but the
+	// last follows, locates or drops one more subagent (a stream stops only
+	// as its subagent is dropped), so the looks are bounded.
+	last := f.childrenState()
+	for range 3*f.cfg.maxChildren() + 1 {
+		f.followChildren(true)
+		now := f.childrenState()
+		if now == last {
+			break
+		}
+		last = now
+	}
 	f.childTurns()
 	var named []sessionsource.Named
 	for _, c := range f.childOrder {
@@ -778,6 +819,25 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 		}
 	}
 	return named
+}
+
+// childrenState counts the subagents followed, located, started and
+// dropped: a look that changes none of them changed nothing the end says.
+func (f *rolloutFollower) childrenState() [4]int {
+	var n [4]int
+	n[0] = len(f.childOrder)
+	for _, c := range f.childOrder {
+		if c.r.Path != "" {
+			n[1]++
+		}
+		if c.sess != nil {
+			n[2]++
+		}
+		if c.dropped {
+			n[3]++
+		}
+	}
+	return n
 }
 
 // childTurns reads the turns of the subagents found (turnState; a file
@@ -823,7 +883,7 @@ func (f *rolloutFollower) unstarted(c *child) {
 		f.cfg.report(fmt.Sprintf("%s: it couldn't be read: %v.", f.refusal(c.thread), c.readErr))
 		return
 	case c.awaits != "":
-		f.cfg.report(fmt.Sprintf("%s: its saved file names subagent %s as its launcher, which was never streamed.", f.refusal(c.thread), c.awaits))
+		f.cfg.report(fmt.Sprintf("%s: its saved file names subagent %s as its launcher, which was never verified as this session's subagent.", f.refusal(c.thread), c.awaits))
 		return
 	}
 	f.cfg.report(f.refusal(c.thread) + ": its saved file was never found.")

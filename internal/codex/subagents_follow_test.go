@@ -278,8 +278,10 @@ func TestFollowSubagentWrittenLater(t *testing.T) {
 	}
 }
 
-// A subagent whose rollout names another parent is reported once and not
-// streamed, nor looked for again.
+// A subagent whose rollout names another parent, one no rollout of the
+// session names (another session's), is never streamed: it waits for that
+// parent to be verified (a file not read yet may name it), and the end says
+// once why it wasn't streamed.
 func TestFollowSubagentRefused(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
@@ -287,17 +289,21 @@ func TestFollowSubagentRefused(t *testing.T) {
 	s, path := spawningRoot(t, cfg, thread)
 	writeChild(t, cfg, thread, childRollout(t, thread, threadB))
 	f := followOn(t, cfg, s, &fakeStarter{}, true)
-	refusal := refusalOf(thread)
-	waitFor(t, "the refusal", func() bool { return f.reports.count(refusal) == 1 })
+	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
+	time.Sleep(lookAgainEvery) // the subagent looked for
 	root := told(t, f.starter, rolloutID)
 	before := root.changes()
 	appendFile(t, path, spawnLineOf(t, thread)) // named again
 	waitFor(t, "the root's change", func() bool { return root.changes() > before })
 	time.Sleep(2 * lookAgainEvery)
+	refusal := refusalOf(thread)
+	if f.reports.count(refusal) != 0 {
+		t.Fatalf("refused before the end: %q", f.reports.all())
+	}
 	if err := f.exit(t); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.count(); n != 1 || f.reports.count(refusal) != 1 || f.reports.count("was spawned by") != 1 {
+	if n := f.starter.count(); n != 1 || f.reports.count(refusal) != 1 || f.reports.count("names subagent "+threadB+" as its launcher, which was never verified") != 1 {
 		t.Fatalf("%d streams, reports %q", n, f.reports.all())
 	}
 }
@@ -1165,5 +1171,87 @@ func TestFollowSubagentUnreadable(t *testing.T) {
 	}
 	if f.reports.count("can't read its saved file for now") != 1 || f.reports.count(refusalOf(thread)+": it couldn't be read: ") != 1 || f.reports.count("never found") != 0 {
 		t.Fatalf("reports %q", f.reports.all())
+	}
+}
+
+// A subagent named (in a sibling's file) before the root names its parent:
+// it waits for its parent, and streams once that is verified.
+func TestFollowSubagentParentNamedLater(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	a, c, g := fresh(1), fresh(2), fresh(3)
+	s, rootPath := spawningRoot(t, cfg, a)
+	writeChild(t, cfg, a, childRollout(t, a, rolloutID)+spawnLineOf(t, g))
+	writeChild(t, cfg, g, childRollout(t, g, c))
+	writeChild(t, cfg, c, childRollout(t, c, rolloutID))
+	f := followOn(t, cfg, s, &fakeStarter{}, false)
+	waitFor(t, "the sibling", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+a) })
+	time.Sleep(2 * lookAgainEvery)
+	if f.reports.count(refusalOf(g)) != 0 {
+		t.Fatalf("refused while its parent isn't named yet: %q", f.reports.all())
+	}
+	appendFile(t, rootPath, spawnLineOf(t, c))
+	gid := rolloutID + ":agent:" + g
+	waitFor(t, "the grandchild", func() bool { return startedOnce(f.starter, gid) })
+	if ts, _ := f.starter.of(gid); ts[0].ParentSessionID != rolloutID+":agent:"+c {
+		t.Fatalf("parent %q", ts[0].ParentSessionID)
+	}
+}
+
+// A located subagent's rollout rewritten as another session's (its
+// session_meta naming another ID and parent) is verified again: stopped,
+// its stream left open, said once; the new content isn't streamed.
+func TestFollowSubagentRewrittenAsAnother(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	c, foreign, other := fresh(1), fresh(2), fresh(3)
+	s, _ := spawningRoot(t, cfg, c)
+	path := writeChild(t, cfg, c, childRollout(t, c, rolloutID))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	id := rolloutID + ":agent:" + c
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	sess := told(t, f.starter, id)
+	time.Sleep(lookAgainEvery) // its first reads done
+	before := sess.changes()
+	data := childRollout(t, other, foreign) + strings.Repeat(`{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}`+"\n", 50)
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the subagent stopped", func() bool { return sess.log() == callsStopped })
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if sess.changes() != before || f.reports.count(refusalOf(c)+": its saved file was rewritten") != 1 {
+		t.Fatalf("changes %d (before %d), reports %q", sess.changes(), before, f.reports.all())
+	}
+}
+
+// The end looks at the subagents until nothing changes: a parent found in
+// its last look lets the subagent waiting for it start.
+func TestFollowSubagentParentFoundAtTheEnd(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	at := time.Now().AddDate(0, 0, -10) // day folders no one else watches
+	x, p := idAt(at, 1), idAt(at, 2)
+	days := childDays(spawn{thread: x})
+	cfg.failWatch = func(d string) error { // no Event: found only at a look
+		if slices.Contains(days, d) {
+			return errors.New("no more watches")
+		}
+		return nil
+	}
+	cfg.retryFrom = time.Minute // looked for at once, then not before the end
+	s, _ := spawningRoot(t, cfg, x, p)
+	writeChild(t, cfg, x, childRollout(t, x, p))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	time.Sleep(2 * lookAgainEvery)
+	writeChild(t, cfg, p, childRollout(t, p, rolloutID))
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range []string{x, p} {
+		if !startedOnce(f.starter, rolloutID+":agent:"+th) {
+			t.Errorf("%s not streamed: %q", th, f.reports.all())
+		}
 	}
 }
