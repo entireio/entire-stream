@@ -77,6 +77,18 @@ func (f *fakeStarter) started() []string {
 	return ids
 }
 
+// transcript is the transcript st started for stream, if any.
+func (f *fakeStarter) transcript(stream string) (sessionsource.Transcript, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, tr := range f.starts {
+		if tr.SessionID == stream {
+			return tr, true
+		}
+	}
+	return sessionsource.Transcript{}, false
+}
+
 // fakeOpenCode is an opencode data folder and a fake opencode of one
 // version. It answers --version, and takes only that version's commands:
 // OpenCode 1's `session list --format json` and `export <id>`, or OpenCode
@@ -133,6 +145,7 @@ func newFakeOpenCode(t *testing.T, version string) *fakeOpenCode {
 D='` + folder + `'
 V='` + version + `'
 export_session() {
+	printf '%s\n' "$1" >> "$D/exported"
 	if [ -f "$D/fail" ]; then rm -f "$D/fail"; echo "Error: database is locked" >&2; exit 1; fi
 	cat "$D/export-$1.json"
 }
@@ -202,6 +215,27 @@ func (o *fakeOpenCode) touch(t *testing.T) {
 	_ = f.Close()
 }
 
+// exportsOf is how many times opencode exported session id.
+func (o *fakeOpenCode) exportsOf(id string) int {
+	b, err := os.ReadFile(filepath.Join(o.folder, "exported"))
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == id {
+			n++
+		}
+	}
+	return n
+}
+
+// exportsAs makes exporting session id print export.
+func (o *fakeOpenCode) exportsAs(t *testing.T, id, export string) {
+	t.Helper()
+	o.write(t, "export-"+id+".json", export)
+}
+
 type syncLines struct {
 	mu    sync.Mutex
 	lines []string
@@ -230,7 +264,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 // once Follow's first look is done (it waits for a session or started
 // one): a change the test makes while that look's opencode runs would be
 // taken for the run's own (follow-up 106).
-func follow(t *testing.T, o *fakeOpenCode, s Session, st *fakeStarter) (end chan struct{}, done chan error) {
+func follow(t *testing.T, o *fakeOpenCode, s Session, st Starter) (end chan struct{}, done chan error) {
 	t.Helper()
 	end, done = make(chan struct{}), make(chan error, 1)
 	go func() { done <- Follow(t.Context(), o.cfg, s, st, end) }()
@@ -291,7 +325,9 @@ func TestFollowFindsTheNewSession(t *testing.T) {
 				t.Errorf("session calls %q, want it ended and flushed", got)
 			}
 			tr := st.starts[0]
-			if tr.Agent != AgentName || tr.CWD != o.cfg.Repo || tr.RewritesInPlace {
+			// Tagged: a stream an earlier build recorded (no subagent.spawned
+			// events, so numbered otherwise) starts again once from seq 1.
+			if tr.Agent != AgentName || tr.CWD != o.cfg.Repo || tr.RewritesInPlace || tr.FormatTag != formatSubagents {
 				t.Errorf("transcript %+v", tr)
 			}
 			if r := o.reports.String(); strings.Count(r, "Skipping new OpenCode session ses_elsewhere") != 1 {
@@ -380,11 +416,14 @@ func TestFollowRetriesAFailedExport(t *testing.T) {
 			if n := testLogSize(o.cfg); n != 0 {
 				t.Fatalf("the failed export wrote %d bytes", n)
 			}
-			if l, err := List(o.cfg.Repo); err != nil || len(l) != 1 || !l[0].ExportFailed {
-				t.Fatalf("List while the export fails = %+v, %v; want it marked failed", l, err)
-			}
-			o.touch(t)
-			waitFor(t, "the retry", func() bool { return testLogSize(o.cfg) > 0 })
+			// The failure is reported before the log is marked.
+			waitFor(t, "the mark", func() bool {
+				l, err := List(o.cfg.Repo)
+				return err == nil && len(l) == 1 && l[0].ExportFailed
+			})
+			// A touch inside the wait: one taken by the look's own
+			// fingerprint is followed by another (the fake removed fail).
+			waitFor(t, "the retry", func() bool { o.touch(t); return testLogSize(o.cfg) > 0 })
 			waitFor(t, "the mark's removal", func() bool {
 				l, err := List(o.cfg.Repo)
 				return err == nil && len(l) == 1 && !l[0].ExportFailed

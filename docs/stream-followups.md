@@ -310,18 +310,31 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 
 Missing features, gaps for less common options, and robustness.
 
-- **22. Subagents of subagents.** _(Subagents)_ What: link a subagent's own launches
-    (`subagent.spawned` on the child's stream). Why: only root sessions get
-    `Transcript.Subagents`, so a subagent that launches another one streams
-    it, but its card isn't linked. Where: `claude` (`start`: pass the naming
-    for child sessions too, with the child's id as the parent).
+- **22. Subagents of subagents.** _(Subagents)_ What: link a Claude subagent's own launches
+    (`subagent.spawned` on the child's stream). Why: for Claude and Codex
+    only root sessions get `Transcript.Subagents` (OpenCode's subagents get
+    the naming too), so a Claude subagent that launches another one streams
+    it, but its card isn't linked. And the CLI's exported Claude adapter
+    sets `agent.id` only from `toolUseResult.agentId`, which Claude Code
+    2.1.311+ no longer writes in subagent transcripts (the CLI reads the
+    `agentId: <id>` trailer of an `Agent` call's result only in unexported
+    code). Where: first a CLI PR (the exported adapter falls back to the
+    last `agentId:` trailer in an `Agent` call's result text when the
+    structured field is missing; `Convert` and the adapter stay identical),
+    then `claude`, pinning that CLI: every transcript, children included,
+    gets a `Subagents` naming whose `ChildSessionID` builds from the root;
+    a child's `ParentSessionID` stays the root (a subagent file is opened
+    before the record naming its launcher is read; the launch card on its
+    launcher's stream shows the nesting).
 
 - **28. Pi subagents.** _(Pi)_ What: stream the sessions of Pi's subagents as linked
     child sessions. Why: Pi has none built in; subagent extensions start
     separate `pi` processes, whose sessions `entire stream pi` doesn't
-    follow. Where: `pi` (find and follow the child's file, as `claude`
-    does its subagents) and the CLI's Pi adapter (mark launches with
-    `result.agent.id`); needs evidence of what the extensions write.
+    follow. Where: phase 2 of the subagent work, with a spec of its own,
+    after the CLI's Pi support: the CLI's Pi converter rebuilding a
+    subagent from the extension's tool result (`details.results[].messages`;
+    the example extension runs `pi --no-session`, so there is no child
+    file), then `pi`; needs evidence of what the extensions write.
 
 - **41. Droid's Workers.** _(Droid)_ What: stream a Worker's session (a Droid
     subagent) as a linked child session. Why: Droid writes each Worker's
@@ -827,10 +840,21 @@ Missing features, gaps for less common options, and robustness.
 - **87. Codex subagents.** _(Codex)_ What: stream a Codex session's subagents as
     linked child sessions. Why: out of scope for the first version: their
     rollouts are skipped by discovery and `list`, and a spawn shows as a
-    tool call without a linked child. Where: `codex` (find the children's
-    rollouts by `session_meta`'s parent thread and follow them as `claude`
-    does its subagents), `Transcript.Subagents`, and the CLI's mapping
-    (`result.agent.id` is set for spawns already).
+    tool call without a linked child. And a `thread_spawn` child's rollout
+    takes the CLI's response_item path, which
+    `transcript.NewCodexRolloutAdapter` doesn't implement, so
+    `internal/codex` refuses such rollouts. Where: first a CLI PR (an
+    exported live adapter for the response_item path whose folded output
+    equals `Convert`'s for the same bytes), then `codex`, pinning that CLI:
+    a child is named by a tracked rollout's spawn records (`agent.id`, the
+    child's thread ID; the item path gives two tool calls per spawn, so the
+    naming keeps one launch per child), its rollout found as the CLI finds
+    it (`rollout-*-<id>.jsonl` in the day folders, verified by
+    `session_meta.payload.id`; copied, not imported) and looked for again
+    while not yet written; the refusal of subagent rollouts stays for root
+    discovery only; a child ends with its root, with the same 5 s settle.
+    Before that, one manual Codex run with `spawn_agent` for a committed
+    parent and child fixture.
 
 - **88. Codex's resumed-session logs are never cleaned up.** _(Codex)_ What: remove
     old logs from `.entire/tmp/codex/`. Why: a session saved in more than
@@ -927,7 +951,8 @@ Missing features, gaps for less common options, and robustness.
     fixes in `opencode`.
 
 - **102. OpenCode session logs pile up and grow.** _(OpenCode)_ What: prune
-    old `.entire/tmp/opencode/` logs (as the status logs are, keeping those
+    old `.entire/tmp/opencode/` logs and the subagent folders
+    `<root>.subagents/` (as the status logs are, keeping those
     of sessions being streamed and those whose stream is open), and bound a
     log's growth. Why: a message is written again whole each time it changes
     (at most once a second while it streams), so a long reply with large
@@ -937,7 +962,8 @@ Missing features, gaps for less common options, and robustness.
 
 - **103. An OpenCode session log lost while its stream is open.**
     _(OpenCode)_ What: start a new stream when the log is gone but the
-    stream state is not. Why: a new log, rebuilt from the latest export,
+    stream state is not (a root's, and one in the subagent folders
+    `<root>.subagents/`). Why: a new log, rebuilt from the latest export,
     gives fewer and different events than the stream sent (the superseded
     snapshots are missing), and `sessionsource` treats the log as
     append-only: a shorter one is `ErrTranscriptShrunk` (a new stream, which
@@ -946,22 +972,16 @@ Missing features, gaps for less common options, and robustness.
     open stream state means a new stream), with `livestream` exposing the
     saved state per session.
 
-- **104. OpenCode subagents.** _(OpenCode)_ What: stream the `task` tool's
-    child sessions (OpenCode 2's `subagent`) as linked child sessions, with
-    `subagent.spawned`. Why: they are separate sessions (`parentID`), left
-    out of `session list` (roots only), so only the parent is streamed, and
-    a child's edits send no `files.edited`. Where: `opencode` (export each
-    child the parent's tool parts name, `state.metadata.sessionId`, into its
-    own log, with `Transcript.Subagents`) and the CLI's OpenCode adapter
-    (`result.agent.id`, which it sets).
-
 - **105. What OpenCode's contract test leaves out.** _(OpenCode)_ Done:
     `internal/opencode/contract_test.go` (`mise run test:agents`, and a
     nightly job each for the latest OpenCode 1.x and 2.x) runs the real
     `opencode run` in each checkout case (a subfolder and a link
     included) and checks the version read, `db path` / `debug paths db`,
     `session list`, the export's shape, and that `Expect` and `Follow` take
-    the new session, with and without a relative `OPENCODE_DB`
+    the new session, with and without a relative `OPENCODE_DB`, and
+    `TestContractSubagent` that a running `task` call (OpenCode 2's
+    `subagent`) names its subagent, whose export names the root as its
+    parent, and that the CLI's adapter links the completed call to it
     ([docs](agent-contract-tests.md)). What is left: the terminal UI's
     session (the test runs `opencode run`, which writes to the same
     database), an absolute `OPENCODE_DB`, a build of another release
@@ -981,6 +1001,49 @@ Missing features, gaps for less common options, and robustness.
     agent on the same transcript. The list's hint says so for now. Where:
     each agent's command package (a process check like Codex's
     `otherCodex`), before launch.
+
+- **118. `list` leaves out a root's subagents.** _(OpenCode)_ What: count
+    a root's subagents' unacked events in `list`'s counts, and show a
+    subagent's failed export in its root's transcript status. Why: `list`
+    shows root sessions only and reads only the root's stream state and
+    log, so a root whose subagent still has events to send, or whose
+    subagent's last export failed (`<child>.export-failed`), shows as all
+    sent. Where: `internal/stream/list.go` and each agent's `List`
+    (`opencode.List`: the child folder).
+
+- **121. A nested subagent's failed first export isn't retried after its
+    launcher's last export.** _(OpenCode)_ What: retry a subagent whose
+    first export (or start) failed on the next change, not only when its
+    launcher names it again. Why: a subagent is followed only from its
+    launcher's export (`adopt`), and one that failed isn't tracked, so
+    only that export names it again; the root is exported on every change, but a
+    subagent launcher, once final-exported, isn't exported again until it
+    is active again, so its failed subagent is never streamed. Where:
+    `opencode` (`follow.go`, `follow`: keep the failed ones, with their
+    launcher, to try on the next change).
+
+- **124. What the subagent tests leave out.** _(OpenCode)_ What: test, at
+    the ingest level, an undone launching message in the middle of a run;
+    resuming a half-streamed subagent through the command (nothing lost or
+    duplicated, and an identical seq 1 when its `session.open` was never
+    acked); `--unstreamed` showing the root only; and a `metadata.background`
+    call from a real OpenCode. Why: the unit tests of `internal/opencode`
+    cover these with the fake `opencode`, not through the command and the
+    `httptest` ingest, and no real OpenCode has run a background subagent
+    under test. Where: `internal/stream/opencode` (`opencode_test.go`) and
+    `internal/opencode/contract_test.go`.
+
+- **129. A finished OpenCode subagent changed between task calls.**
+    _(OpenCode)_ What: stream, during the run, a change to a finished
+    subagent that no new task call names (the user switches into the child
+    session in OpenCode and prompts it, or reverts in it), e.g. by reading
+    which sessions the database change touched (`session list`'s
+    `updated`) and exporting those. Why: a finished subagent is exported
+    again only when a launcher's new call names it, or once more at the
+    end (within the final flush's 5 s); such a change shows only at the
+    end, or not at all past that time. We have not confirmed OpenCode
+    lets a user do this (tests never run real OpenCode). Where: `opencode`
+    (`follow.go`, `look` and `due`; `cli.go`'s session list).
 
 ## Low
 
@@ -1194,8 +1257,14 @@ Edge cases, checks and tidying.
     nothing while the database changed under it by one confirming export; a
     write landing during that confirming export (which asks for no other, or
     opencode's own touch would loop) waits for the session's next change or
-    the export at the end. Where: `opencode` (`follower.look`): OpenCode's
-    own `time.updated` of the session, via `session list`.
+    the export at the end. The fingerprint is shared by the root and its
+    subagents, so a write to one session landing while another's export
+    runs waits the same way when that export is a confirming one or itself
+    changed something (only the session that changed is exported again).
+    Nothing is lost; the session lags until its next change or the end.
+    Where: `opencode` (`follower.look`, `take`): OpenCode's own
+    `time.updated` of each session, via `session list` (roots only: a
+    subagent's from its export).
 
 - **107. OpenCode's other modes.** _(OpenCode)_ What: stream `opencode run`,
     `mini`, `--server` (OpenCode 2), a project path, and `-s <new id>`
@@ -1297,3 +1366,65 @@ Edge cases, checks and tidying.
     Where: the CLI's `transcript/jsonl_records.go` and `compact.go`; here
     `internal/claude/queued.go`, `tools/stream-replay` (`agents`), and
     `internal/agentcontract`.
+
+- **119. The CLI's subagent file locations in an exported package.**
+    _(Dependencies, release and cleanup)_ What: move the CLI's logic that
+    finds a subagent's file (Codex's `rolloutsBySessionID` and
+    `loadVerifiedRollout`, Claude's `ResolveSubagentTranscriptPath`) into
+    an exported CLI package. Why: it is unexported (under `cmd/`), so
+    entire-stream copies it, and the copies can drift from the CLI's
+    checkpoints. Where: entireio/cli, then `claude` and `codex` import it.
+
+- **120. Cards for refused OpenCode subagents link to no stream.**
+    _(OpenCode)_ What: send no `subagent.spawned`, or one marked as not
+    streamed, for a subagent the follower refused. Why: `subagentNaming`
+    names any valid ID within 128 characters, so a subagent refused for
+    its parent (`info.parentID`) or by the cap of 256 still gets a card
+    whose `childSessionId` has no stream. Where: `opencode`
+    (`subagents.go`, `subagentNaming`, told the follower's refusals).
+
+- **122. An OpenCode subagent whose export or start keeps failing.**
+    _(OpenCode)_ What: back off, or give up after some failures, when a
+    subagent's export or start keeps failing (one deleted, say), and bound
+    the closing summary's lines for subagents never started. Why: a failed
+    subagent is exported again on every change of the database while it is
+    due, and one never started (`unstarted`, its first export or its start
+    failed) every time its launcher is exported, one `opencode` run (about
+    0.4 s, at most 30 s) each time; and each never started gets its own
+    `NotStreaming` line at the end, so many can pass the 32 serious lines
+    `agentrun`'s `Status` keeps, crowding out other ones. Where: `opencode`
+    (`follow.go`, `due`, `follow` and `finish`).
+
+- **123. A resume exports every seeded OpenCode subagent at once.**
+    _(OpenCode)_ What: export the subagents seeded from the child folder
+    lazily (when a launcher names them, or when the database changes for
+    them). Why: a resume's first look exports each one once, up to 256
+    exports of about 0.4 s each, so the root's next changes wait until
+    that look is done. Where: `opencode` (`follow.go`, `seed`).
+
+- **125. A resume can export a seeded nested OpenCode subagent twice.**
+    _(OpenCode)_ What: export a seeded subagent once on a resume even when
+    it is listed before its launcher. Why: seeded subagents are exported in
+    the child folder's order; a nested one listed before its launcher is
+    exported first, then its launcher's first export (which has no task
+    parts noted yet) takes its call for a new one and asks for another
+    export. One extra `opencode` run; no event is duplicated. Where:
+    `opencode` (`follow.go`, `seed` and `adopt`: seed a launcher's parts,
+    or order seeded subagents after their launchers).
+
+- **126. The OpenCode subagent cap is reported once per refused
+    subagent.** _(OpenCode)_ What: say the cap of 256 subagents once a
+    session. Why: each refusal names its subagent, so `reportOnce` says the
+    cap again for every subagent past it. Where: `opencode` (`follow.go`,
+    `follow` and `seed`, through `skip`).
+
+- **128. OpenCode sessions and the 32 MiB cap.** _(OpenCode)_ What:
+    check how entire-api counts a replaced message toward its 32 MiB per
+    session, and send less of a message that grows if it counts every
+    copy. Why: a message that changes is sent again whole each time (at
+    most once a second while it streams), so a long reply, or a subagent
+    that works long, may reach the cap, past which its stream stops, well
+    before its transcript is that large (each subagent is a stream of its
+    own, with its own cap). Where: entire-api's ingest count, else
+    `opencode` (the log's lines: a growing message's parts apart); see 3
+    and 102.

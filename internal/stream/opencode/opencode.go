@@ -22,6 +22,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// IsSessionID reports whether id is an OpenCode session ID ("ses_…"), so
+// a reference without an agent can be told OpenCode's.
+func IsSessionID(id string) bool { return agent.ValidID(id) }
+
 const (
 	// openCodeBinName is the opencode launched, from PATH.
 	openCodeBinName = "opencode"
@@ -49,7 +53,9 @@ Entire while it runs. Arguments after -- go to OpenCode: --session <id> and
 path, subcommands and OpenCode 2's --server aren't supported. OpenCode keeps
 sessions in its database, so each change is read with opencode's own export;
 the redacted messages are logged to
-.entire/tmp/opencode/<session-id>.redacted.jsonl.
+.entire/tmp/opencode/<session-id>.redacted.jsonl. Subagents stream as
+child sessions of the session, logged in
+.entire/tmp/opencode/<session-id>.subagents/.
 
 Examples:
   entire stream opencode
