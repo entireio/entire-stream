@@ -140,6 +140,19 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		await Promise.all([...streams.keys()].map((sid) => stopSession(sid)));
 	};
 
+	const onProcessExit = () => {
+		for (const cur of streams.values()) {
+			cur.stopped = true;
+			try {
+				cur.child.kill("SIGTERM");
+			} catch {
+				// Child may have already exited.
+			}
+		}
+		streams.clear();
+	};
+	process.once("exit", onProcessExit);
+
 	const startSession = async (sessionId: string): Promise<{ message: string; variant: ToastVariant }> => {
 		if (!isValidSessionId(sessionId)) {
 			return { message: "Could not determine a valid OpenCode session ID.", variant: "error" };
@@ -321,6 +334,7 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		},
 
 		dispose: async () => {
+			process.off("exit", onProcessExit);
 			await stopAll();
 		},
 	};
