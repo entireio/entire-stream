@@ -1409,6 +1409,22 @@ and cloud sessions, and long-running sessions).
   be running); attaching again resumes from the last acked event with no
   lost or duplicated events.
 
+#### Optional Claude Code plugin (`plugins/claude-code`)
+
+An optional, user-loaded Claude Code plugin module
+(`claude --plugin-dir plugins/claude-code`) registers `/entire` with
+`/entire stream`, `/entire stream off`, and `/entire stream status`. It
+writes nothing to Claude's settings and does nothing until invoked:
+
+- `/entire stream` validates the current `$.session.id()` and spawns
+  `entire stream attach claude:<id>` via `$.process.spawn` so Claude Code
+  owns and cleans up the child process on `/entire stream off`, reload, or
+  exit; if no transcript exists on disk yet, it asks the user to send a
+  message first.
+- `/clear` (`session.end` with `reason === "clear"`) and exit stop
+  streaming; `/resume` (`reason === "resume"`) stops the previous stream
+  and re-attaches automatically on the resumed session's next turn.
+
 ### `entire stream list`
 
 `claude.List` (and the other agents' `List`), a table under the header

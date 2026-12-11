@@ -22,6 +22,8 @@ jobs:
       - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
       - name: Unit tests
         run: mise run test:ci
+      - name: Claude Code plugin tests
+        run: node --test plugins/claude-code/hooks/register.test.mjs
 
   # The same tests on Windows: the locks, renames, .cmd launches and folder
   # names there have code of their own (the _windows.go files). Tests whose

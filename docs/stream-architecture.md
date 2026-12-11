@@ -79,8 +79,8 @@ one is placed on purpose.
 `/entire stream off`, and `/entire stream status` slash commands. It is a thin
 trigger over `entire stream attach claude:<id>` via Claude Code's in-process
 `$.process.spawn` API: it writes nothing to Claude's settings, installs no
-hooks automatically, and leaves all transcript reading, redaction, and
-streaming in the Go layers above.
+hooks automatically, and leaves all transcript reading and streaming in the
+Go layers above.
 
 ### Protocol: `livestream`
 
