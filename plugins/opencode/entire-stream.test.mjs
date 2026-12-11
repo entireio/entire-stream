@@ -183,3 +183,20 @@ exec sleep 30
 
   await hooks.dispose();
 });
+
+test("entire_stream tool starts, checks status, and stops in-process", async (t) => {
+  const env = withFakeEntire(t, LIVE_SCRIPT);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  const startMsg = await hooks.tool.entire_stream.execute({ action: "start" }, { sessionID: "ses_t1" });
+  assert.match(startMsg, /Streaming to Entire/);
+
+  const statusMsg = await hooks.tool.entire_stream.execute({ action: "status" }, { sessionID: "ses_t1" });
+  assert.match(statusMsg, /Streaming session ses_t1/);
+
+  const stopMsg = await hooks.tool.entire_stream.execute({ action: "stop" }, { sessionID: "ses_t1" });
+  assert.match(stopMsg, /Stopped streaming/);
+
+  const badMsg = await hooks.tool.entire_stream.execute({ action: "bogus" }, { sessionID: "ses_t1" });
+  assert.match(badMsg, /Expected action/);
+});
