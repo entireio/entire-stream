@@ -612,7 +612,7 @@ func TestFollowSubagentUnwatched(t *testing.T) {
 	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
 	sess := told(t, f.starter, id)
 	before := sess.changes()
-	appendFile(t, childPath, `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t9"}}`+"\n")
+	appendFile(t, childPath, `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}`+"\n")
 	waitFor(t, "the subagent's change before the end", func() bool { return sess.changes() > before })
 	if err := f.exit(t); err != nil {
 		t.Fatal(err)
@@ -742,5 +742,127 @@ func TestFollowSubagentRootGone(t *testing.T) {
 				t.Fatalf("gone: err %v, subagent calls %q, reports %q", err, sess.log(), rep.all())
 			}
 		})
+	}
+}
+
+// childMidTurn is subagent thread's rollout (spawned by rolloutID) with
+// its turn still running.
+func childMidTurn(thread string) string {
+	return subagentMeta(thread, rolloutID) +
+		`{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"c1"}}` + "\n" +
+		`{"timestamp":"2026-12-10T23:10:13.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"work"}]}}` + "\n"
+}
+
+const childTurnDone = `{"timestamp":"2026-12-10T23:10:20.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"c1"}}` + "\n"
+
+// awaitDone waits for the follow's result once its end was closed.
+func (f *following) awaitDone(t *testing.T) error {
+	t.Helper()
+	select {
+	case err := <-f.done:
+		f.done <- err // for the cleanup
+		return err
+	case <-time.After(15 * time.Second):
+		t.Fatal("follow did not return")
+		return nil
+	}
+}
+
+// codex exits while the root's turn is over but its subagent's still runs
+// (Codex runs it on in the background): the follow drains until the
+// subagent's turn ends, then ends both; nothing the subagent writes before
+// is cut off.
+func TestFollowSubagentTurnRunsAtTheEnd(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	childPath := writeChild(t, cfg, thread, childMidTurn(thread))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	id := rolloutID + ":agent:" + thread
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	close(f.end)
+	waitFor(t, "the drain", func() bool { return f.reports.count("still running") == 1 })
+	_, sess := started(t, f.starter, id)
+	if sess.log() != "" {
+		t.Fatalf("the subagent's stream, its turn running: calls %q", sess.log())
+	}
+	before := sess.changes()
+	appendFile(t, childPath, childTurnDone)
+	if err := f.awaitDone(t); err != nil {
+		t.Fatal(err)
+	}
+	_, root := started(t, f.starter, rolloutID)
+	if sess.log() != callsEnded || root.log() != callsEnded || sess.changes() <= before {
+		t.Fatalf("calls: subagent %q (%d Changed, %d before its turn ended), root %q", sess.log(), sess.changes(), before, root.log())
+	}
+}
+
+// Draining, the subagents' writes count: while the root waits on a subagent
+// that writes on, the drain doesn't give up saying the turn wrote nothing.
+func TestFollowSubagentDrainCountsItsWrites(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	cfg.TurnIdle = 1500 * time.Millisecond
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	childPath := writeChild(t, cfg, thread, childMidTurn(thread))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+thread) })
+	close(f.end)
+	waitFor(t, "the drain", func() bool { return f.reports.count("still running") == 1 })
+	for range 5 { // 5 s of writes, a write every 0.5 s
+		time.Sleep(500 * time.Millisecond)
+		appendFile(t, childPath, `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}`+"\n")
+		time.Sleep(500 * time.Millisecond)
+		appendFile(t, childPath, `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}`+"\n")
+	}
+	if n := f.reports.count("wrote nothing"); n != 0 {
+		t.Fatalf("the drain gave up while the subagent wrote: %q", f.reports.all())
+	}
+	// Quiet now, its turn still running: the drain gives up, the subagent's
+	// stream stopped and left open, said once.
+	if err := f.awaitDone(t); err != nil {
+		t.Fatal(err)
+	}
+	_, sess := started(t, f.starter, rolloutID+":agent:"+thread)
+	if sess.log() != callsStopped || f.reports.count("wrote nothing") != 1 || f.reports.count("Codex subagent "+thread+": stopped streaming") != 1 {
+		t.Fatalf("subagent calls %q, reports %q", sess.log(), f.reports.all())
+	}
+}
+
+// A Ctrl-C while a subagent's turn still runs closes the session, but stops
+// the running subagent's stream, left open (a resume streams the rest),
+// and says so, the terminal too.
+func TestFollowSubagentQuitWhileItsTurnRuns(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	quit := make(chan struct{})
+	cfg.Quit = quit
+	var n notices
+	cfg.Notice = n.notice
+	running, done := fresh(1), fresh(2)
+	s, _ := spawningRoot(t, cfg, running, done)
+	writeChild(t, cfg, running, childMidTurn(running))
+	writeChild(t, cfg, done, childMidTurn(done)+childTurnDone)
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "both subagents", func() bool { return f.starter.count() == 3 })
+	close(f.end)
+	waitFor(t, "the drain", func() bool { return f.reports.count("still running") == 1 })
+	close(quit)
+	if err := f.awaitDone(t); err != nil {
+		t.Fatal(err)
+	}
+	_, root := started(t, f.starter, rolloutID)
+	_, run := started(t, f.starter, rolloutID+":agent:"+running)
+	_, fin := started(t, f.starter, rolloutID+":agent:"+done)
+	if root.log() != callsEnded || fin.log() != callsEnded || run.log() != callsStopped {
+		t.Fatalf("calls: root %q, finished subagent %q, running subagent %q", root.log(), fin.log(), run.log())
+	}
+	if f.reports.count("Codex subagent "+running+": its turn still runs") != 1 || f.reports.count("Codex subagent "+done+": its turn") != 0 {
+		t.Fatalf("reports %q", f.reports.all())
+	}
+	if !slices.ContainsFunc(n.all(), func(s string) bool { return strings.Contains(s, "subagents") }) {
+		t.Fatalf("notices %q: the subagents not mentioned", n.all())
 	}
 }

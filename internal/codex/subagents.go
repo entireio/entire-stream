@@ -281,6 +281,7 @@ type child struct {
 	r         Rollout // its first file, once located (r.Path "" until then)
 	day, name string  // its day folder (y/m/d) and file name, once located
 	scan      spawnScan
+	turn      turnState                           // its turns: whether one runs, how much was read
 	decider   *transcript.CodexItemRolloutDecider // fed until decided
 	fed       int64                               // bytes fed to decider
 	decided   bool                                // decider decided: fed no more
@@ -628,10 +629,17 @@ func (f *rolloutFollower) childrenDue(now time.Time) bool {
 func (f *rolloutFollower) endChildren() []sessionsource.Named {
 	f.childrenSaid = true
 	f.followChildren(true)
+	f.childTurns()
 	var named []sessionsource.Named
 	for _, c := range f.childOrder {
 		switch {
 		case c.dropped:
+		case c.sess != nil && c.turn.running:
+			// Only after a Ctrl-C (the drain waits for every turn): the rest
+			// of its turn isn't streamed, its stream isn't closed mid-turn.
+			c.sess.Stop()
+			c.sess = nil
+			f.cfg.report(fmt.Sprintf("Codex subagent %s: its turn still runs; stopped streaming and left the stream open ('entire stream codex -- resume %s' streams the rest)", c.thread, f.r.ID))
 		case c.sess != nil:
 			if !f.itemPath(c, true) {
 				named = append(named, sessionsource.Named{Name: "Codex subagent " + c.thread, Session: c.sess})
@@ -641,6 +649,24 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 		}
 	}
 	return named
+}
+
+// childTurns reads the turns of the subagents found (turnState) and
+// returns whether one still runs and how many bytes of their files were
+// read in all. A file that can't be read keeps what it had.
+func (f *rolloutFollower) childTurns() (running bool, read int64) {
+	home := f.cfg.CodexHome
+	for _, c := range f.childOrder {
+		if c.dropped || c.r.Path == "" {
+			continue
+		}
+		_ = c.turn.update(chainFile{day: c.day, name: c.name}, func(cf chainFile) (*os.File, error) { //nolint:errcheck // read again at the next look
+			return openRollout(home, cf.day, cf.name)
+		})
+		running = running || c.turn.running
+		read += c.turn.off
+	}
+	return running, read
 }
 
 // unstarted says, at the end, why subagent c (not started) was never

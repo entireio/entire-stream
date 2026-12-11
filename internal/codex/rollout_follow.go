@@ -241,6 +241,9 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 				// The user ends the session: the rest of the turn Codex runs
 				// on isn't streamed (a resume of the session streams it).
 				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of the turn Codex still runs ('entire stream codex -- resume %s' streams the session again, with it)", f.r.ID, f.r.ID)
+				if len(f.childOrder) > 0 {
+					msg += "; its subagents whose turns still run are stopped, their streams left open"
+				}
 				f.cfg.report(msg)
 				f.cfg.notice(msg)
 			}
@@ -306,16 +309,23 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 	}
 }
 
-// turnRunning reports whether a turn of the session is still running
-// (turns), and notes when the session's files last grew. A session not
+// turnRunning reports whether a turn of the session or of one of its
+// subagents is still running (turns), and notes when their files last
+// grew. A session not
 // streaming has none. A file that can't be read is reported once: at the
 // end's settle the session then has none (the follow ends as before),
 // while draining the turn runs on (TurnIdle bounds it).
 func (f *rolloutFollower) turnRunning() bool {
-	if f.chain == nil || f.sess == nil || len(f.chain.files) == 0 {
-		return false
+	var running bool
+	var read int64
+	var err error
+	if f.chain != nil && f.sess != nil && len(f.chain.files) > 0 {
+		running, read, err = f.turns.update(f.chain.files, f.chain.open)
 	}
-	running, read, err := f.turns.update(f.chain.files, f.chain.open)
+	// Its subagents' turns and writes count too: the root may wait on one.
+	childRunning, childRead := f.childTurns()
+	running = running || childRunning
+	read += childRead
 	if read != f.read {
 		f.read, f.lastWrite = read, time.Now()
 	}
@@ -325,7 +335,7 @@ func (f *rolloutFollower) turnRunning() bool {
 		return true
 	case err != nil:
 		f.reportOnce(fmt.Sprintf("Codex session %s: can't tell whether a turn still runs (%v); ending the session", f.r.ID, err))
-		return false
+		return childRunning
 	}
 	return running
 }
