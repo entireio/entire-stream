@@ -353,10 +353,12 @@ const { default: ext } = await import(process.argv[2]);
 const steps = JSON.parse(process.argv[3]);
 const on = {};
 const cmds = {};
+const tools = {};
 const pi = {
   on: (name, h) => { on[name] = h; },
   exec: async () => ({ stdout: "", stderr: "", code: 0, killed: false }),
   registerCommand: (name, opts) => { cmds[name] = opts; },
+  registerTool: (def) => { tools[def.name] = def; },
 };
 ext(pi);
 let sid = "pi-sess-1";
@@ -375,6 +377,9 @@ for (const s of steps) {
   };
   if (s.kind === "cmd") {
     await cmds.entire.handler(s.args ?? "", ctx);
+  } else if (s.kind === "tool") {
+    const res = await tools.entire_stream.execute("tc1", { action: s.args }, undefined, undefined, ctx);
+    step.notes.push({ msg: res?.content?.[0]?.text ?? "", level: "info" });
   } else if (s.kind === "event") {
     await on[s.event]?.({}, ctx);
   } else if (s.kind === "sleep") {
@@ -461,6 +466,7 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 	t.Parallel()
 	const (
 		kindCmd      = "cmd"
+		kindTool     = "tool"
 		streamArg    = "stream"
 		streamStatus = "stream status"
 		piSess2      = "pi-sess-2"
@@ -569,6 +575,24 @@ exit 2
 		)
 		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Not streaming") {
 			t.Fatalf("after unexpected exit status = %+v", got[2].Notes)
+		}
+	})
+
+	t.Run("entire_stream tool starts, checks status, and stops in-process", func(t *testing.T) {
+		t.Parallel()
+		got, _ := runPiCommand(t, liveScript,
+			piCmdStep{Kind: kindTool, Args: "start"},
+			piCmdStep{Kind: kindTool, Args: "status"},
+			piCmdStep{Kind: kindTool, Args: "stop"},
+		)
+		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "Streaming to Entire") {
+			t.Fatalf("tool start = %+v", got[0].Notes)
+		}
+		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Streaming session pi-sess-1") {
+			t.Fatalf("tool status = %+v", got[1].Notes)
+		}
+		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Stopped streaming") {
+			t.Fatalf("tool stop = %+v", got[2].Notes)
 		}
 	})
 }

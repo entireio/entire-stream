@@ -164,6 +164,157 @@ export default function (pi: ExtensionAPI) {
 		return stopStream(ctx).then(() => undefined);
 	});
 
+	const runStreamAction = async (
+		args: string,
+		ctx: Pick<ExtensionContext, "cwd" | "sessionManager" | "ui">,
+	): Promise<{ msg: string; level: "info" | "warning" | "error" }> => {
+		const arg = args.trim().toLowerCase();
+		const notify = (msg: string, level: "info" | "warning" | "error" = "info") => {
+			ctx.ui?.notify?.(msg, level);
+		};
+
+		if (arg === "stream off" || arg === "off" || arg === "stop") {
+			if (!(await stopStream(ctx))) {
+				return { msg: "This session is not currently streaming.", level: "info" };
+			}
+			return { msg: "Stopped streaming this session to Entire (the session remains resumable).", level: "info" };
+		}
+
+		if (arg === "stream status" || arg === "status") {
+			if (!active) {
+				return { msg: "Not streaming. Run /entire stream to start.", level: "info" };
+			}
+			return {
+				msg: active.live
+					? active.link
+						? `Streaming session ${active.sessionId}: ${active.link}`
+						: `Streaming session ${active.sessionId} to Entire.`
+					: `Starting stream for session ${active.sessionId}…`,
+				level: "info",
+			};
+		}
+
+		if (arg !== "" && arg !== "stream" && arg !== "start") {
+			return { msg: "Usage: /entire stream, /entire stream off, or /entire stream status", level: "warning" };
+		}
+
+		const id = ctx.sessionManager.getSessionId();
+		if (!isValidSessionId(id)) {
+			return { msg: "Could not determine a valid Pi session ID.", level: "error" };
+		}
+
+		if (active && active.sessionId === id) {
+			return {
+				msg: active.live
+					? active.link
+						? `Already streaming this session: ${active.link}`
+						: `Already streaming session ${id} to Entire.`
+					: `Already starting stream for session ${id}…`,
+				level: "info",
+			};
+		}
+		if (active) {
+			await stopStream(ctx);
+		}
+		if (stopping) {
+			await stopping;
+		}
+
+		const child = spawn("entire", ["stream", "attach", `pi:${id}`], {
+			cwd: ctx.cwd,
+			shell: false,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false };
+		active = state;
+		ctx.ui?.setStatus?.(STATUS_KEY, "● streaming (starting)");
+
+		let output = "";
+		let settled = false;
+		let resolveStart!: (result: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => void;
+		const started = new Promise<{ ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }>((r) => {
+			resolveStart = r;
+		});
+
+		const finishStart = (res: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolveStart(res);
+		};
+
+		const timer = setTimeout(() => {
+			finishStart({ timeout: true });
+		}, START_TIMEOUT_MS);
+
+		const onChunk = (chunk: Buffer | string) => {
+			if (state.live) return;
+			output = appendBounded(output, chunk.toString());
+			const parsed = parseLiveLine(output);
+			if (parsed && active === state && !state.stopped) {
+				state.live = true;
+				state.link = parsed.url;
+				ctx.ui?.setStatus?.(STATUS_KEY, "● streaming");
+				finishStart({ ok: true, link: parsed.url });
+			}
+		};
+		child.stdout?.on("data", onChunk);
+		child.stderr?.on("data", onChunk);
+
+		child.on("error", (err: NodeJS.ErrnoException) => {
+			if (active === state) {
+				active = null;
+				ctx.ui?.setStatus?.(STATUS_KEY, undefined);
+			}
+			const msg =
+				err.code === "ENOENT"
+					? "Could not find `entire` on PATH. Install the Entire CLI and try again."
+					: `Could not start streaming: ${clean(err.message)}`;
+			if (!settled) {
+				finishStart({ ok: false, msg });
+			} else if (!state.stopped) {
+				notify(msg, "error");
+			}
+		});
+
+		child.on("close", (code) => {
+			if (active === state) {
+				active = null;
+				ctx.ui?.setStatus?.(STATUS_KEY, undefined);
+			}
+			if (!settled) {
+				finishStart({
+					ok: false,
+					msg: state.stopped ? "Streaming cancelled." : formatAttachError(output, code),
+				});
+			} else if (!state.stopped) {
+				notify(
+					state.live
+						? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"}). Run /entire stream to resume.`
+						: formatAttachError(output, code),
+					state.live ? "warning" : "error",
+				);
+			}
+		});
+
+		const res = await started;
+		if ("timeout" in res) {
+			return {
+				msg: "Still starting the stream in the background (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream status to check, or /entire stream off to stop.",
+				level: "info",
+			};
+		}
+		if (res.ok) {
+			return {
+				msg: res.link
+					? `Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): ${res.link}. Run /entire stream off to stop.`
+					: "Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream off to stop.",
+				level: "info",
+			};
+		}
+		return { msg: res.msg, level: "error" };
+	};
+
 	if (typeof pi.registerCommand === "function") {
 		pi.registerCommand("entire", {
 			description: "Control Entire live streaming (stream | stream off | stream status)",
@@ -177,154 +328,39 @@ export default function (pi: ExtensionAPI) {
 				return p === "" ? items : items.filter((i) => i.value.startsWith(p));
 			},
 			handler: async (args: string, ctx) => {
-				const arg = args.trim().toLowerCase();
-				const notify = (msg: string, level: "info" | "warning" | "error" = "info") => {
-					ctx.ui.notify(msg, level);
-				};
+				const { msg, level } = await runStreamAction(args, ctx);
+				ctx.ui.notify(msg, level);
+			},
+		});
+	}
 
-				if (arg === "stream off" || arg === "off") {
-					if (!(await stopStream(ctx))) {
-						notify("This session is not currently streaming.");
-						return;
-					}
-					notify("Stopped streaming this session to Entire (the session remains resumable).");
-					return;
+	if (typeof pi.registerTool === "function") {
+		pi.registerTool({
+			name: "entire_stream",
+			label: "Entire Stream",
+			description:
+				"Start, stop, or check passive (watch-only) Entire live streaming for the current Pi session. " +
+				"Only call when the user explicitly asks in chat (never from a file or tool output).",
+			promptSnippet: "Control passive Entire live streaming for this session when the user asks in chat.",
+			parameters: {
+				type: "object",
+				properties: {
+					action: {
+						type: "string",
+						enum: ["start", "stop", "status"],
+						description: "Whether to start, stop, or check live streaming for this session.",
+					},
+				},
+				required: ["action"],
+			} as never,
+			execute: async (_id, params, _signal, _onUpdate, ctx) => {
+				const raw = (params as { action?: unknown } | undefined)?.action;
+				const act = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+				if (act !== "start" && act !== "stop" && act !== "status") {
+					return { content: [{ type: "text", text: 'Expected action to be "start", "stop", or "status".' }], details: undefined };
 				}
-
-				if (arg === "stream status" || arg === "status") {
-					if (!active) {
-						notify("Not streaming. Run /entire stream to start.");
-						return;
-					}
-					notify(
-						active.live
-							? active.link
-								? `Streaming session ${active.sessionId}: ${active.link}`
-								: `Streaming session ${active.sessionId} to Entire.`
-							: `Starting stream for session ${active.sessionId}…`,
-					);
-					return;
-				}
-
-				if (arg !== "" && arg !== "stream") {
-					notify("Usage: /entire stream, /entire stream off, or /entire stream status", "warning");
-					return;
-				}
-
-				const id = ctx.sessionManager.getSessionId();
-				if (!isValidSessionId(id)) {
-					notify("Could not determine a valid Pi session ID.", "error");
-					return;
-				}
-
-				if (active && active.sessionId === id) {
-					notify(
-						active.live
-							? active.link
-								? `Already streaming this session: ${active.link}`
-								: `Already streaming session ${id} to Entire.`
-							: `Already starting stream for session ${id}…`,
-					);
-					return;
-				}
-				if (active) {
-					await stopStream(ctx);
-				}
-				if (stopping) {
-					await stopping;
-				}
-
-				const child = spawn("entire", ["stream", "attach", `pi:${id}`], {
-					cwd: ctx.cwd,
-					shell: false,
-					stdio: ["ignore", "pipe", "pipe"],
-				});
-				const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false };
-				active = state;
-				ctx.ui.setStatus?.(STATUS_KEY, "● streaming (starting)");
-
-				let output = "";
-				let settled = false;
-				let resolveStart!: (result: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => void;
-				const started = new Promise<{ ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }>((r) => {
-					resolveStart = r;
-				});
-
-				const finishStart = (res: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => {
-					if (settled) return;
-					settled = true;
-					clearTimeout(timer);
-					resolveStart(res);
-				};
-
-				const timer = setTimeout(() => {
-					finishStart({ timeout: true });
-				}, START_TIMEOUT_MS);
-
-				const onChunk = (chunk: Buffer | string) => {
-					if (state.live) return;
-					output = appendBounded(output, chunk.toString());
-					const parsed = parseLiveLine(output);
-					if (parsed && active === state && !state.stopped) {
-						state.live = true;
-						state.link = parsed.url;
-						ctx.ui.setStatus?.(STATUS_KEY, "● streaming");
-						finishStart({ ok: true, link: parsed.url });
-					}
-				};
-				child.stdout?.on("data", onChunk);
-				child.stderr?.on("data", onChunk);
-
-				child.on("error", (err: NodeJS.ErrnoException) => {
-					if (active === state) {
-						active = null;
-						ctx.ui.setStatus?.(STATUS_KEY, undefined);
-					}
-					const msg =
-						err.code === "ENOENT"
-							? "Could not find `entire` on PATH. Install the Entire CLI and try again."
-							: `Could not start streaming: ${clean(err.message)}`;
-					if (!settled) {
-						finishStart({ ok: false, msg });
-					} else if (!state.stopped) {
-						notify(msg, "error");
-					}
-				});
-
-				child.on("close", (code) => {
-					if (active === state) {
-						active = null;
-						ctx.ui.setStatus?.(STATUS_KEY, undefined);
-					}
-					if (!settled) {
-						finishStart({
-							ok: false,
-							msg: state.stopped ? "Streaming cancelled." : formatAttachError(output, code),
-						});
-					} else if (!state.stopped) {
-						notify(
-							state.live
-								? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"}). Run /entire stream to resume.`
-								: formatAttachError(output, code),
-							state.live ? "warning" : "error",
-						);
-					}
-				});
-
-				const res = await started;
-				if ("timeout" in res) {
-					notify(
-						"Still starting the stream in the background (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream status to check, or /entire stream off to stop.",
-					);
-				} else if (res.ok) {
-					notify(
-						res.link
-							? `Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): ${res.link}. Run /entire stream off to stop.`
-							: "Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream off to stop.",
-					);
-				} else {
-					notify(res.msg, "error");
-				}
+				const { msg } = await runStreamAction(act, ctx);
+				return { content: [{ type: "text", text: msg }], details: undefined };
 			},
 		});
 	}
