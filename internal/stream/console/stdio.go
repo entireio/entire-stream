@@ -362,6 +362,7 @@ func (b *stdioBridge) heartbeatLoop(ctx context.Context) {
 func (b *stdioBridge) pollLoop(ctx context.Context) {
 	var cursor int64
 	var hasAfter bool
+	var invalidCursorStreak int
 	for ctx.Err() == nil {
 		res, err := b.cfg.Client.PollCommands(ctx, b.cfg.SessionID, b.hostID, cursor, hasAfter, 15*time.Second)
 		if err != nil {
@@ -372,6 +373,15 @@ func (b *stdioBridge) pollLoop(ctx context.Context) {
 				if he.Code == livestream.CodeInvalidCursor {
 					hasAfter = false
 					cursor = 0
+					invalidCursorStreak++
+					if invalidCursorStreak > 1 {
+						b.report("console poll: repeated invalid_cursor; backing off")
+						select {
+						case <-ctx.Done():
+							return
+						case <-time.After(2 * time.Second):
+						}
+					}
 					continue
 				}
 				if he.Code == livestream.CodeHostSuperseded {
@@ -388,6 +398,7 @@ func (b *stdioBridge) pollLoop(ctx context.Context) {
 			}
 			continue
 		}
+		invalidCursorStreak = 0
 		cursor = res.Cursor
 		hasAfter = true
 		b.handleClaimed(res.Claimed)
@@ -550,6 +561,9 @@ func (b *stdioBridge) readStdin(ctx context.Context, in io.Reader) {
 			case <-ctx.Done():
 				return
 			}
+		}
+		if err := scanner.Err(); err != nil && ctx.Err() == nil {
+			b.report("console stdio read: " + err.Error())
 		}
 	}()
 
