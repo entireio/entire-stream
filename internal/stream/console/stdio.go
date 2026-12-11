@@ -479,7 +479,8 @@ func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand) bool {
 				RequestID string `json:"request_id"`
 				Decision  string `json:"decision"`
 			}
-			if json.Unmarshal(cmd.Body, &body) == nil && body.RequestID != "" {
+			if json.Unmarshal(cmd.Body, &body) == nil && body.RequestID != "" &&
+				(body.Decision == "allow" || body.Decision == "deny") {
 				b.stateMu.Lock()
 				open := b.openPerms[body.RequestID]
 				if open {

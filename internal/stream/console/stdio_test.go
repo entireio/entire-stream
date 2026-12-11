@@ -368,12 +368,14 @@ func TestRunStdioEndToEnd(t *testing.T) {
 		return api.permissions[testReqID] == "echo hi"
 	})
 
-	// Decision for an unknown request_id must be ignored by the Go bridge.
+	// Decisions for unknown request_ids or invalid decision values must be ignored
+	// without consuming the open permission request.
 	type decisionBody struct {
 		RequestID string `json:"request_id"`
 		Decision  string `json:"decision"`
 	}
 	api.queueCommand(t, livestream.CommandDecision, decisionBody{RequestID: "unknown-req", Decision: testDecAllow})
+	api.queueCommand(t, livestream.CommandDecision, decisionBody{RequestID: testReqID, Decision: "maybe"})
 	api.queueCommand(t, livestream.CommandDecision, decisionBody{RequestID: testReqID, Decision: testDecAllow})
 	gotDec := nextOut(t)
 	if gotDec.Kind != "cmd.decision" || gotDec.RequestID != testReqID || gotDec.Decision != testDecAllow {
