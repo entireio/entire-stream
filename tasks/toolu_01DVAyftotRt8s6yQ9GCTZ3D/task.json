@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DVAyftotRt8s6yQ9GCTZ3D",
+  "agent_id": "acc74256cd6782d0d",
+  "subagent_type": "general-purpose",
+  "task_description": "Live replay check vs local API",
+  "token_usage": {
+    "input_tokens": 140,
+    "cache_creation_tokens": 175279,
+    "cache_read_tokens": 8411971,
+    "output_tokens": 41200,
+    "api_call_count": 68
+  },
+  "started_at": "2026-12-10T21:18:49.383199-08:00",
+  "completed_at": "2026-12-10T21:22:45.787793-08:00"
+}

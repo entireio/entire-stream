@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.13.7-nightly.202612050615.a1966955a",
+  "checkpoint_id": "01M9K89YZ82XJ93CNJQJSPGE0S",
+  "strategy": "manual-commit",
+  "branch": "peyton/opencode-subagents",
+  "checkpoints_count": 20,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 212,
+    "cache_creation_tokens": 357311,
+    "cache_read_tokens": 30021058,
+    "output_tokens": 43234,
+    "api_call_count": 105,
+    "subagent_tokens": {
+      "input_tokens": 220,
+      "cache_creation_tokens": 611510,
+      "cache_read_tokens": 15238028,
+      "output_tokens": 69776,
+      "api_call_count": 108
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 8,
+      "credential_key": 0,
+      "credential_value": 24,
+      "credentialed_uri": 0,
+      "entropy": 34,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
