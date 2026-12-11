@@ -21,6 +21,12 @@ import (
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
+// The event kinds the ingest is checked for.
+const (
+	kindOpen    = "session.open"
+	kindSpawned = "subagent.spawned"
+)
+
 // fixtureRoot writes the subagent fixture's parent rollout as the root
 // session's first file, and returns the session to follow.
 func fixtureRoot(t *testing.T, cfg Config) Session {
@@ -231,14 +237,14 @@ func TestFollowSubagentEvents(t *testing.T) {
 	rootEvents, childEvents := in.received(fixtureParent), in.received(id)
 	var spawned []string
 	for _, e := range rootEvents {
-		if e.kind == "subagent.spawned" {
+		if e.kind == kindSpawned {
 			spawned = append(spawned, e.body)
 		}
 	}
 	if len(spawned) != 1 || !strings.Contains(spawned[0], `"childSessionId":"`+id+`"`) {
 		t.Fatalf("the root's subagent.spawned: %q", spawned)
 	}
-	if childEvents[0].kind != "session.open" || !strings.Contains(childEvents[0].body, `"parentSessionId":"`+fixtureParent+`"`) {
+	if childEvents[0].kind != kindOpen || !strings.Contains(childEvents[0].body, `"parentSessionId":"`+fixtureParent+`"`) {
 		t.Fatalf("the subagent's first event: %+v", childEvents[0])
 	}
 	for name, evs := range map[string][]ingestedEvent{"root": rootEvents, "subagent": childEvents} {
@@ -554,7 +560,7 @@ func TestFollowSubagentResumed(t *testing.T) {
 				t.Fatalf("%s: event %+v sent twice or on another stream", session, e)
 			}
 			seen[e.seq] = true
-			if e.kind == "session.open" {
+			if e.kind == kindOpen {
 				opens++
 			}
 		}
@@ -903,4 +909,52 @@ func TestFollowSubagentNamedByAnother(t *testing.T) {
 			t.Fatalf("the grandchild's parent %q, reports %q", tr.ParentSessionID, f.reports.all())
 		}
 	})
+}
+
+// A subagent's own spawn sends its card on the subagent's stream: through
+// the real sessionsource, the subagent's stream (the response_item path)
+// has one subagent.spawned, naming its subagent's stream, and the
+// grandchild's names the subagent as its parent.
+func TestFollowSubagentNestedEvents(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	grandchild := fresh(1)
+	// The subagent's rollout with a spawn of its own: the parent fixture's
+	// spawn_agent call, its SubAgentActivity started and its output (lines
+	// 14, 16 and 17), naming the grandchild, before its last usage.
+	parent, child := fixtureLines(t, "parent.jsonl"), fixtureLines(t, "child.jsonl")
+	var spawnLines [][]byte
+	for _, n := range []int{14, 16, 17} {
+		spawnLines = append(spawnLines, bytes.ReplaceAll(parent[n-1], []byte(fixtureChild), []byte(grandchild)))
+	}
+	lines := slices.Concat(child[:15], spawnLines, child[15:])
+	writeChild(t, cfg, fixtureChild, string(bytes.Join(lines, []byte("\n")))+"\n")
+	writeChild(t, cfg, grandchild, childRollout(t, grandchild, fixtureChild))
+	s := fixtureRoot(t, cfg)
+	in := newIngest(t)
+	client := livestream.NewClient(livestream.Config{Credentials: testCredentials{in.srv.URL}})
+	t.Cleanup(client.Close)
+	end := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- Follow(t.Context(), cfg, s, sessionsource.NewStarter(client, sessionsource.Options{}), end)
+	}()
+	childID, grandchildID := fixtureParent+":agent:"+fixtureChild, fixtureParent+":agent:"+grandchild
+	waitFor(t, "the grandchild's events", func() bool { return len(in.received(grandchildID)) > 1 })
+	close(end)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var spawned []string
+	for _, e := range in.received(childID) {
+		if e.kind == kindSpawned {
+			spawned = append(spawned, e.body)
+		}
+	}
+	if len(spawned) != 1 || !strings.Contains(spawned[0], `"childSessionId":"`+grandchildID+`"`) {
+		t.Fatalf("the subagent's subagent.spawned: %q", spawned)
+	}
+	if open := in.received(grandchildID)[0]; open.kind != kindOpen || !strings.Contains(open.body, `"parentSessionId":"`+childID+`"`) {
+		t.Fatalf("the grandchild's first event: %+v", open)
+	}
 }
