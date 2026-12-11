@@ -62,6 +62,7 @@ function setupHarness({ sessionId = "485eb122-4480-4a41-be3d-4106003f5f18", onSp
   const hooks = new Map();
   const registeredCommands = [];
   const statuses = [];
+  const logs = [];
   const spawned = [];
   let currentSessionId = sessionId;
 
@@ -90,6 +91,9 @@ function setupHarness({ sessionId = "485eb122-4480-4a41-be3d-4106003f5f18", onSp
       status: (text) => {
         statuses.push(text);
       },
+      log: (text) => {
+        logs.push(text);
+      },
     },
   };
 
@@ -97,6 +101,7 @@ function setupHarness({ sessionId = "485eb122-4480-4a41-be3d-4106003f5f18", onSp
     hooks,
     registeredCommands,
     statuses,
+    logs,
     spawned,
     setSessionId: (id) => {
       currentSessionId = id;
@@ -198,6 +203,8 @@ test("re-attaches automatically on next turn after /resume", async () => {
   await h.runTurnStart();
   assert.equal(h.spawned.length, 2);
   assert.deepEqual(h.spawned[1].argv, ["entire", "stream", "attach", "claude:s2"]);
+  // Let the background drain loop read the live link and promote status.
+  await new Promise((r) => setTimeout(r, 10));
   assert.equal(h.statuses.at(-1), "● streaming");
 
   await h.runCommand("stream off");
@@ -261,8 +268,42 @@ test("clears status and state when resume auto-attach fails", async () => {
   await new Promise((r) => setTimeout(r, 10));
 
   assert.equal(h.statuses.at(-1), undefined);
+  assert.ok(h.logs.some((m) => m.includes("attach failed")));
   const statusRes = await h.runCommand("stream status");
   assert.match(statusRes.text, /Not streaming/);
+});
+
+test("retries resume auto-attach on next turn if transcript does not exist yet", async () => {
+  const first = createFakeProc([
+    "entire stream: live: session s1 at https://entire.com/gh/entireio/entire-stream/live/s1\n",
+  ]);
+  const missing = createFakeProc(["claude: no such Claude session s2 in /tmp/projects\n"], 1);
+  missing.finish(1);
+  const ready = createFakeProc([
+    "entire stream: live: session s2 at https://entire.com/gh/entireio/entire-stream/live/s2\n",
+  ]);
+
+  let idx = 0;
+  const procs = [first, missing, ready];
+  const h = setupHarness({ sessionId: "s1", onSpawn: () => procs[idx++] });
+
+  await h.runCommand("stream");
+  await h.runEnd("resume", "s1");
+
+  h.setSessionId("s2");
+  await h.runTurnStart();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.spawned.length, 2);
+  assert.equal(h.statuses.at(-1), "● streaming (resuming)");
+
+  // Next turn retries and succeeds once the transcript exists.
+  await h.runTurnStart();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.spawned.length, 3);
+  assert.equal(h.statuses.at(-1), "● streaming");
+
+  await h.runCommand("stream off");
+  assert.equal(ready.closed, true);
 });
 
 test("plugin manifest and hooks.json wire up register.js", async () => {

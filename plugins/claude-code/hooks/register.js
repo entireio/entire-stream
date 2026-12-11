@@ -187,26 +187,31 @@ export function register(on) {
   on("turn.start", async ($, e, next) => {
     if (resumeStreaming && !activeProc) {
       const id = await $.session.id();
-      if (isValidSessionId(id) && id !== lastEndedSessionId) {
-        resumeStreaming = false;
-        lastEndedSessionId = null;
+      if (resumeStreaming && !activeProc && isValidSessionId(id) && id !== lastEndedSessionId) {
         const proc = $.process.spawn({ argv: ["entire", "stream", "attach", `claude:${id}`] });
         activeProc = proc;
         activeSessionId = id;
         activeLink = null;
-        $.ui.status("● streaming");
+        $.ui.status("● streaming (resuming)");
 
         void (async () => {
           let output = "";
+          let exitCode;
           try {
             while (activeProc === proc) {
               const step = await proc.next();
-              if (step.done) break;
+              if (step.done) {
+                exitCode = step.value?.code;
+                break;
+              }
               if (!activeLink) {
                 output = appendBounded(output, step.value?.text || "");
                 const link = extractLink(output);
                 if (link && activeProc === proc) {
                   activeLink = link;
+                  resumeStreaming = false;
+                  lastEndedSessionId = null;
+                  $.ui.status("● streaming");
                 }
               }
             }
@@ -214,11 +219,22 @@ export function register(on) {
             // ignore
           } finally {
             if (activeProc === proc) {
+              const linked = Boolean(activeLink);
               activeProc = null;
               activeSessionId = null;
               activeLink = null;
-              if (!resumeStreaming) {
-                $.ui.status(undefined);
+              if (!linked && output.includes("no such Claude session")) {
+                // Transcript not on disk yet; keep resumeStreaming true to retry next turn.
+                $.ui.status("● streaming (resuming)");
+              } else {
+                if (!linked) {
+                  resumeStreaming = false;
+                  lastEndedSessionId = null;
+                  $.ui.log(formatStartError(output, exitCode));
+                }
+                if (!resumeStreaming) {
+                  $.ui.status(undefined);
+                }
               }
             }
           }
