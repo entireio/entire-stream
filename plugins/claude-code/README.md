@@ -28,8 +28,9 @@ Inside a Claude Code session (after at least one message has been written to the
 - `/clear` stops streaming.
 - `/resume` stops the previous session's stream and automatically attaches to the resumed session on its next turn.
 
-## Validation
+## Validation & Tests
 
 ```sh
 claude plugin validate plugins/claude-code
+node --test plugins/claude-code/hooks/register.test.mjs
 ```

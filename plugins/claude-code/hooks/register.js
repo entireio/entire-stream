@@ -12,11 +12,17 @@
 //   - On /resume (reason === "resume"), the previous stream stops and the
 //     resumed session re-attaches automatically on its next turn.
 
-let activeProc = null;
-let activeSessionId = null;
-let activeLink = null;
-let resumeStreaming = false;
-let lastEndedSessionId = null;
+const MAX_OUTPUT_CHARS = 64 * 1024;
+const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
+
+function isValidSessionId(id) {
+  return typeof id === "string" && id.length > 0 && id.length <= 128 && SESSION_ID_RE.test(id);
+}
+
+function appendBounded(buf, chunk) {
+  if (!chunk || buf.length >= MAX_OUTPUT_CHARS) return buf;
+  return (buf + chunk).slice(0, MAX_OUTPUT_CHARS);
+}
 
 function extractLink(text) {
   const match = text.match(/entire stream:\s*live:\s*([^\r\n]+)\r?\n/);
@@ -34,21 +40,27 @@ function formatStartError(output, code) {
   return `Could not start streaming: ${msg || `exited with code ${code ?? "unknown"}`}`;
 }
 
-async function stopActiveProc() {
-  const proc = activeProc;
-  activeProc = null;
-  activeSessionId = null;
-  activeLink = null;
-  if (!proc) return false;
-  try {
-    await proc.return();
-  } catch {
-    // Child may have already exited.
-  }
-  return true;
-}
-
 export function register(on) {
+  let activeProc = null;
+  let activeSessionId = null;
+  let activeLink = null;
+  let resumeStreaming = false;
+  let lastEndedSessionId = null;
+
+  async function stopActiveProc() {
+    const proc = activeProc;
+    activeProc = null;
+    activeSessionId = null;
+    activeLink = null;
+    if (!proc) return false;
+    try {
+      await proc.return();
+    } catch {
+      // Child may have already exited.
+    }
+    return true;
+  }
+
   on("session.start", async ($, e, next) => {
     await $.command.register({
       name: "entire",
@@ -95,8 +107,8 @@ export function register(on) {
       lastEndedSessionId = null;
 
       const id = await $.session.id();
-      if (!id) {
-        return { text: "Could not determine the current Claude session ID." };
+      if (!isValidSessionId(id)) {
+        return { text: "Could not determine a valid Claude session ID." };
       }
 
       const proc = $.process.spawn({ argv: ["entire", "stream", "attach", `claude:${id}`] });
@@ -118,7 +130,7 @@ export function register(on) {
             activeLink = null;
             return { text: formatStartError(output, step.value?.code) };
           }
-          output += step.value?.text || "";
+          output = appendBounded(output, step.value?.text || "");
           link = extractLink(output);
           if (link) {
             break;
@@ -175,7 +187,7 @@ export function register(on) {
   on("turn.start", async ($, e, next) => {
     if (resumeStreaming && !activeProc) {
       const id = await $.session.id();
-      if (id && id !== lastEndedSessionId) {
+      if (isValidSessionId(id) && id !== lastEndedSessionId) {
         resumeStreaming = false;
         lastEndedSessionId = null;
         const proc = $.process.spawn({ argv: ["entire", "stream", "attach", `claude:${id}`] });
@@ -191,7 +203,7 @@ export function register(on) {
               const step = await proc.next();
               if (step.done) break;
               if (!activeLink) {
-                output += step.value?.text || "";
+                output = appendBounded(output, step.value?.text || "");
                 const link = extractLink(output);
                 if (link && activeProc === proc) {
                   activeLink = link;
