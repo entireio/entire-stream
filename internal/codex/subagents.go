@@ -230,6 +230,16 @@ func locateChild(cfg Config, thread string, spawned time.Time, launcher string) 
 	return Rollout{}, fmt.Errorf("codex: %w %s: its rollout isn't written yet", ErrUnknownSession, thread)
 }
 
+// otherParentError is locateChild's refusal of a subagent's rollout whose
+// session_meta names another parent than the launcher asked for.
+type otherParentError struct {
+	err    error  // wraps errChildRefused
+	parent string // the parent the rollout names
+}
+
+func (e *otherParentError) Error() string { return e.err.Error() }
+func (e *otherParentError) Unwrap() error { return e.err }
+
 // listError is locateChild's error for a day folder it can't list: a
 // folder of more entries than it reads, or a link (localfs refuses one
 // with an error of its own, not the system's), is refused; the system's
@@ -260,7 +270,7 @@ func checkChild(cfg Config, thread, launcher, day, name string) (Rollout, error)
 	case !meta.subagent():
 		return Rollout{}, fmt.Errorf("codex: %w %s: %s is not a subagent's", errChildRefused, thread, printable(path))
 	case meta.parent() != launcher:
-		return Rollout{}, fmt.Errorf("codex: %w %s: %s was spawned by %q, not %s", errChildRefused, thread, printable(path), printable(meta.parent()), launcher)
+		return Rollout{}, &otherParentError{fmt.Errorf("codex: %w %s: %s was spawned by %q, not %s", errChildRefused, thread, printable(path), printable(meta.parent()), launcher), meta.parent()}
 	}
 	return Rollout{ID: thread, Path: path, CWD: meta.CWD}, nil
 }
@@ -499,6 +509,16 @@ func (f *rolloutFollower) followChildren(all bool) {
 // c's launcher's subagent's is refused for good.
 func (f *rolloutFollower) locate(c *child) bool {
 	r, err := locateChild(f.cfg, c.thread, c.spawned, c.launcher)
+	var other *otherParentError
+	if errors.As(err, &other) {
+		// Named first by another rollout than its launcher's (a sibling's
+		// spawn read first, a fork's copied lines): its launcher is the one
+		// its rollout names, when that is the root or a subagent followed.
+		if launcher, parent, ok := f.launcherOf(other.parent, c.thread); ok {
+			c.launcher, c.parent = launcher, parent
+			r, err = locateChild(f.cfg, c.thread, c.spawned, c.launcher)
+		}
+	}
 	switch {
 	case errors.Is(err, errChildRefused):
 		f.drop(c, fmt.Sprintf("%s: %v", f.refusal(c.thread), err))
@@ -516,6 +536,19 @@ func (f *rolloutFollower) locate(c *child) bool {
 		f.watchChild(c)
 	}
 	return true
+}
+
+// launcherOf is the launcher thread and stream ID for a subagent (thread)
+// whose rollout names parent: the root, or a subagent followed (not
+// dropped) other than itself.
+func (f *rolloutFollower) launcherOf(parent, thread string) (launcher, stream string, ok bool) {
+	if parent == f.r.ID {
+		return f.r.ID, f.r.ID, true
+	}
+	if p := f.children[parent]; p != nil && !p.dropped && parent != thread {
+		return p.thread, p.id, true
+	}
+	return "", "", false
 }
 
 // watchChild watches located subagent c's day folder. While it can't, c is

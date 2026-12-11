@@ -866,3 +866,41 @@ func TestFollowSubagentQuitWhileItsTurnRuns(t *testing.T) {
 		t.Fatalf("notices %q: the subagents not mentioned", n.all())
 	}
 }
+
+// A subagent named first by another rollout than its launcher's (a
+// sibling's spawn record read in a subagent's file first; a grandchild in
+// the root's, as a fork's copied lines name it) streams all the same, as
+// the child of the launcher its rollout names, once that is the root or a
+// subagent followed.
+func TestFollowSubagentNamedByAnother(t *testing.T) {
+	t.Parallel()
+	t.Run("a sibling", func(t *testing.T) {
+		t.Parallel()
+		cfg := rolloutConfig(t)
+		a, b := fresh(1), fresh(2)
+		s, rootPath := spawningRoot(t, cfg, a)
+		writeChild(t, cfg, a, childRollout(t, a, rolloutID)+spawnLineOf(t, b))
+		writeChild(t, cfg, b, childRollout(t, b, rolloutID))
+		f := followOn(t, cfg, s, &fakeStarter{}, false)
+		waitFor(t, "B's stream", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+b) })
+		appendFile(t, rootPath, spawnLineOf(t, b)) // the root's own spawn of B
+		time.Sleep(2 * lookAgainEvery)
+		if tr, _ := started(t, f.starter, rolloutID+":agent:"+b); tr.ParentSessionID != rolloutID || f.reports.count(NotStreaming) != 0 {
+			t.Fatalf("B's parent %q, reports %q", tr.ParentSessionID, f.reports.all())
+		}
+	})
+	t.Run("a grandchild", func(t *testing.T) {
+		t.Parallel()
+		cfg := rolloutConfig(t)
+		child, grandchild := fresh(1), fresh(2)
+		s, _ := spawningRoot(t, cfg, child, grandchild)
+		writeChild(t, cfg, child, childRollout(t, child, rolloutID)+spawnLineOf(t, grandchild))
+		writeChild(t, cfg, grandchild, childRollout(t, grandchild, child))
+		f := followOn(t, cfg, s, &fakeStarter{}, false)
+		id := rolloutID + ":agent:" + grandchild
+		waitFor(t, "the grandchild's stream", func() bool { return startedOnce(f.starter, id) })
+		if tr, _ := started(t, f.starter, id); tr.ParentSessionID != rolloutID+":agent:"+child || f.reports.count(NotStreaming) != 0 {
+			t.Fatalf("the grandchild's parent %q, reports %q", tr.ParentSessionID, f.reports.all())
+		}
+	})
+}
