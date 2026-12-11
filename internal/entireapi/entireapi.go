@@ -110,7 +110,7 @@ type Resolver struct {
 	target cache[target]
 }
 
-type target struct{ apiURL, repoID string }
+type target struct{ apiURL, repoID, repo string }
 
 // New returns a Resolver that runs bin (the entire CLI) with login context
 // contextName ("" for the active one) in repoDir.
@@ -146,6 +146,21 @@ func (r *Resolver) Target(ctx context.Context) (apiURL, repoID string, err error
 		return "", "", err
 	}
 	return t.apiURL, t.repoID, nil
+}
+
+// Repo returns the repo's path on Entire as `entire repo view --json` reports
+// it ("/gh/OWNER/REPO"), for links into the web app, from the same cached run
+// as Target. It is "" when Target never runs entire (both overrides) or entire
+// reported none.
+func (r *Resolver) Repo(ctx context.Context) (string, error) {
+	if r.repoID != "" && r.apiURL != "" {
+		return "", nil
+	}
+	t, err := r.target.get(ctx, r.fetchTarget)
+	if err != nil {
+		return "", err
+	}
+	return t.repo, nil
 }
 
 // maxAccountID bounds the account ID AccountID accepts.
@@ -249,6 +264,7 @@ func (r *Resolver) fetchTarget(ctx context.Context) (target, error) {
 	var view struct {
 		RepoID string `json:"repoId"`
 		APIURL string `json:"apiUrl"`
+		Repo   string `json:"repo"`
 	}
 	if err := json.Unmarshal(out, &view); err != nil {
 		return target{}, fmt.Errorf("resolve Entire repo: decode %s output: %w", r.command(args...), err)
@@ -256,9 +272,12 @@ func (r *Resolver) fetchTarget(ctx context.Context) (target, error) {
 	t := target{
 		apiURL: strings.TrimRight(strings.TrimSpace(view.APIURL), "/"),
 		repoID: strings.TrimSpace(view.RepoID),
+		repo:   strings.TrimSpace(view.Repo),
 	}
-	if r.repoID != "" {
-		t.repoID = r.repoID
+	if r.repoID != "" && r.repoID != t.repoID {
+		// Streaming to another repo than the checkout's: its path is not
+		// this repo's, so there is none to link to.
+		t.repoID, t.repo = r.repoID, ""
 	}
 	if t.repoID == "" || t.apiURL == "" {
 		return target{}, fmt.Errorf("%w (%s in %s gave no repoId/apiUrl); %s", ErrRepoNotOnboarded, r.command(args...), r.repoDir, onboardHint)
