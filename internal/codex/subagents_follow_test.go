@@ -1,0 +1,590 @@
+package codex
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/sessionsource"
+)
+
+// fixtureRoot writes the subagent fixture's parent rollout as the root
+// session's first file, and returns the session to follow.
+func fixtureRoot(t *testing.T, cfg Config) Session {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "subagent", "parent.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeRollout(t, cfg, childDay(t, fixtureParent, 0), childRolloutName(fixtureParent), string(data))
+	return Session{ID: fixtureParent, Dir: cfg.Repo, rollout: Rollout{ID: fixtureParent, Path: path, CWD: cfg.Repo}}
+}
+
+// spawningRoot writes rolloutID's first file, a session that spawns each
+// of threads after its turns, and returns the session and the file's path.
+// It is saved a few days ago: a resumed session's continuations are saved
+// today.
+func spawningRoot(t *testing.T, cfg Config, threads ...string) (Session, string) {
+	t.Helper()
+	var content strings.Builder
+	content.WriteString(metaLine(cfg.Repo, "") + rolloutTurns + turnEnded)
+	for _, th := range threads {
+		content.WriteString(spawnLineOf(t, th))
+	}
+	path := writeRollout(t, cfg, dayFolder(time.Now().AddDate(0, 0, -3)), rolloutName(rolloutID), content.String())
+	return Session{ID: rolloutID, Dir: cfg.Repo, rollout: Rollout{ID: rolloutID, Path: path, CWD: cfg.Repo}}, path
+}
+
+// childRollout is subagent thread's rollout, spawned by parent: the child
+// fixture's lines after a session_meta naming them.
+func childRollout(t *testing.T, thread, parent string) string {
+	t.Helper()
+	lines := fixtureLines(t, "child.jsonl")
+	return subagentMeta(thread, parent) + string(bytes.Join(lines[1:], []byte("\n"))) + "\n"
+}
+
+// writeChild writes content as subagent thread's first file, in its day
+// folder, and returns its path.
+func writeChild(t *testing.T, cfg Config, thread, content string) string {
+	t.Helper()
+	return writeRollout(t, cfg, childDay(t, thread, 0), childRolloutName(thread), content)
+}
+
+func appendFile(t *testing.T, path, s string) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.WriteString(s)
+	if err := errors.Join(err, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// followOn runs follow on s with cfg (its Report replaced) and starter:
+// launched when codex runs (Follow's end; following.exit closes it), else
+// as a resume with no end.
+func followOn(t *testing.T, cfg Config, s Session, starter *fakeStarter, launched bool) *following {
+	t.Helper()
+	rep := &reports{}
+	cfg.Report = rep.report
+	f := &following{cfg: cfg, s: s, starter: starter, reports: rep, done: make(chan error, 1)}
+	var end <-chan struct{}
+	if launched {
+		f.end = make(chan struct{})
+		end = f.end
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { f.done <- follow(ctx, cfg, s, starter, end) }()
+	t.Cleanup(func() {
+		cancel()
+		<-f.done //nolint:errcheck // the tests check what they expect
+	})
+	return f
+}
+
+// started is the one Start of session id, failing unless there is
+// exactly one.
+func started(t *testing.T, s *fakeStarter, id string) (sessionsource.Transcript, *fakeSession) {
+	t.Helper()
+	ts, ss := s.of(id)
+	if len(ts) != 1 {
+		t.Fatalf("session %s started %d times", id, len(ts))
+	}
+	return ts[0], ss[0]
+}
+
+// told is session id's one stream once it was told of a change: its
+// first, right after it starts.
+func told(t *testing.T, s *fakeStarter, id string) *fakeSession {
+	t.Helper()
+	_, sess := started(t, s, id)
+	waitFor(t, id+"'s first change", func() bool { return sess.changes() > 0 })
+	return sess
+}
+
+func startedOnce(s *fakeStarter, id string) bool {
+	ts, _ := s.of(id)
+	return len(ts) == 1
+}
+
+// readAll is what transcript tr holds now.
+func readAll(t *testing.T, tr sessionsource.Transcript) []byte {
+	t.Helper()
+	file, err := tr.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(file)
+	if err := errors.Join(err, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// refusalOf starts the report that rolloutID's subagent thread isn't
+// streamed.
+func refusalOf(thread string) string {
+	return NotStreaming + " " + rolloutID + "'s subagent " + thread
+}
+
+// A root that spawns a subagent: the subagent streams as
+// <root>:agent:<thread>, its launcher's child, from its rollout with the
+// response_item adapter (its events fold to what Convert writes for its
+// rollout), naming its own subagents too; both close at the end.
+func TestFollowSubagent(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	child, err := os.ReadFile(filepath.Join("testdata", "subagent", "child.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeChild(t, cfg, fixtureChild, string(child))
+	s := fixtureRoot(t, cfg)
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	id := fixtureParent + ":agent:" + fixtureChild
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	root, rootSess := started(t, f.starter, fixtureParent)
+	if root.Subagents == nil || root.Subagents.ChildSessionID(fixtureChild) != id || !root.Subagents.OnePerChild {
+		t.Fatalf("the root's subagent naming: %+v", root.Subagents)
+	}
+	tr, sess := started(t, f.starter, id)
+	if tr.ParentSessionID != fixtureParent || tr.Agent != AgentName || tr.CWD != cfg.Repo || tr.FormatTag != formatRollout || tr.Edits == nil {
+		t.Fatalf("the subagent's transcript: %+v", tr)
+	}
+	if tr.Subagents == nil || tr.Subagents.ChildSessionID(threadA) != fixtureParent+":agent:"+threadA {
+		t.Fatalf("the subagent's own subagents aren't named as the root's children: %+v", tr.Subagents)
+	}
+	if _, ok := tr.NewAdapter().(*transcript.CodexResponseRolloutAdapter); !ok {
+		t.Fatalf("the subagent's adapter is a %T", tr.NewAdapter())
+	}
+	data := readAll(t, tr)
+	if !bytes.Equal(data, child) {
+		t.Fatal("the subagent's transcript isn't its rollout")
+	}
+	opts := transcript.Options{Agent: codexLabel, CLIVersion: "test"}
+	fold := transcript.NewFolder(opts)
+	if _, err := fold.Apply(tr.NewAdapter().Feed(data)); err != nil {
+		t.Fatal(err)
+	}
+	want, err := transcript.Convert(data, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fold.Lines(); !bytes.Equal(got, want) || !bytes.Contains(got, []byte("child done")) {
+		t.Fatalf("the subagent's fold differs from Convert\n got %s\nwant %s", got, want)
+	}
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if rootSess.log() != callsEnded || sess.log() != callsEnded {
+		t.Fatalf("session calls: root %q, subagent %q", rootSess.log(), sess.log())
+	}
+	if n := f.starter.count(); n != 2 {
+		t.Fatalf("%d streams started", n)
+	}
+	if f.reports.count("Streaming Codex subagent "+fixtureChild) != 1 || f.reports.count(NotStreaming) != 0 {
+		t.Fatalf("reports %q", f.reports.all())
+	}
+}
+
+// Through the real sessionsource to an ingest: the root's stream has one
+// subagent.spawned, naming the subagent's stream; the subagent's
+// session.open names the root as its parent; both are closed.
+func TestFollowSubagentEvents(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	child, err := os.ReadFile(filepath.Join("testdata", "subagent", "child.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeChild(t, cfg, fixtureChild, string(child))
+	s := fixtureRoot(t, cfg)
+	in := newIngest(t)
+	client := livestream.NewClient(livestream.Config{Credentials: testCredentials{in.srv.URL}})
+	t.Cleanup(client.Close)
+	end := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- Follow(t.Context(), cfg, s, sessionsource.NewStarter(client, sessionsource.Options{}), end)
+	}()
+	id := fixtureParent + ":agent:" + fixtureChild
+	waitFor(t, "the subagent's events", func() bool { return len(in.received(id)) > 1 })
+	close(end)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	rootEvents, childEvents := in.received(fixtureParent), in.received(id)
+	var spawned []string
+	for _, e := range rootEvents {
+		if e.kind == "subagent.spawned" {
+			spawned = append(spawned, e.body)
+		}
+	}
+	if len(spawned) != 1 || !strings.Contains(spawned[0], `"childSessionId":"`+id+`"`) {
+		t.Fatalf("the root's subagent.spawned: %q", spawned)
+	}
+	if childEvents[0].kind != "session.open" || !strings.Contains(childEvents[0].body, `"parentSessionId":"`+fixtureParent+`"`) {
+		t.Fatalf("the subagent's first event: %+v", childEvents[0])
+	}
+	for name, evs := range map[string][]ingestedEvent{"root": rootEvents, "subagent": childEvents} {
+		if evs[len(evs)-1].kind != "session.close" {
+			t.Fatalf("the %s's last event: %+v", name, evs[len(evs)-1])
+		}
+	}
+}
+
+// A subagent whose rollout is saved after its spawn record streams once it
+// is.
+func TestFollowSubagentWrittenLater(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	f := followOn(t, cfg, s, &fakeStarter{}, false)
+	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
+	time.Sleep(2 * lookAgainEvery) // looked for, not written yet
+	if n := f.starter.count(); n != 1 {
+		t.Fatalf("%d streams before the subagent's rollout was saved", n)
+	}
+	writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+	id := rolloutID + ":agent:" + thread
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	if tr, _ := started(t, f.starter, id); tr.ParentSessionID != rolloutID {
+		t.Fatalf("parent %q", tr.ParentSessionID)
+	}
+	if f.reports.count(NotStreaming) != 0 {
+		t.Fatalf("reports %q", f.reports.all())
+	}
+}
+
+// A subagent whose rollout names another parent is reported once and not
+// streamed, nor looked for again.
+func TestFollowSubagentRefused(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, path := spawningRoot(t, cfg, thread)
+	writeChild(t, cfg, thread, childRollout(t, thread, threadB))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	refusal := refusalOf(thread)
+	waitFor(t, "the refusal", func() bool { return f.reports.count(refusal) == 1 })
+	root := told(t, f.starter, rolloutID)
+	before := root.changes()
+	appendFile(t, path, spawnLineOf(t, thread)) // named again
+	waitFor(t, "the root's change", func() bool { return root.changes() > before })
+	time.Sleep(2 * lookAgainEvery)
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.starter.count(); n != 1 || f.reports.count(refusal) != 1 || f.reports.count("was spawned by") != 1 {
+		t.Fatalf("%d streams, reports %q", n, f.reports.all())
+	}
+}
+
+// A subagent's own subagent streams as the root's child, its parent the
+// subagent's stream.
+func TestFollowSubagentNested(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	child, grandchild := fresh(1), fresh(2)
+	s, _ := spawningRoot(t, cfg, child)
+	writeChild(t, cfg, child, childRollout(t, child, rolloutID)+spawnLineOf(t, grandchild))
+	writeChild(t, cfg, grandchild, childRollout(t, grandchild, child))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	childID, grandchildID := rolloutID+":agent:"+child, rolloutID+":agent:"+grandchild
+	waitFor(t, "the grandchild's stream", func() bool { return startedOnce(f.starter, grandchildID) })
+	if tr, _ := started(t, f.starter, childID); tr.ParentSessionID != rolloutID {
+		t.Fatalf("the child's parent: %q", tr.ParentSessionID)
+	}
+	if tr, _ := started(t, f.starter, grandchildID); tr.ParentSessionID != childID {
+		t.Fatalf("the grandchild's parent: %q, want %q", tr.ParentSessionID, childID)
+	}
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{rolloutID, childID, grandchildID} {
+		if _, sess := started(t, f.starter, id); sess.log() != callsEnded {
+			t.Fatalf("%s: calls %q", id, sess.log())
+		}
+	}
+}
+
+// Past the limit of subagents a root streams, one report; later subagents
+// aren't followed.
+func TestFollowSubagentLimit(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	cfg.subagentLimit = 2
+	threads := []string{fresh(1), fresh(2), fresh(3), fresh(4)}
+	s, path := spawningRoot(t, cfg, threads[:3]...)
+	for _, th := range threads {
+		writeChild(t, cfg, th, childRollout(t, th, rolloutID))
+	}
+	f := followOn(t, cfg, s, &fakeStarter{}, false)
+	limit := "Not streaming more Codex subagents of session " + rolloutID + ": the limit is 2."
+	waitFor(t, "the limit's report", func() bool { return f.reports.count(limit) == 1 })
+	waitFor(t, "two subagents", func() bool { return f.starter.count() == 3 })
+	root := told(t, f.starter, rolloutID)
+	before := root.changes()
+	appendFile(t, path, spawnLineOf(t, threads[3]))
+	waitFor(t, "the root's change", func() bool { return root.changes() > before })
+	time.Sleep(2 * lookAgainEvery)
+	if f.starter.count() != 3 || f.reports.count(limit) != 1 {
+		t.Fatalf("%d streams, reports %q", f.starter.count(), f.reports.all())
+	}
+	for _, th := range threads[:2] {
+		started(t, f.starter, rolloutID+":agent:"+th)
+	}
+}
+
+// A subagent's stream that fails to start is reported once and started
+// again later; one never started is said at the end.
+func TestFollowSubagentStartFails(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	retried, never := fresh(1), fresh(2)
+	s, _ := spawningRoot(t, cfg, retried, never)
+	writeChild(t, cfg, retried, childRollout(t, retried, rolloutID))
+	writeChild(t, cfg, never, childRollout(t, never, rolloutID))
+	var failures atomic.Int32
+	starter := &fakeStarter{fail: func(tr sessionsource.Transcript) error {
+		switch tr.SessionID {
+		case rolloutID + ":agent:" + retried:
+			if failures.Add(1) == 1 {
+				return errors.New("locked")
+			}
+		case rolloutID + ":agent:" + never:
+			return errors.New("locked for good")
+		}
+		return nil
+	}}
+	f := followOn(t, cfg, s, starter, true)
+	waitFor(t, "the retried start", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+retried) })
+	time.Sleep(2 * lookAgainEvery) // tried again, failing again
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range []string{retried, never} {
+		if n := f.reports.count("Cannot stream Codex subagent " + th + " yet"); n != 1 {
+			t.Fatalf("%s: retry reported %d times: %q", th, n, f.reports.all())
+		}
+	}
+	if f.reports.count(refusalOf(never)+": it could not be started") != 1 || f.reports.count(refusalOf(retried)) != 0 {
+		t.Fatalf("reports %q", f.reports.all())
+	}
+}
+
+// A subagent's rollout that turns out to take the item path (a future
+// Codex) is never streamed with the response_item adapter: its stream is
+// stopped once that is known, and said once.
+func TestFollowSubagentItemPath(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	turn := strings.SplitAfter(rolloutTurns, "\n")
+	path := writeChild(t, cfg, thread, subagentMeta(thread, rolloutID)+turn[0]) // undecided
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	id := rolloutID + ":agent:" + thread
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	appendFile(t, path, strings.Join(turn[1:], "")) // a user item in its first turn
+	_, sess := started(t, f.starter, id)
+	waitFor(t, "the subagent stopped", func() bool { return sess.log() == callsStopped })
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if sess.log() != callsStopped || f.reports.count(refusalOf(thread)) != 1 {
+		t.Fatalf("calls %q, reports %q", sess.log(), f.reports.all())
+	}
+}
+
+// A spawn record restated, and a subagent's rollout rewritten shorter with
+// its spawn record read again, start no subagent twice.
+func TestFollowSubagentNamedAgain(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	child, grandchild := fresh(1), fresh(2)
+	s, path := spawningRoot(t, cfg, child, child)
+	childPath := writeChild(t, cfg, child, childRollout(t, child, rolloutID)+spawnLineOf(t, grandchild))
+	writeChild(t, cfg, grandchild, childRollout(t, grandchild, child))
+	f := followOn(t, cfg, s, &fakeStarter{}, false)
+	childID, grandchildID := rolloutID+":agent:"+child, rolloutID+":agent:"+grandchild
+	waitFor(t, "the grandchild's stream", func() bool { return startedOnce(f.starter, grandchildID) })
+	root, sess := told(t, f.starter, rolloutID), told(t, f.starter, childID)
+	rootBefore, childBefore := root.changes(), sess.changes()
+	appendFile(t, path, spawnLineOf(t, child))
+	if err := os.WriteFile(childPath, []byte(subagentMeta(child, rolloutID)+spawnLineOf(t, grandchild)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the changes", func() bool { return root.changes() > rootBefore && sess.changes() > childBefore })
+	time.Sleep(2 * lookAgainEvery)
+	if n := f.starter.count(); n != 3 {
+		t.Fatalf("%d streams started, want 3", n)
+	}
+}
+
+// A continuation of the root restarts the root's stream only: its
+// subagents keep streaming.
+func TestFollowSubagentAcrossAContinuation(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	childPath := writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+	f := followOn(t, cfg, s, &fakeStarter{}, false)
+	id := rolloutID + ":agent:" + thread
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	writeRollout(t, cfg, dayFolder(time.Now()), continuationName("2030-01-03T09-00-00", windowID), resumedTurn(cfg.Repo))
+	waitFor(t, "the root's stream on its log", func() bool { ts, _ := f.starter.of(rolloutID); return len(ts) == 2 })
+	sess := told(t, f.starter, id)
+	before := sess.changes()
+	appendFile(t, childPath, `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t9"}}`+"\n")
+	waitFor(t, "the subagent's change", func() bool { return sess.changes() > before })
+	if sess.log() != "" {
+		t.Fatalf("the subagent's stream: calls %q, want none", sess.log())
+	}
+}
+
+// A write to a subagent's rollout wakes its stream, whether codex was
+// launched (the subagent's file is not judged as another session's) or the
+// session resumed.
+func TestFollowSubagentWakes(t *testing.T) {
+	t.Parallel()
+	for _, launched := range []bool{false, true} {
+		cfg := rolloutConfig(t)
+		thread := fresh(1)
+		s, _ := spawningRoot(t, cfg, thread)
+		childPath := writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+		f := followOn(t, cfg, s, &fakeStarter{}, launched)
+		id := rolloutID + ":agent:" + thread
+		waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+		sess := told(t, f.starter, id)
+		before := sess.changes()
+		appendFile(t, childPath, `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t9"}}`+"\n")
+		waitFor(t, "the subagent's change", func() bool { return sess.changes() > before })
+		if f.reports.count(NotStreaming) != 0 {
+			t.Fatalf("launched %v: reports %q", launched, f.reports.all())
+		}
+	}
+}
+
+// startRecorder records the sessions a real Starter starts.
+type startRecorder struct {
+	*sessionsource.Starter
+
+	mu  sync.Mutex
+	ids []string
+}
+
+func (r *startRecorder) Start(ctx context.Context, t sessionsource.Transcript) (sessionsource.Session, error) {
+	s, err := r.Starter.Start(ctx, t)
+	if err == nil {
+		r.mu.Lock()
+		r.ids = append(r.ids, t.SessionID)
+		r.mu.Unlock()
+	}
+	return s, err
+}
+
+func (r *startRecorder) has(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.ids {
+		if s == id {
+			return true
+		}
+	}
+	return false
+}
+
+// A resumed session finds the subagent its earlier run streamed: both
+// streams resume where they were acked, nothing sent twice.
+func TestFollowSubagentResumed(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	childPath := writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+	id := rolloutID + ":agent:" + thread
+	in := newIngest(t)
+	state := filepath.Join(cfg.Repo, ".entire", "tmp", "streams")
+	run := func(more string) {
+		client := livestream.NewClient(livestream.Config{Credentials: testCredentials{in.srv.URL}, StateDir: state})
+		defer client.Close()
+		rec := &startRecorder{Starter: sessionsource.NewStarter(client, sessionsource.Options{})}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- follow(ctx, cfg, s, rec, nil) }()
+		waitFor(t, "both streams", func() bool { return rec.has(rolloutID) && rec.has(id) })
+		if more != "" {
+			n := len(in.received(id))
+			appendFile(t, childPath, more)
+			waitFor(t, "the subagent's new events", func() bool { return len(in.received(id)) > n })
+		}
+		waitQuiet(t, in, rolloutID, id)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("")
+	first := len(in.received(id))
+	run(`{"timestamp":"2026-12-10T23:10:14.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t9"}}` + "\n" +
+		`{"timestamp":"2026-12-10T23:10:14.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"more"}]}}` + "\n")
+	for _, session := range []string{rolloutID, id} {
+		evs := in.received(session)
+		seen, opens := map[int64]bool{}, 0
+		for _, e := range evs {
+			if e.stream != evs[0].stream || seen[e.seq] {
+				t.Fatalf("%s: event %+v sent twice or on another stream", session, e)
+			}
+			seen[e.seq] = true
+			if e.kind == "session.open" {
+				opens++
+			}
+		}
+		if opens != 1 {
+			t.Fatalf("%s: %d session.open", session, opens)
+		}
+	}
+	if len(in.received(id)) <= first {
+		t.Fatal("the resumed subagent sent nothing new")
+	}
+}
+
+// waitQuiet waits until the ingest received events for every session and
+// none for 500 ms.
+func waitQuiet(t *testing.T, in *ingest, sessions ...string) {
+	t.Helper()
+	count := func() int {
+		n := 0
+		for _, s := range sessions {
+			if len(in.received(s)) == 0 {
+				return -1
+			}
+			n += len(in.received(s))
+		}
+		return n
+	}
+	last, since := count(), time.Now()
+	waitFor(t, "the ingest to settle", func() bool {
+		if n := count(); n != last || n < 0 {
+			last, since = n, time.Now()
+			return false
+		}
+		return time.Since(since) >= 500*time.Millisecond
+	})
+}

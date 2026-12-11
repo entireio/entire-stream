@@ -11,7 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/entireio/cli/transcript"
 
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
@@ -260,4 +263,323 @@ func checkChild(cfg Config, thread, launcher, day, name string) (Rollout, error)
 		return Rollout{}, fmt.Errorf("codex: %w %s: %s was spawned by %q, not %s", errChildRefused, thread, printable(path), printable(meta.parent()), launcher)
 	}
 	return Rollout{ID: thread, Path: path, CWD: meta.CWD}, nil
+}
+
+// maxSubagents bounds the subagents a root session streams, its
+// subagents' own included: Codex's own bound on a session's agents.
+const maxSubagents = 256
+
+// child is a subagent the followed session (or one of its subagents)
+// spawned, streamed as the root's child.
+type child struct {
+	thread   string    // its thread ID
+	id       string    // its stream ID, childSessionID(root, thread)
+	launcher string    // the thread that spawned it: the root's or another subagent's
+	parent   string    // the launcher's stream ID
+	spawned  time.Time // the spawn line's time, zero when unknown
+
+	r         Rollout // its first file, once located (r.Path "" until then)
+	day, name string  // its day folder (y/m/d) and file name, once located
+	scan      spawnScan
+	decider   *transcript.CodexItemRolloutDecider // fed until decided
+	fed       int64                               // bytes fed to decider
+	decided   bool                                // decider decided: fed no more
+
+	sess    sessionsource.Session // nil until started
+	failed  bool                  // its stream couldn't start (reported): started again at the next look
+	dropped bool                  // refused or stopped for good: never looked at again
+	dirty   bool                  // its file changed since the last look
+}
+
+// childThreads is the set of thread IDs of the subagents followed (not
+// dropped), read by the watch's matchers from its own goroutine.
+type childThreads struct {
+	mu  sync.Mutex
+	ids map[string]bool
+}
+
+func (c *childThreads) add(thread string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ids == nil {
+		c.ids = map[string]bool{}
+	}
+	c.ids[thread] = true
+}
+
+func (c *childThreads) remove(thread string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.ids, thread)
+}
+
+// has reports whether file name is a first file of a subagent followed.
+func (c *childThreads) has(name string) bool {
+	id := firstFileID(name)
+	if c == nil || id == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ids[id]
+}
+
+// maxChildren is the most subagents a session streams.
+func (cfg Config) maxChildren() int {
+	if cfg.subagentLimit > 0 {
+		return cfg.subagentLimit
+	}
+	return maxSubagents
+}
+
+// refusal starts a report that the root's subagent thread isn't streamed.
+func (f *rolloutFollower) refusal(thread string) string {
+	return NotStreaming + " " + f.r.ID + "'s subagent " + thread
+}
+
+// track follows subagent s, spawned by thread launcher (stream parent),
+// unless it is followed already: a spawn restated, or read again from a
+// file rewritten, is the same subagent. Past the limit it is said once and
+// not followed.
+func (f *rolloutFollower) track(s spawn, launcher, parent string) {
+	if _, ok := f.children[s.thread]; ok || s.thread == f.r.ID {
+		return
+	}
+	if len(f.children) >= f.cfg.maxChildren() {
+		f.reportOnce(fmt.Sprintf("Not streaming more Codex subagents of session %s: the limit is %d.", f.r.ID, f.cfg.maxChildren()))
+		return
+	}
+	id := childSessionID(f.r.ID, s.thread)
+	if id == "" {
+		f.reportOnce(fmt.Sprintf("%s: its stream ID would pass entire-api's %d characters.", f.refusal(s.thread), maxStreamID))
+		return
+	}
+	if f.children == nil {
+		f.children = map[string]*child{}
+	}
+	c := &child{thread: s.thread, id: id, launcher: launcher, parent: parent, spawned: s.at, decider: transcript.NewCodexItemRolloutDecider()}
+	f.children[s.thread] = c
+	f.childOrder = append(f.childOrder, c)
+	f.threads.add(s.thread)
+}
+
+// drop stops following subagent c for good, saying msg once.
+func (f *rolloutFollower) drop(c *child, msg string) {
+	c.dropped = true
+	if c.sess != nil {
+		c.sess.Stop()
+		c.sess = nil
+	}
+	f.threads.remove(c.thread)
+	f.reportOnce(msg)
+}
+
+// followChildren follows the subagents the session's files spawn, and
+// theirs: each spawn record not seen yet tracks a subagent, whose rollout
+// is located (looked for again at each look until written; refused for
+// good when it isn't the launcher's subagent's), its stream started (a
+// start that fails is said once and tried again at the next look) and told
+// of its changes. all looks at every subagent's file, not only the ones
+// whose change was noted (the end).
+func (f *rolloutFollower) followChildren(all bool) {
+	if f.chain == nil || f.sess == nil {
+		return
+	}
+	for _, cf := range f.chain.files {
+		key := cf.day + "/" + cf.name
+		scan := f.rootScans[key]
+		if scan == nil {
+			if f.rootScans == nil {
+				f.rootScans = map[string]*spawnScan{}
+			}
+			scan = &spawnScan{}
+			f.rootScans[key] = scan
+		}
+		spawns, _ := scan.update(func() (*os.File, error) { return f.chain.open(cf) }) //nolint:errcheck // the chain's own read reports its files' errors
+		for _, s := range spawns {
+			f.track(s, f.r.ID, f.r.ID)
+		}
+	}
+	// Subagents tracked here (a subagent's own) are looked at in this pass.
+	for i := 0; i < len(f.childOrder); i++ { //nolint:intrange // it grows in the loop
+		c := f.childOrder[i]
+		if c.dropped {
+			continue
+		}
+		if c.r.Path == "" && !f.locate(c) {
+			continue
+		}
+		if c.sess == nil {
+			if !f.startChild(c) {
+				continue
+			}
+		} else if !c.dirty && !all {
+			continue
+		}
+		c.dirty = false
+		if f.itemPath(c, false) {
+			continue
+		}
+		c.sess.Changed()
+		home, day, name := f.cfg.CodexHome, c.day, c.name
+		spawns, _ := c.scan.update(func() (*os.File, error) { return openRollout(home, day, name) }) //nolint:errcheck // read again at its next change
+		for _, s := range spawns {
+			f.track(s, c.thread, c.id)
+		}
+	}
+}
+
+// locate looks for subagent c's rollout; it reports whether it is found.
+// One not written yet is looked for again at the next look; one that isn't
+// c's launcher's subagent's is refused for good.
+func (f *rolloutFollower) locate(c *child) bool {
+	r, err := locateChild(f.cfg, c.thread, c.spawned, c.launcher)
+	switch {
+	case errors.Is(err, errChildRefused):
+		f.drop(c, fmt.Sprintf("%s: %v", f.refusal(c.thread), err))
+		return false
+	case err != nil:
+		return false
+	}
+	day, err := rolloutDay(f.cfg.CodexHome, r.Path)
+	if err != nil {
+		f.drop(c, fmt.Sprintf("%s: %v", f.refusal(c.thread), err))
+		return false
+	}
+	c.r, c.day, c.name = r, day, filepath.Base(r.Path)
+	if f.folders[day] == nil {
+		if err := f.watch(day); err != nil {
+			// Its changes are then seen at the session's own and at the end.
+			f.reportOnce(fmt.Sprintf("Codex subagent %s: can't watch its folder (%v); its changes stream with the session's", c.thread, err))
+		}
+	}
+	return true
+}
+
+// startChild starts subagent c's stream, from its first file, with the
+// response_item adapter its rollout takes. A failure is said once, as a
+// retry, and the start tried again at the next look.
+func (f *rolloutFollower) startChild(c *child) bool {
+	if f.itemPath(c, false) {
+		return false
+	}
+	home, day, name := f.cfg.CodexHome, c.day, c.name
+	tr := sessionsource.Transcript{
+		SessionID:       c.id,
+		ParentSessionID: c.parent,
+		Agent:           AgentName,
+		CWD:             f.cfg.Repo,
+		NewAdapter:      func() sessionsource.Adapter { return transcript.NewCodexResponseRolloutAdapter() },
+		Open:            func() (*os.File, error) { return openRollout(home, day, name) },
+		FormatTag:       formatRollout,
+		Edits:           editNaming(f.cfg.Repo, c.r.CWD),
+		Subagents:       subagentNaming(f.r.ID),
+	}
+	sess, err := f.starter.Start(f.ctx, tr)
+	if err != nil {
+		c.failed = true
+		if f.ctx.Err() == nil {
+			f.reportOnce(fmt.Sprintf("Cannot stream Codex subagent %s yet (tried again shortly): %v", c.thread, err))
+		}
+		return false
+	}
+	c.sess, c.failed, c.dirty = sess, false, true
+	f.cfg.report("Streaming Codex subagent " + c.thread + " of " + c.launcher)
+	return true
+}
+
+// itemPath feeds subagent c's decider what it hasn't read of c's file (up
+// to maxDecide) and reports whether the rollout takes the item path, which
+// the response_item adapter c streams with doesn't read: c is then
+// stopped for good, said once (a Codex that saves its subagents' turns as
+// items needs another adapter). final flushes the decider: the file is
+// complete.
+func (f *rolloutFollower) itemPath(c *child, final bool) bool {
+	if c.decided {
+		return false
+	}
+	var item, decided bool
+	if file, err := openRollout(f.cfg.CodexHome, c.day, c.name); err == nil {
+		buf := make([]byte, 256<<10)
+		for !decided && c.fed <= maxDecide {
+			n, rerr := file.ReadAt(buf, c.fed)
+			if n > 0 {
+				c.fed += int64(n)
+				item, decided = c.decider.Feed(buf[:n])
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		_ = file.Close()
+	}
+	if !decided && final {
+		item, decided = c.decider.Flush()
+	}
+	if !decided && c.fed > maxDecide {
+		decided = true // undecided past what is read to decide: the response_item path, as Convert takes
+	}
+	if !decided {
+		return false
+	}
+	c.decided = true
+	if !item {
+		return false
+	}
+	what := "it is not streamed"
+	if c.sess != nil {
+		what = "stopped streaming it, the stream stays open"
+	}
+	f.drop(c, fmt.Sprintf("%s: its saved file takes the item path, which a Codex subagent's stream doesn't read (a newer Codex); %s.", f.refusal(c.thread), what))
+	return true
+}
+
+// unfollowed is whether a subagent tracked is still to be located or
+// started: the follow then looks again at its tick.
+func (f *rolloutFollower) unfollowed() bool {
+	for _, c := range f.childOrder {
+		if !c.dropped && c.sess == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// endChildren is the subagents' part of the end: every subagent is looked
+// at once more (the files are final: an undecided rollout takes the
+// response_item path), each one not streaming is said, and the started
+// ones are returned for End, by name.
+func (f *rolloutFollower) endChildren() []sessionsource.Named {
+	f.followChildren(true)
+	var named []sessionsource.Named
+	for _, c := range f.childOrder {
+		switch {
+		case c.dropped:
+		case c.sess != nil:
+			if !f.itemPath(c, true) {
+				named = append(named, sessionsource.Named{Name: "Codex subagent " + c.thread, Session: c.sess})
+			}
+		case c.failed:
+			f.cfg.report(f.refusal(c.thread) + ": it could not be started (see above).")
+		default:
+			f.cfg.report(f.refusal(c.thread) + ": its saved file was never found.")
+		}
+	}
+	return named
+}
+
+// stopChildren stops every subagent's stream, leaving it open.
+func (f *rolloutFollower) stopChildren() {
+	for _, c := range f.childOrder {
+		if c.sess != nil {
+			c.sess.Stop()
+			c.sess = nil
+		}
+	}
 }

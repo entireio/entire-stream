@@ -59,6 +59,10 @@ type Config struct {
 	// one this run launched) whose folder is dir, for telling a new session
 	// apart; an error means it couldn't tell. Nil checks nothing.
 	OtherCodex func(dir string) ([]int, error)
+
+	// subagentLimit bounds the subagents a session streams; zero means
+	// maxSubagents (tests lower it).
+	subagentLimit int
 }
 
 func (cfg Config) report(s string) {

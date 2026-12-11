@@ -85,8 +85,8 @@ const launchSlack = 5 * time.Second
 // task_complete or turn_aborted, then 750 ms quiet; Config.Notice says so),
 // or stops, leaving the stream open, once the session's files didn't grow
 // for Config.TurnIdle. Config.Quit (a Ctrl-C: the user ends the session)
-// ends the wait at once, without the rest of a turn still running. It then ends the session and flushes it within Config.FinalFlush
-// (sessionsource.End), stops it and returns nil; a rollout still undecided then takes the old
+// ends the wait at once, without the rest of a turn still running. It then ends the session, with its subagents, and flushes them within Config.FinalFlush
+// (sessionsource.End), stops them and returns nil; a rollout still undecided then takes the old
 // response_item path and is refused. When ctx ends first, the stream is
 // only stopped: it stays open for a resume.
 func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}) error {
@@ -115,7 +115,9 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 // when a continuation appears. A rollout removed or renamed
 // while followed is reported once and the follow stops (nil). Each step
 // shows once Codex saves it, complete. Stopping never ends the session: the
-// stream stays open for a resume. follow returns an error when the
+// stream stays open for a resume. Once the session streams, the subagents
+// its files spawn (and theirs) stream as its children (subagents.go), from
+// their own rollouts, and end with it. follow returns an error when the
 // session can't be streamed for good (a rollout that doesn't take the item
 // path, one whose first turn passes 64 MiB undecided, a stream that can't
 // start) and when the file watch fails.
@@ -133,8 +135,8 @@ func follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	defer func() { _ = watch.Close() }()
 	f := &rolloutFollower{ctx: ctx, cfg: cfg, starter: sessions, s: s, launched: end != nil, w: watch,
 		folders: map[string]*trigger.Folder{}, decider: transcript.NewCodexItemRolloutDecider(),
-		ignored: map[string]bool{}, pending: map[string]int{}, judged: map[string]bool{}, reported: map[string]bool{}}
-	defer f.stop()
+		ignored: map[string]bool{}, pending: map[string]int{}, judged: map[string]bool{}, reported: map[string]bool{}, threads: &childThreads{}}
+	defer f.stopAll()
 	defer f.closeChain()
 	if s.rollout.Path != "" {
 		if err := f.take(s.rollout); err != nil {
@@ -194,6 +196,15 @@ type rolloutFollower struct {
 	err      error           // why it can't be streamed for good, once done
 
 	sess sessionsource.Session // nil until started
+
+	// The session's subagents (subagents.go), once it streams: found from
+	// the spawn records of its files (rootScans, by "y/m/d/name") and of
+	// theirs, by thread, in the order found; threads is the set the
+	// watch's matchers read.
+	children   map[string]*child
+	childOrder []*child
+	rootScans  map[string]*spawnScan
+	threads    *childThreads
 
 	// Once codex exited while a turn ran (Codex 0.167 keeps running it in
 	// the background), the follow drains: it goes on until the turn ends.
@@ -278,6 +289,12 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 				if f.fire() {
 					return f.err
 				}
+			} else if f.unfollowed() {
+				// A subagent's rollout not saved yet is looked for again,
+				// a stream that couldn't start started again.
+				if f.fire() {
+					return f.err
+				}
 			}
 			if f.draining && f.drainTick(now) {
 				return f.err
@@ -338,7 +355,8 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 }
 
 // unreadable reports whether a file the follow waits for couldn't be read
-// for now: the session's, a continuation or another new rollout.
+// for now: the session's, a continuation or another new rollout. (A
+// subagent not located or started yet is looked at again too: unfollowed.)
 func (f *rolloutFollower) unreadable() bool {
 	if f.chain == nil {
 		return f.unjudged
@@ -351,14 +369,26 @@ func (f *rolloutFollower) unreadable() bool {
 // it is known, a continuation's change makes the chain be looked at again,
 // as does a folder's (it may have gone, or hold a new file), and a new
 // rollout while codex runs is judged once (another session of the folder,
-// reported). The chain's own files are read at every reaction.
+// reported). A subagent's file is its subagent's change only, never judged
+// as another session. The chain's own files are read at every reaction.
 func (f *rolloutFollower) note(ev trigger.Event) {
 	if f.chain == nil {
 		return
 	}
+	if ev.Folder != nil && ev.Name != "" {
+		if c := f.children[firstFileID(ev.Name)]; c != nil {
+			if c.r.Path == "" || filepath.Join(ev.Folder.Dir(), ev.Name) == c.r.Path {
+				c.dirty = true
+			}
+			return
+		}
+	}
 	switch {
 	case ev.Folder == nil || ev.Name == "":
 		f.rescan = true
+		for _, c := range f.childOrder {
+			c.dirty = true
+		}
 	case continuation(ev.Name, f.r.ID) != "":
 		f.rescan = true
 	case f.launched && ev.Name != f.name && firstFileID(ev.Name) != "":
@@ -400,7 +430,11 @@ func (f *rolloutFollower) fire() (done bool) {
 		}
 	}
 	if f.sess != nil {
-		return f.copyChain()
+		if f.copyChain() {
+			return true
+		}
+		f.followChildren(false)
+		return false
 	}
 	started, done := f.start()
 	if started {
@@ -477,13 +511,14 @@ func (f *rolloutFollower) watch(day string) error {
 
 // match is which files of day folder day make Events: before the session's
 // rollout is known, a new first file; then the session's files, its
-// continuations, and, while codex runs, another new first file. It reads
+// continuations, its subagents' first files (threads, read under its
+// lock), and, while codex runs, another new first file. Otherwise it reads
 // only what doesn't change once taken (the watch calls it from its own
 // goroutine).
 func (f *rolloutFollower) match(day string) func(string) bool {
-	id, first, launched, before := f.r.ID, f.name, f.launched, f.s.before
+	id, first, launched, before, threads := f.r.ID, f.name, f.launched, f.s.before, f.threads
 	return func(name string) bool {
-		if id != "" && (name == first || continuation(name, id) != "") {
+		if id != "" && (name == first || continuation(name, id) != "" || threads.has(name)) {
 			return true
 		}
 		return (id == "" || launched) && firstFileID(name) != "" && !before[day+"/"+name]
@@ -744,7 +779,7 @@ func (f *rolloutFollower) gone(path string) bool {
 // Were they different, the client would start a new stream from seq 1.
 func (f *rolloutFollower) combine() (done bool) {
 	streaming := f.sess != nil
-	f.stop()
+	f.stopRoot() // its subagents stream on
 	if err := f.chain.combine(); err != nil {
 		f.err = err
 		return true
@@ -869,6 +904,7 @@ func (f *rolloutFollower) startStream() (started, done bool) {
 		Open:      open,
 		FormatTag: formatRollout,
 		Edits:     editNaming(f.cfg.Repo, f.r.CWD),
+		Subagents: subagentNaming(f.r.ID),
 	}
 	sess, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
@@ -877,6 +913,7 @@ func (f *rolloutFollower) startStream() (started, done bool) {
 	}
 	f.sess = sess
 	f.cfg.report("Streaming Codex session " + f.r.ID)
+	f.followChildren(false) // the subagents its files spawned already
 	return true, false
 }
 
@@ -938,14 +975,22 @@ func (f *rolloutFollower) finish() {
 		}
 	}
 	what := "Codex session " + f.r.ID
-	sessionsource.End(f.ctx, f.cfg.FinalFlush, f.cfg.report, what, []sessionsource.Named{{Name: what, Session: f.sess}})
+	named := append([]sessionsource.Named{{Name: what, Session: f.sess}}, f.endChildren()...)
+	sessionsource.End(f.ctx, f.cfg.FinalFlush, f.cfg.report, what, named)
 	f.cfg.report(what + " ended")
 }
 
-// stop stops the stream if it started, leaving it open.
-func (f *rolloutFollower) stop() {
+// stopRoot stops the session's own stream if it started, leaving it open;
+// its subagents' stream on.
+func (f *rolloutFollower) stopRoot() {
 	if f.sess != nil {
 		f.sess.Stop()
 		f.sess = nil
 	}
+}
+
+// stopAll stops the session's stream and its subagents', leaving them open.
+func (f *rolloutFollower) stopAll() {
+	f.stopRoot()
+	f.stopChildren()
 }
