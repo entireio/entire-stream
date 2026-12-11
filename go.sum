@@ -51,8 +51,8 @@ github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707/go.mod h1:qssHWj6
 github.com/dsnet/golib v0.0.0-20171103203638-1ea166775780/go.mod h1:Lj+Z9rebOhdfkVLjJ8T6VcRQv3SXugXy999NBtR9aFY=
 github.com/emirpasic/gods v1.18.1 h1:FXtiHYKDGKCW2KzwZKx0iC0PQmdlorYgdFG9jPXJ1Bc=
 github.com/emirpasic/gods v1.18.1/go.mod h1:8tpGGwCnJ5H4r6BWwaV6OrWmMoPhUl5jm/FMNAnJvWQ=
-github.com/entireio/cli v0.13.8-nightly.202612101420.ce4ef666e.0.20261211040056-3d5ced9ed1b8 h1:w14KhZWalzUdDSiTkY72/52PhQh4cu/R9icCGPNzBnY=
-github.com/entireio/cli v0.13.8-nightly.202612101420.ce4ef666e.0.20261211040056-3d5ced9ed1b8/go.mod h1:N2kPEk9cx4lnNvDAXKhywIogmis+xZwuDjpAEyzcazI=
+github.com/entireio/cli v0.13.8-nightly.202612110619.1cbf12a83.0.20261211225356-590bec163a97 h1:sDxEWSy0ddWsoSVdNtiBv1iF3ejc7TZbHaqvuV3pay4=
+github.com/entireio/cli v0.13.8-nightly.202612110619.1cbf12a83.0.20261211225356-590bec163a97/go.mod h1:N2kPEk9cx4lnNvDAXKhywIogmis+xZwuDjpAEyzcazI=
 github.com/expr-lang/expr v1.17.8 h1:W1loDTT+0PQf5YteHSTpju2qfUfNoBt4yw9+wOEU9VM=
 github.com/expr-lang/expr v1.17.8/go.mod h1:8/vRC7+7HBzESEqt5kKpYXxrxkr31SaO8r40VO/1IT4=
 github.com/fatih/semgroup v1.2.0 h1:h/OLXwEM+3NNyAdZEpMiH1OzfplU09i2qXPVThGZvyg=

@@ -100,10 +100,6 @@ stream state and the tests the spec lists are in scope.
 - Keep the spec in step with what is built, and file what is left as a
   follow-up with what, why and where.
 - `mise run check` (gofmt, golangci-lint, `go mod tidy`, shellcheck, unit
-  tests with `-race`) passes before every commit. The one exception: while
-  `go.mod` pins an unmerged CLI PR's head (now entireio/cli#3343,
-  `transcript.NewCodexResponseRolloutAdapter`, which Codex's subagents
-  use), `lint:pins` fails, and every other check passes; the pin moves to
-  the PR's merged commit before this repo's change merges.
+  tests with `-race`) passes before every commit.
 
 For each change, report what works, how it was verified, and what remains.

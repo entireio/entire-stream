@@ -1092,10 +1092,10 @@ Missing features, gaps for less common options, and robustness.
 Edge cases, checks and tidying.
 
 - **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins
-    entireio/cli#3343's head (`transcript.NewCodexResponseRolloutAdapter`,
-    for Codex's subagents; pinned to its merged commit before Codex's
-    subagents merge) on the nightly
-    `v0.13.8-nightly.202612101420.ce4ef666e`, which includes
+    entireio/cli#3343's merge on `main`
+    (`transcript.NewCodexResponseRolloutAdapter`, for Codex's subagents),
+    after the nightly `v0.13.8-nightly.202612110619.1cbf12a83`, which
+    includes
     `v0.13.7-nightly.202612040616.f95c480b1`, the first with
     entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi
     and Codex adapters; it includes #2953, the Codex rollout adapter and
