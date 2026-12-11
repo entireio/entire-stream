@@ -26,18 +26,23 @@ const (
 // attachAbout describes `entire stream attach` in its -h.
 const attachAbout = `Attaches to an already-running Claude, Pi, Droid, Cursor, Codex or
 OpenCode session in this checkout and streams its transcript to Entire,
-live, without launching or controlling the agent.
+live, without launching or controlling the agent. Attaching uploads the
+whole session so far with built-in secret redaction only (the repo's
+redaction settings are not applied yet).
 
 Run 'entire stream list --unstreamed' (or 'entire stream list') to find a
 session's <agent>:<session-id> reference. With no reference given, attach
 uses the caller's session environment variable when one is set
 (CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, OPENCODE_SESSION_ID,
-PI_SESSION_ID or CURSOR_CONVERSATION_ID).
+PI_SESSION_ID or CURSOR_CONVERSATION_ID; Droid sets none, so pass
+droid:<session-id> explicitly).
 
 With --detach, starts streaming in the background, prints the live link
-and PID, and returns immediately (useful from inside an agent session).
-Otherwise runs in the foreground; press Ctrl-C to stop streaming without
-closing the session, and attach again to resume from the last acked event.
+and stop command, and returns immediately (useful from inside an agent
+session). Otherwise runs in the foreground; press Ctrl-C to stop. Because
+attach does not own the agent process, it does not auto-close the session
+when the agent exits (stop it with Ctrl-C or the printed stop command);
+attaching again resumes from the last acked event.
 
 Examples:
   entire stream attach claude:<session-id>
@@ -100,7 +105,7 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 			return err
 		}
 	case 1:
-		agentName, id, err = parseRef(pos[0])
+		agentName, id, err = parseRefFor(pos[0], "entire stream attach")
 		if err != nil {
 			return err
 		}

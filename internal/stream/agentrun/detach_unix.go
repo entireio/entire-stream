@@ -3,6 +3,7 @@
 package agentrun
 
 import (
+	"fmt"
 	"os/signal"
 	"syscall"
 )
@@ -18,4 +19,8 @@ func detachedAttr() *syscall.SysProcAttr {
 // SIGPIPE (the parent closes the stdout startup pipe after reading the link).
 func ignoreDetachedSignals() {
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
+}
+
+func stopHint(pid int) string {
+	return fmt.Sprintf("kill %d", pid)
 }

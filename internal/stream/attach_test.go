@@ -175,6 +175,14 @@ func TestAttachRefusesMissingSession(t *testing.T) {
 	}
 }
 
+func TestAttachSubagentHintSuggestsAttach(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	err := Run(t.Context(), []string{attachCmd, "claude:11111111-1111-4111-8111-111111111111:agent:a1"}, strings.NewReader(""), io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "entire stream attach claude:11111111-1111-4111-8111-111111111111") {
+		t.Fatalf("err = %v, want attach subagent hint", err)
+	}
+}
+
 // verifyAttach runs `entire stream attach <ref>`, waits for at least one
 // event on id, checks the live link output names wantAgent, cancels, and
 // asserts clean exit with the stream left open.

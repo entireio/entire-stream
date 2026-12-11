@@ -175,7 +175,7 @@ func DetachAttach(ctx context.Context, c DetachAttachConfig) error {
 		if link, ok := strings.CutPrefix(res.line, "ok "); ok {
 			if c.Out != nil {
 				fmt.Fprintf(c.Out, "entire stream: %s\n", link)
-				fmt.Fprintf(c.Out, "entire stream: streaming in the background (pid %d); to stop: kill %d\n", pid, pid)
+				fmt.Fprintf(c.Out, "entire stream: streaming in the background (pid %d); to stop: %s\n", pid, stopHint(pid))
 			}
 			return nil
 		}

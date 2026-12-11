@@ -2,7 +2,10 @@
 
 package agentrun
 
-import "syscall"
+import (
+	"fmt"
+	"syscall"
+)
 
 // createNoWindow is CREATE_NO_WINDOW (not in package syscall): the detached
 // worker gets a hidden console of its own so terminal events don't reach it.
@@ -15,3 +18,7 @@ func detachedAttr() *syscall.SysProcAttr {
 }
 
 func ignoreDetachedSignals() {}
+
+func stopHint(pid int) string {
+	return fmt.Sprintf("taskkill /PID %d", pid)
+}

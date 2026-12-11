@@ -6,12 +6,32 @@ and OpenCode commands, most critical first. Each item says what, why, and where 
 goes, following [the architecture](stream-architecture.md), and names its
 area. The numbers are fixed IDs (code and docs cite them): a new item takes
 the next free number, and a done one is deleted, not renumbered. 25, 74, 85
-and 96 were dropped: attach was removed (stream only sessions whose TTY
-entire stream owns).
+and 96 were dropped when the earlier attach prototype was removed; `entire
+stream attach` returned in `entire-stream/100` (see 118 and 119 below).
 
 ## Critical
 
 Content the stream must not send, or a stream that silently sends nothing.
+
+- **118. Attached sessions do not auto-close (`entire stream attach`).** _(Command shape)_
+   What: end or close an attached stream once the agent session is gone (or
+   after an idle timeout), instead of running until the user sends Ctrl-C /
+   `kill <pid>` / `taskkill /PID <pid>`. Why: `agentrun.Attach` passes
+   `end == nil` because it does not own the agent process, so a `--detach`
+   worker keeps holding the session lock and never sends `session.close`
+   until explicitly stopped (while agent plugins like Claude Code's
+   `$.process.spawn` own and terminate the child on `session.end`). Where:
+   `internal/stream/agentrun` (`Attach`, `DetachAttach`), e.g. an optional
+   idle timeout or explicit `entire stream stop` / agent-plugin lifecycle.
+
+- **119. Contract tests for agent session-ID environment variables.** _(Agent contracts)_
+   What: verify in the nightly agent contract tests that real Codex,
+   OpenCode, Pi and Cursor shell tools still set `CODEX_THREAD_ID`,
+   `OPENCODE_SESSION_ID`, `PI_SESSION_ID` and `CURSOR_CONVERSATION_ID` (and
+   check if Droid adds one). Why: `entire stream attach --detach` with no
+   argument relies on these variables, so an upstream rename would silently
+   break env-based attach. Where: `internal/codex`, `internal/opencode`,
+   `internal/pi`, `internal/cursor` (`contract_test.go`).
 
 - **1. Redaction: the repo's settings.** _(Protocol and content)_ Built-in rules are done
    (`sessionsource/5`): each complete line goes through
