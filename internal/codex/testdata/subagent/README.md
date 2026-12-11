@@ -29,3 +29,13 @@ wrote it:
 - the session_meta's `payload.base_instructions.text` is
   `"<instructions>"` (the same text is still in the first developer
   message).
+
+Used by `TestFollowSubagent*` here, and end to end by
+`TestCodexStreamsASubagent` in `internal/stream/codex`, whose fake `codex`
+saves the pair as Codex does: the parent's lines up to its spawn record
+(`SubAgentActivity` `started`), then the child's rollout, then the rest of
+the parent's. There the parent's session_meta is rewritten to a terminal
+codex's (`"source":"cli"`, originator `codex-tui`): `codex exec`'s source
+is not one `entire stream codex` follows (it runs the TUI; `codex exec` is
+refused). The test also gives both threads fresh IDs (a new session's is
+made at launch) and the checkout's path for `/repo`.
