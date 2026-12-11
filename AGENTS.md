@@ -42,8 +42,9 @@ streams.
   before editing, and run `entire stream attach --detach` when asked by the
   user in chat) and `init-agents`' writing of it: `.entire/stream-guide.md`
   and its own block in the repo's `AGENTS.md` and `CLAUDE.md`, and with
-  `--pi` a Pi extension (`.pi/extensions/entire-stream.ts`) that runs the
-  check before Pi's edits, on the user's command only. It is entire stream's own, apart from brain's and
+  `--pi` a Pi extension (`.pi/extensions/entire-stream.ts`) that adds
+  `/entire stream` / `off` / `status` and runs the check before Pi's edits,
+  on the user's command only. It is entire stream's own, apart from brain's and
   graph's guide.
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 - `internal/stream/streamtest`: test support for `internal/stream`'s

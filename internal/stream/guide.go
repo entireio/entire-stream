@@ -38,12 +38,15 @@ touched. Running it again updates the block and the guide; --remove takes
 them out. Commit the files to share the guide with your team.
 
 With --pi it also writes a Pi extension to ` + agentguide.PiExtensionFile + `,
-which Pi loads when started at the repository's root: before Pi edits or
-writes a file it runs entire stream list --live --touching on it and, if a
-teammate's live session edited it, asks you whether Pi goes ahead (Pi reads
-AGENTS.md but doesn't run the checks itself). This is the one agent file
-init-agents writes, and only when asked. It refuses to replace a file there
-that isn't its own. --remove deletes it too (with or without --pi).
+which Pi loads when started at the repository's root (copy it to
+~/.pi/agent/extensions/entire-stream.ts to load it globally across repos):
+it adds /entire stream, /entire stream off and /entire stream status on top
+of entire stream attach, and before Pi edits or writes a file it runs
+entire stream list --live --touching on it and, if a teammate's live session
+edited it, asks you whether Pi goes ahead (Pi reads AGENTS.md but doesn't
+run the checks itself). This is the one agent file init-agents writes, and
+only when asked. It refuses to replace a file there that isn't its own.
+--remove deletes it too (with or without --pi).
 `
 
 // runAgentGuide is `entire stream agent-guide`: the guide, as text.
