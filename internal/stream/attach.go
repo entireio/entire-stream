@@ -12,6 +12,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
+	"github.com/entireio/entire-stream/internal/stream/console"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
@@ -20,7 +21,7 @@ import (
 
 const (
 	attachCmd   = "attach"
-	attachUsage = "entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]"
+	attachUsage = "entire stream attach [--detach | --console] [--context NAME] [<agent>:<session-id>]"
 )
 
 // attachAbout describes `entire stream attach` in its -h.
@@ -82,20 +83,35 @@ func attachFromEnv() (agent, id string, err error) {
 	}
 }
 
+func consoleAllowedSlash(agentName string) []string {
+	if agentName == claude.Name {
+		return []string{"/compact", "/cost", "/model"}
+	}
+	return nil
+}
+
 // runAttach is `entire stream attach`: follows an existing session in this
-// checkout without launching or controlling its agent.
-func runAttach(ctx context.Context, args []string, out, errout io.Writer) error {
+// checkout without launching its agent. With --console, also serves the
+// NDJSON console host bridge on stdin/stdout for an external agent plugin.
+func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
 	var o agentrun.Options
 	var detach bool
+	var consoleMode bool
+	var agentVersion string
 	flags := agentrun.NewFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.Define(flags)
 	flags.BoolVar(&detach, "detach", false, "run in the background, print the live link, and return")
+	flags.BoolVar(&consoleMode, "console", false, "serve the NDJSON console host bridge on stdin/stdout alongside streaming")
+	flags.StringVar(&agentVersion, "agent-version", "", "with --console, report this agent version to the server")
 	pos, err := parseInterleaved(flags, args)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("parse stream attach flags: %w", err)
+	}
+	if consoleMode && detach {
+		return errors.New("attach: --console cannot be combined with --detach")
 	}
 	var agentName, id string
 	switch len(pos) {
@@ -119,6 +135,20 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 		}
 		childArgs = append(childArgs, agentName+":"+id)
 		return agentrun.DetachAttach(ctx, agentrun.DetachAttachConfig{Args: childArgs, Out: out})
+	}
+	if consoleMode {
+		o.OnAttachStart = func(ctx context.Context, s *agentrun.Streaming, sessionID, displayAgent, repoDir string, report func(string)) error {
+			return console.RunStdio(ctx, console.StdioConfig{
+				Client:               s.Client,
+				SessionID:            sessionID,
+				AgentName:            displayAgent,
+				AgentVersion:         agentVersion,
+				ViewerURL:            s.Link(sessionID),
+				RepoDir:              repoDir,
+				AllowedSlashCommands: consoleAllowedSlash(agentName),
+				Report:               report,
+			}, in, out)
+		}
 	}
 	var runErr error
 	switch agentName {

@@ -58,7 +58,7 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if err := c.Status.toLog(logPath); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
-	if c.Out != nil {
+	if c.Out != nil && c.Options.OnAttachStart == nil {
 		if detached {
 			fmt.Fprintf(c.Out, "ok %s (%s)\n", s.Link(c.SessionID), c.Agent)
 		} else {
@@ -81,19 +81,44 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	observed := make(chan error, 1)
 	go func() { observed <- c.Follow(followCtx, s, nil) }()
 
+	var onStart chan error
+	if c.Options.OnAttachStart != nil {
+		onStart = make(chan error, 1)
+		go func() {
+			onStart <- c.Options.OnAttachStart(followCtx, s, c.SessionID, c.Agent, c.Project.Repo, c.Status.Line)
+		}()
+	}
+
 	var followErr error
+	var startErr error
 	select {
 	case followErr = <-observed:
+		cancel()
+		if onStart != nil {
+			startErr = <-onStart
+		}
+	case startErr = <-onStart:
+		cancel()
+		followErr = <-observed
 	case sig := <-signals:
 		c.Status.Printf("%v: stopping the stream without closing it; attach again to resume", sig)
 		cancel()
 		followErr = <-observed
+		if onStart != nil {
+			startErr = <-onStart
+		}
 	case <-ctx.Done():
 		cancel()
 		followErr = <-observed
+		if onStart != nil {
+			startErr = <-onStart
+		}
 	}
 	s.Client.Close()
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
+	if startErr != nil {
+		return startErr
+	}
 	return followErr
 }
 

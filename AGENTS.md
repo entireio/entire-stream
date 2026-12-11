@@ -8,8 +8,10 @@ streams.
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream codex`, `entire stream opencode`, `entire stream
   <agent>:<id>` (a shortcut for the agent's resume), `entire stream attach
-  [--detach] [<agent>:<id>]` (follow an already-running session in this
-  checkout without launching the agent), `entire stream list [--live]`, `entire stream
+  [--detach | --console] [<agent>:<id>]` (follow an already-running session
+  in this checkout without launching the agent, and with `--console` bridge
+  `entire-api`'s `/api/v1` console host routes over stdin/stdout NDJSON for
+  an external agent plugin), `entire stream list [--live]`, `entire stream
   agent-help`, `entire stream agent-guide`, `entire stream init-agents
   [--pi]`). It installs no hooks; the one agent extension, Pi's, is written
   only on `init-agents --pi`.
@@ -25,7 +27,10 @@ streams.
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs; it knows no
-  agent), `internal/claude` (agent: finds and follows
+  agent), `internal/stream/console` (agent-neutral console host bridge
+  `RunStdio`, ordered `callQueue` with retries, and repo redaction settings
+  `ConfigureRedaction` used by `entire stream attach --console`; it knows
+  no agent), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's

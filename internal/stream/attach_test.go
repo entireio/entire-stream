@@ -3,11 +3,15 @@ package stream
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -276,4 +280,76 @@ func TestAttachAllOtherAgents(t *testing.T) {
 		fc.TouchDB(t)
 		verifyAttach(t, e.in, "opencode:"+id, id, "OpenCode")
 	})
+}
+
+func TestAttachConsoleRejectsDetach(t *testing.T) {
+	var out, errout bytes.Buffer
+	err := Run(t.Context(), []string{attachCmd, "--console", "--detach", "claude:abc"}, strings.NewReader(""), &out, &errout)
+	if err == nil || !strings.Contains(err.Error(), "--console cannot be combined with --detach") {
+		t.Fatalf("err = %v, want --console/--detach conflict", err)
+	}
+}
+
+func TestAttachConsoleStdioEndToEnd(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	const groupULID = "01JTESTGR00000000000000000"
+	const repoGroup = "repo_" + groupULID
+
+	transcript := e.transcript(e.repo, id)
+	streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(e.repo, id, 1))
+
+	writeJSON := func(w http.ResponseWriter, v any) {
+		if err := json.NewEncoder(w).Encode(v); err != nil {
+			t.Errorf("encode json: %v", err)
+		}
+	}
+
+	var registered, ended atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/repos/{repo}", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]string{"id": repoGroup, "repo_group_id": groupULID})
+	})
+	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"ackedSeq": 1})
+	})
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/register", func(w http.ResponseWriter, _ *http.Request) {
+		registered.Store(true)
+		writeJSON(w, map[string]any{"web": true})
+	})
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/state/report", func(w http.ResponseWriter, r *http.Request) {
+		var st livestream.HostState
+		if json.NewDecoder(r.Body).Decode(&st) == nil && st.Phase == "ended" {
+			ended.Store(true)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/heartbeat/send", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/commands/claim", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"cursor": 0, "claimed": []any{}, "commands": []any{}})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	streamtest.LiveEnv(t, e.repo, t.TempDir(), srv.URL, e.home)
+
+	var out, errout bytes.Buffer
+	if err := Run(t.Context(), []string{attachCmd, "--console", "--agent-version", "2.1.345", "claude:" + id}, strings.NewReader(""), &out, &errout); err != nil {
+		t.Fatalf("attach --console: %v (stderr=%q)", err, errout.String())
+	}
+	if !registered.Load() {
+		t.Fatal("console host never registered")
+	}
+	if !ended.Load() {
+		t.Fatal("console host never reported ended on stdin EOF")
+	}
+	if strings.Contains(out.String(), "entire stream:") {
+		t.Fatalf("stdout must contain only NDJSON in --console mode, got %q", out.String())
+	}
+	if !strings.Contains(out.String(), `"kind":"ready"`) {
+		t.Fatalf("expected ready NDJSON on stdout, got %q", out.String())
+	}
 }
