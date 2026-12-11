@@ -31,6 +31,11 @@ const codexBinName = "codex"
 // its sessions' references (codex:<id>).
 const Name = codexBinName
 
+// IsSessionID reports whether id is shaped as a Codex session (thread) ID,
+// a lower-case UUID, so a reference without an agent can be told it may be
+// Codex's (Claude's session IDs are UUIDs too).
+func IsSessionID(id string) bool { return agent.ValidID(id) }
+
 // Command is entire stream codex.
 func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	return agentrun.Command(Name, "Codex", func(ctx context.Context, args []string) error {

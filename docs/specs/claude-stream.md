@@ -1430,7 +1430,8 @@ an ID: a bare ID and an unknown agent are refused, and so is a subagent
 (`<agent>:<root>:agent:<child>`, or a bare `<root>:agent:<child>`) for every
 agent, naming the root's command instead: `entire stream <agent>:<root>`,
 the agent named, else the one the ID's shape names (OpenCode's for a `ses_`
-ID, else Claude's). An
+ID; Claude's and Codex's, both, for a lower-case UUID, since both agents'
+session IDs are UUIDs; else Claude's). An
 argument without `:`, or one starting with `-`, is left as it is. The
 agent-args must not choose another session: the agent's last choice would
 win.

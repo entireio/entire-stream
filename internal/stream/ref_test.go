@@ -22,6 +22,13 @@ const resumeArg = "--resume"
 // suggestRoot is what a reference to ses_a's subagent suggests.
 const suggestRoot = "entire stream opencode:ses_a"
 
+// A UUID root, Claude's or Codex's session ID, and a Codex subagent's
+// thread ID.
+const (
+	uuidRoot  = "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"
+	uuidChild = "01a17007-99aa-7952-9f6d-f9d9cd82e9d1"
+)
+
 // parseRef reads claude:, pi:, droid:, cursor:, codex: and opencode: references and
 // refuses the others.
 func TestParseRef(t *testing.T) {
@@ -34,6 +41,9 @@ func TestParseRef(t *testing.T) {
 		{ref: "cursor:11111111-1111-4111-8111-111111111111", agent: cursor.Name, id: "11111111-1111-4111-8111-111111111111"},
 		{ref: "codex:01a17007-99aa-7952-9f6d-f9d9cd82e9d0", agent: codex.Name, id: "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"},
 		{ref: "codex:x:agent:a1", err: "entire stream codex:x"},
+		{ref: "codex:" + uuidRoot + ":agent:" + uuidChild, err: `"codex:` + uuidRoot + ":agent:" + uuidChild + `" is a subagent, which streams with its root session: entire stream codex:` + uuidRoot},
+		{ref: uuidRoot + ":agent:" + uuidChild, err: "streams with its root session: entire stream claude:" + uuidRoot + " or entire stream codex:" + uuidRoot},
+		{ref: uuidRoot + ":agent:a1", err: "entire stream claude:" + uuidRoot + " or entire stream codex:" + uuidRoot},
 		{ref: "opencode:ses_a", agent: opencode.Name, id: "ses_a"},
 		{ref: "gemini:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>"},
 		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x, codex:x or opencode:x"},
