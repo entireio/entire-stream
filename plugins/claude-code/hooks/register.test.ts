@@ -85,12 +85,13 @@ type World = {
   logs: string[];
   spawned: (readonly string[])[];
   registered: { name: string; immediate?: boolean }[];
+  registeredTools: { name: string; inputSchema?: unknown }[];
   sessionId: string;
 };
 
 // The engine beneath the plugin: each spawn takes the next of `children`.
 function world(on: On, children: Child[], sessionId = SID): World {
-  const w: World = { statuses: [], logs: [], spawned: [], registered: [], sessionId };
+  const w: World = { statuses: [], logs: [], spawned: [], registered: [], registeredTools: [], sessionId };
   on("session.id", () => ({ value: w.sessionId }));
   on("ui.status", (_, e) => {
     w.statuses.push(e.text);
@@ -103,6 +104,10 @@ function world(on: On, children: Child[], sessionId = SID): World {
   on("command.register", (_, e) => {
     w.registered.push(e);
     return { value: { command: e.name } };
+  });
+  on("tool.register", (_, e) => {
+    w.registeredTools.push(e);
+    return { value: { tool: `mcp__entire-stream__${e.name}` } };
   });
   on("session.start", (_, e) => ({ cwd: e.cwd }));
   on("session.end", (_, e) => ({ sessionId: e.sessionId }));
@@ -136,6 +141,7 @@ test("registers /entire, starts streaming, reports status, and stops cleanly", a
 
   await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
   expect(w.registered.map((r) => [r.name, r.immediate])).toEqual([["entire", true]]);
+  expect(w.registeredTools.map((t) => t.name)).toEqual(["stream"]);
 
   const started = await entire($, "stream");
   expect(started.text).toMatch(/Streaming this session \(485eb122/);
@@ -361,4 +367,54 @@ test("stream tool requires user confirmation on start and stop", async ($, on) =
     input: { action: "status" },
   });
   expect(statusCheck.decision).toBe("allow");
+});
+
+test("stream tool handles idle status/stop, invalid session ID, and start failures", async ($, on) => {
+  const w = world(on, [child(["the Claude session to attach: claude: no such Claude session s1\n"], 1)], "s1");
+  mock.clock(on);
+
+  const idleStatus = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_idle_1", input: { action: "status" } });
+  expect(idleStatus.result).toMatch(/Not streaming/);
+
+  const idleStop = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_idle_2", input: { action: "stop" } });
+  expect(idleStop.result).toMatch(/not streaming/);
+
+  const startErr = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_err_1", input: { action: "start" } });
+  expect(startErr.result).toMatch(/Waiting for the first message/);
+  expect(w.statuses.at(-1)).toBeUndefined();
+
+  w.sessionId = "../bad id";
+  const badId = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_bad_1", input: { action: "start" } });
+  expect(badId.isError).toBe(true);
+  expect(badId.result).toMatch(/Could not determine a valid Claude session ID/);
+  expect(w.spawned.length).toBe(1);
+});
+
+test("tool.check error fallback fails closed with ask", async ($, on) => {
+  world(on, [], "s1");
+  on("tool.check", () => {
+    throw new Error("check failed");
+  });
+
+  const checkFallback = await $.tool.check({
+    tool: "mcp__entire-stream__stream",
+    tool_use_id: "tc_err",
+    input: { action: "status" },
+  });
+  expect(checkFallback.decision).toBe("ask");
+  expect(checkFallback.reason).toMatch(/Confirm running/);
+});
+
+test("tool.run error fallback returns isError when session lookup fails", async ($, on) => {
+  on("session.id", () => {
+    throw new Error("session unavailable");
+  });
+
+  const runFallback = await $.tool.run({
+    tool: "mcp__entire-stream__stream",
+    tool_use_id: "tu_catch",
+    input: { action: "status" },
+  });
+  expect(runFallback.isError).toBe(true);
+  expect(runFallback.result).toMatch(/Could not run entire stream tool:/);
 });
