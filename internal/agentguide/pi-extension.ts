@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 const STATUS_KEY = "entire-stream";
 const START_TIMEOUT_MS = 10_000;
+const STOP_WAIT_MS = 2_000;
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 
@@ -117,31 +118,48 @@ export default function (pi: ExtensionAPI) {
 	let noted = false;
 	const checkouts = new Map<string, string[]>();
 	let active: StreamState | null = null;
+	let stopping: Promise<void> | null = null;
 
-	const stopStream = (ctx?: Pick<ExtensionContext, "ui">): boolean => {
+	const stopStream = (ctx?: Pick<ExtensionContext, "ui">): Promise<boolean> => {
 		const cur = active;
 		active = null;
 		ctx?.ui?.setStatus?.(STATUS_KEY, undefined);
-		if (!cur) return false;
+		if (!cur) return Promise.resolve(false);
 		cur.stopped = true;
+		const exited =
+			cur.child.exitCode !== null || cur.child.signalCode !== null
+				? Promise.resolve()
+				: new Promise<void>((resolve) => {
+						const done = () => {
+							clearTimeout(t);
+							resolve();
+						};
+						const t = setTimeout(done, STOP_WAIT_MS);
+						cur.child.once("close", done);
+						cur.child.once("error", done);
+					});
 		try {
 			cur.child.kill("SIGTERM");
 		} catch {
 			// Child may have already exited.
 		}
-		return true;
+		const wait = exited.finally(() => {
+			if (stopping === wait) stopping = null;
+		});
+		stopping = wait;
+		return wait.then(() => true);
 	};
 
 	pi.on("session_start", (_event, ctx) => {
 		noted = false;
 		const id = ctx?.sessionManager?.getSessionId?.();
 		if (active && id && active.sessionId !== id) {
-			stopStream(ctx);
+			void stopStream(ctx);
 		}
 	});
 
 	pi.on("session_shutdown", (_event, ctx) => {
-		stopStream(ctx);
+		return stopStream(ctx).then(() => undefined);
 	});
 
 	if (typeof pi.registerCommand === "function") {
@@ -163,7 +181,7 @@ export default function (pi: ExtensionAPI) {
 				};
 
 				if (arg === "stream off" || arg === "off") {
-					if (!stopStream(ctx)) {
+					if (!(await stopStream(ctx))) {
 						notify("This session is not currently streaming.");
 						return;
 					}
@@ -204,7 +222,10 @@ export default function (pi: ExtensionAPI) {
 					return;
 				}
 				if (active) {
-					stopStream(ctx);
+					await stopStream(ctx);
+				}
+				if (stopping) {
+					await stopping;
 				}
 
 				const child = spawn("entire", ["stream", "attach", `pi:${id}`], {

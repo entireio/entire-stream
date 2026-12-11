@@ -459,10 +459,7 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 		streamStatus = "stream status"
 		piSess2      = "pi-sess-2"
 		liveScript   = `echo "entire stream: live: session pi-sess-1 at https://entire.com/gh/entireio/entire-stream/live/pi-sess-1 (Pi)"
-sleep 30 &
-pid=$!
-trap 'kill $pid 2>/dev/null; exit 0' TERM INT
-wait $pid
+exec sleep 30
 `
 	)
 	t.Run("start, duplicate guard, status, and stop", func(t *testing.T) {
