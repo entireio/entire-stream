@@ -393,14 +393,15 @@ func (f *rolloutFollower) unreadable() bool {
 // it is known, a continuation's change makes the chain be looked at again,
 // as does a folder's (it may have gone, or hold a new file), and a new
 // rollout while codex runs is judged once (another session of the folder,
-// reported). A subagent's file is its subagent's change only, never judged
-// as another session. The chain's own files are read at every reaction.
+// reported). A followed subagent's file is its subagent's change only,
+// never judged as another session (a dropped one's is judged as any new
+// rollout: a subagent's is never taken for another session). The chain's own files are read at every reaction.
 func (f *rolloutFollower) note(ev trigger.Event) {
 	if f.chain == nil {
 		return
 	}
 	if ev.Folder != nil && ev.Name != "" {
-		if c := f.children[firstFileID(ev.Name)]; c != nil {
+		if c := f.children[firstFileID(ev.Name)]; c != nil && !c.dropped {
 			if c.r.Path == "" || filepath.Join(ev.Folder.Dir(), ev.Name) == c.r.Path {
 				c.dirty = true
 			}

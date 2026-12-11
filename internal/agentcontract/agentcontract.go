@@ -61,13 +61,7 @@ func Checkouts(t *testing.T) []Checkout {
 	t.Helper()
 	var cs []Checkout
 	add := func(name, repoName string, sub ...string) {
-		repo := filepath.Join(realTempDir(t), repoName)
-		dir := filepath.Join(append([]string{repo}, sub...)...)
-		if err := os.MkdirAll(dir, 0o750); err != nil {
-			t.Fatal(err)
-		}
-		gitInit(t, repo)
-		cs = append(cs, Checkout{Name: name, Repo: repo, Dir: dir, Cwd: dir})
+		cs = append(cs, newCheckout(t, name, repoName, sub...))
 	}
 	add("plain", "repo")
 	add("punctuation", "my.repo_v2 (x)")
@@ -83,6 +77,26 @@ func Checkouts(t *testing.T) []Checkout {
 	}
 	cs[len(cs)-1].Cwd = link
 	return cs
+}
+
+// Plain is Checkouts' first checkout alone ("plain"), for a test that
+// needs one checkout, not every path shape.
+func Plain(t *testing.T) Checkout {
+	t.Helper()
+	return newCheckout(t, "plain", "repo")
+}
+
+// newCheckout is a new git checkout named repoName in a temporary folder,
+// launched in its folder sub (the checkout itself when none).
+func newCheckout(t *testing.T, name, repoName string, sub ...string) Checkout {
+	t.Helper()
+	repo := filepath.Join(realTempDir(t), repoName)
+	dir := filepath.Join(append([]string{repo}, sub...)...)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	gitInit(t, repo)
+	return Checkout{Name: name, Repo: repo, Dir: dir, Cwd: dir}
 }
 
 // realTempDir is a new temporary folder, its links resolved (macOS's is

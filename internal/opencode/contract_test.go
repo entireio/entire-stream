@@ -69,7 +69,7 @@ func TestContractSession(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) { r.check(t, c, "") })
 	}
 	// OPENCODE_DB moves the database: a name relative to the data folder.
-	t.Run("OPENCODE_DB", func(t *testing.T) { r.check(t, agentcontract.Checkouts(t)[0], "contract.db") })
+	t.Run("OPENCODE_DB", func(t *testing.T) { r.check(t, agentcontract.Plain(t), "contract.db") })
 	if n := server.requests.Load(); n > 0 {
 		t.Logf("the test's model server refused %d requests", n)
 	}
@@ -478,7 +478,7 @@ func TestContractSubagent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := agentcontract.Checkouts(t)[0]
+	c := agentcontract.Plain(t)
 	ctx := t.Context()
 	// As contractRun.check (and the stream command) builds it.
 	runCfg := Config{Repo: c.Repo, Bin: bin, Version: DetectVersion(ctx, bin), DataDir: filepath.Join(dataHome, "opencode"), Report: (&reportLog{}).add, FinalFlush: time.Second}

@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -38,6 +40,23 @@ import (
 // rolloutPlace is a rollout's path below Codex's home: a day folder, and a
 // name with its start time and session ID.
 var rolloutPlace = regexp.MustCompile(`^sessions/\d{4}/\d{2}/\d{2}/rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f-]{36})\.jsonl$`)
+
+// deadProxy refuses every connection: codex's proxy, so it reaches only
+// the test's own server (NO_PROXY).
+const deadProxy = "http://127.0.0.1:9"
+
+// codexEnv is codex's environment for a contract run, with set applied as
+// agentcontract.Env does: no login (OpenAI's key removed, Codex's made up),
+// a plain shell (the rollouts name it), and no way out but the test's own
+// server on 127.0.0.1.
+func codexEnv(set ...string) []string {
+	base := []string{"OPENAI_API_KEY", "CODEX_API_KEY=contract-test-not-a-key", "SHELL=/bin/sh",
+		"NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost"}
+	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} {
+		base = append(base, name+"="+deadProxy, strings.ToLower(name)+"="+deadProxy)
+	}
+	return agentcontract.Env(append(base, set...)...)
+}
 
 func TestContractSessionPlace(t *testing.T) {
 	t.Parallel()
@@ -67,7 +86,7 @@ func TestContractSessionPlace(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			env := agentcontract.Env("CODEX_HOME="+home, "OPENAI_API_KEY", "CODEX_API_KEY=contract-test-not-a-key")
+			env := codexEnv("CODEX_HOME=" + home)
 
 			// Only its sessions: Codex unpacks its plugins in its home too.
 			sessions := filepath.Join(home, "sessions")
@@ -428,9 +447,9 @@ func runSubagents(t *testing.T, nested bool) (version string, c agentcontract.Ch
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c = agentcontract.Checkouts(t)[0]
+	c = agentcontract.Plain(t)
 	// TZ: the rollouts name the time zone; the fixture shouldn't name this machine's.
-	env := agentcontract.Env("HOME="+userHome, "CODEX_HOME="+home, "TZ=UTC", "OPENAI_API_KEY", "CODEX_API_KEY=contract-test-not-a-key")
+	env := codexEnv("HOME="+userHome, "CODEX_HOME="+home, "TZ=UTC")
 	sessions := filepath.Join(home, "sessions")
 	before := agentcontract.Snapshot(t, sessions)
 	agentcontract.Run(t, c, env, "codex", "exec", "Spawn one subagent.")
@@ -524,11 +543,20 @@ func TestContractSubagent(t *testing.T) {
 	}
 
 	if dir := os.Getenv("ENTIRE_CONTRACT_CAPTURE"); dir != "" {
+		// Both checked before either is written.
+		private := privateStrings(t, c, userHome)
+		files := map[string][]byte{}
 		for name, r := range map[string]subagentRollout{"parent.jsonl": parent, "child.jsonl": child} {
 			data, err := sanitizeRollout(r.data, map[string]string{c.Dir: "/repo", userHome: "/home"})
 			if err != nil {
 				t.Fatalf("sanitize %s: %v", name, err)
 			}
+			if err := checkSanitized(data, private); err != nil {
+				t.Fatalf("not capturing %s: %v", name, err)
+			}
+			files[name] = data
+		}
+		for name, data := range files {
 			if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -570,14 +598,24 @@ func TestContractSubagentNested(t *testing.T) {
 	}
 }
 
-// sanitizeRollout replaces each of paths' keys with its value, and the
-// session_meta's payload.base_instructions.text with "<instructions>";
-// every other byte stays as Codex wrote it.
+// shellNamed is how a rollout names the user's shell: Codex takes the
+// login shell from the user database, not SHELL.
+var shellNamed = regexp.MustCompile(`<shell>[^<]*</shell>|"shell":"[^"]*"`)
+
+// sanitizeRollout replaces each of paths' keys with its value, the shell
+// named with sh, and the session_meta's payload.base_instructions.text
+// with "<instructions>"; every other byte stays as Codex wrote it.
 func sanitizeRollout(data []byte, paths map[string]string) ([]byte, error) {
 	s := string(data)
 	for from, to := range paths {
 		s = strings.ReplaceAll(s, from, to)
 	}
+	s = shellNamed.ReplaceAllStringFunc(s, func(m string) string {
+		if strings.HasPrefix(m, "<") {
+			return "<shell>sh</shell>"
+		}
+		return `"shell":"sh"`
+	})
 	first, rest, _ := strings.Cut(s, "\n")
 	var meta struct {
 		Payload struct {
@@ -620,4 +658,50 @@ func sanitizeRollout(data []byte, paths map[string]string) ([]byte, error) {
 		prefix := first[:end-len(value)]
 		return []byte(prefix + `"<instructions>"` + first[end:] + "\n" + rest), nil
 	}
+}
+
+// privateStrings are what a captured fixture must not hold: the run's
+// checkout and home, this machine's home, temporary folder, user and host
+// names, and the git remote of the checkout the test runs in.
+func privateStrings(t *testing.T, c agentcontract.Checkout, userHome string) []string {
+	t.Helper()
+	private := []string{c.Dir, c.Repo, userHome, "/Users/", "/var/folders/", "/private/var/", "github.com", "git@"}
+	if home, err := os.UserHomeDir(); err == nil {
+		private = append(private, home)
+	}
+	if tmp, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
+		private = append(private, tmp, os.TempDir())
+	}
+	if u, err := user.Current(); err == nil {
+		private = append(private, u.Username, u.Name)
+	}
+	if host, err := os.Hostname(); err == nil {
+		short, _, _ := strings.Cut(host, ".")
+		private = append(private, host, short)
+	}
+	if out, err := exec.CommandContext(t.Context(), "git", "remote", "-v").Output(); err == nil {
+		for _, f := range strings.Fields(string(out)) {
+			if strings.Contains(f, "/") || strings.Contains(f, ":") {
+				private = append(private, f)
+			}
+		}
+	}
+	return slices.DeleteFunc(private, func(s string) bool { return len(s) < 3 })
+}
+
+// checkSanitized fails a fixture that still holds one of private, or
+// names a shell other than sh.
+func checkSanitized(data []byte, private []string) error {
+	s := string(data)
+	for _, p := range private {
+		if strings.Contains(s, p) {
+			return fmt.Errorf("it still holds %q", p)
+		}
+	}
+	for _, m := range shellNamed.FindAllString(s, -1) {
+		if m != "<shell>sh</shell>" && m != `"shell":"sh"` {
+			return fmt.Errorf("it still names a shell: %s", m)
+		}
+	}
+	return nil
 }

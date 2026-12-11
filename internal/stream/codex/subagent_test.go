@@ -17,8 +17,8 @@ import (
 // parent's session_meta as codex exec saves it.
 const (
 	fixtureDir        = "../../codex/testdata/subagent"
-	fixtureParentID   = "01a26238-b053-7861-bdc3-2f2d95f71ffa"
-	fixtureChildID    = "01a26238-b1ac-7850-a462-e9da3323d942"
+	fixtureParentID   = "01a262f1-e510-71a3-88da-303e44e511cc"
+	fixtureChildID    = "01a262f1-e743-7680-a699-d45293b8f3e8"
 	fixtureCWD        = `"/repo"`
 	fixtureExecSource = `"originator":"codex_exec","cli_version":"0.176.0","source":"exec"`
 	// fixtureSpawnLine is the parent's line (1-based) that names the

@@ -90,8 +90,11 @@ the subagent's names the grandchild alone. Should the parent's rollout
 name the grandchild too (as `fork_turns` copies a parent's lines), that
 is logged: the follower then takes the launcher the grandchild's
 session_meta names. With `ENTIRE_CONTRACT_CAPTURE=<dir>`, `TestContractSubagent` writes
-both rollouts there, sanitized: `internal/codex/testdata/subagent/` is one
-such capture (its README says how it was made).
+both rollouts there, sanitized, and fails the capture if a private path,
+name or remote is left: `internal/codex/testdata/subagent/` is one such
+capture (its README says how it was made). Every codex contract run has
+`SHELL=/bin/sh` and its proxies set to a refusing `127.0.0.1:9`, so it
+reaches only the test's own server.
 
 Each runs in folders chosen to exercise the naming rules
 (`agentcontract.Checkouts`):

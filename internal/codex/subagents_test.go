@@ -14,13 +14,15 @@ import (
 	"time"
 
 	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/trigger"
 )
 
 // The threads of the subagent fixture (testdata/subagent): the parent's
 // and the subagent it spawned.
 const (
-	fixtureParent = "01a26238-b053-7861-bdc3-2f2d95f71ffa"
-	fixtureChild  = "01a26238-b1ac-7850-a462-e9da3323d942"
+	fixtureParent = "01a262f1-e510-71a3-88da-303e44e511cc"
+	fixtureChild  = "01a262f1-e743-7680-a699-d45293b8f3e8"
 )
 
 // Codex's spawn tools: the response path's function call and the item
@@ -130,7 +132,7 @@ func TestSpawnedThreadsFromTheFixture(t *testing.T) {
 		}
 	}
 	s := spawnedThreads(fixtureSpawnLine(t))
-	if want := time.Date(2026, 12, 10, 23, 10, 12, 426e6, time.UTC); len(s) != 1 || !s[0].at.Equal(want) {
+	if want := time.Date(2026, 12, 11, 2, 32, 30, 300e6, time.UTC); len(s) != 1 || !s[0].at.Equal(want) {
 		t.Errorf("spawn = %+v, want at %v", s, want)
 	}
 }
@@ -160,7 +162,7 @@ func TestSpawnedThreadsNamesNothingElse(t *testing.T) {
 		}
 	}
 	// Without a timestamp the thread is still named, at an unknown time.
-	if s := spawnedThreads([]byte(strings.Replace(line, `"timestamp":"2026-12-10T23:10:12.426Z",`, "", 1))); len(s) != 1 || !s[0].at.IsZero() {
+	if s := spawnedThreads([]byte(strings.Replace(line, `"timestamp":"2026-12-11T02:32:30.300Z",`, "", 1))); len(s) != 1 || !s[0].at.IsZero() {
 		t.Errorf("no timestamp: spawnedThreads = %+v", s)
 	}
 }
@@ -656,5 +658,22 @@ func TestHeadPrintReadErrorIsNoChange(t *testing.T) {
 	defer f.Close()
 	if !h.changed(f) {
 		t.Fatal("a file shorter than its first bytes noted: not a rewrite")
+	}
+}
+
+// A dropped subagent is no longer followed: its file's change marks
+// nothing of it, and is judged as any new rollout is.
+func TestNoteDroppedSubagent(t *testing.T) {
+	t.Parallel()
+	thread := fresh(1)
+	folder := &trigger.Folder{Home: t.TempDir(), Path: []string{"sessions", "2026", "12", "10"}}
+	ev := trigger.Event{Folder: folder, Name: childRolloutName(thread)}
+	for _, dropped := range []bool{false, true} {
+		c := &child{thread: thread, dropped: dropped}
+		f := &rolloutFollower{chain: &rolloutChain{}, launched: true, children: map[string]*child{thread: c}, pending: map[string]int{}}
+		f.note(ev)
+		if c.dirty == dropped || (len(f.pending) == 1) != dropped {
+			t.Errorf("dropped %v: dirty %v, pending %v", dropped, c.dirty, f.pending)
+		}
 	}
 }

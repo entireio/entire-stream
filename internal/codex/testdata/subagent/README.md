@@ -15,8 +15,10 @@ saved when it spawned a subagent: the parent's (session_meta `source`
   ```
 
   It runs `codex exec "Spawn one subagent."` in a fresh git checkout, with
-  its own `HOME` and `CODEX_HOME`, `TZ=UTC`, a dummy `CODEX_API_KEY`, and
-  a scripted local model (an `httptest` Responses API server): the parent
+  its own `HOME` and `CODEX_HOME`, `TZ=UTC`, `SHELL=/bin/sh`, a dummy
+  `CODEX_API_KEY`, every proxy variable set to a refusing
+  `http://127.0.0.1:9` (with `NO_PROXY=127.0.0.1,localhost`, so it reaches
+  only the test's server), and a scripted local model (an `httptest` Responses API server): the parent
   calls `collaboration.spawn_agent` (`fork_turns` `none`), then
   `collaboration.wait_agent`, then says "parent done"; the subagent says
   "child done". No real model was called.
@@ -26,9 +28,16 @@ wrote it:
 
 - the checkout's temporary path is `/repo`, the temporary `HOME` is
   `/home` (so `CODEX_HOME` is `/home/.codex`);
+- the shell Codex names (`<shell>…</shell>`, `"shell":"…"`) is `sh`:
+  Codex takes the login shell from the user database, not `SHELL`;
 - the session_meta's `payload.base_instructions.text` is
   `"<instructions>"` (the same text is still in the first developer
   message).
+
+The capture fails, writing nothing, when a sanitized rollout still holds
+the run's checkout or home, this machine's home, temporary folder, user
+or host name, `/Users/`, `/var/folders/`, `/private/var/`, `github.com`,
+`git@`, the test checkout's git remotes, or names another shell.
 
 Used by `TestFollowSubagent*` here, and end to end by
 `TestCodexStreamsASubagent` in `internal/stream/codex`, whose fake `codex`
