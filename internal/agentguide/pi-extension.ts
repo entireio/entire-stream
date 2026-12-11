@@ -294,8 +294,13 @@ export default function (pi: ExtensionAPI) {
 							ok: false,
 							msg: state.stopped ? "Streaming cancelled." : formatAttachError(output, code),
 						});
-					} else if (!state.stopped && !state.link) {
-						notify(formatAttachError(output, code), "error");
+					} else if (!state.stopped) {
+						notify(
+							state.link
+								? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"}). Run /entire stream to resume.`
+								: formatAttachError(output, code),
+							state.link ? "warning" : "error",
+						);
 					}
 				});
 
