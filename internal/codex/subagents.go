@@ -285,10 +285,37 @@ type child struct {
 	fed       int64                               // bytes fed to decider
 	decided   bool                                // decider decided: fed no more
 
-	sess    sessionsource.Session // nil until started
-	failed  bool                  // its stream couldn't start (reported): started again at the next look
-	dropped bool                  // refused or stopped for good: never looked at again
-	dirty   bool                  // its file changed since the last look
+	sess      sessionsource.Session // nil until started
+	failed    bool                  // its stream couldn't start: started again at a later look
+	told      bool                  // that its start failed was said
+	dropped   bool                  // refused or stopped for good: never looked at again
+	dirty     bool                  // its file changed since the last look
+	unwatched bool                  // its day folder couldn't be watched (said): read at every look, watched again
+	// While its rollout isn't found or its stream can't start, it is
+	// looked at again from next on (or at its file's change), each wait
+	// twice the last, from minRetry to maxRetry.
+	next time.Time
+	wait time.Duration
+}
+
+// The bounds of a subagent's wait between looks while its rollout isn't
+// found or its stream can't start.
+const (
+	minRetry = time.Second
+	maxRetry = 30 * time.Second
+)
+
+// later puts c's next look off: minRetry after the first failed one, then
+// twice the last wait, at most maxRetry.
+func (c *child) later(now time.Time) {
+	c.wait = min(max(2*c.wait, minRetry), maxRetry)
+	c.next = now.Add(c.wait)
+}
+
+// due reports whether c is to be looked at on the follow's tick: it isn't
+// found or started yet and its wait is over, or its folder isn't watched.
+func (c *child) due(now time.Time) bool {
+	return !c.dropped && (c.unwatched || c.sess == nil && !now.Before(c.next))
 }
 
 // childThreads is the set of thread IDs of the subagents followed (not
@@ -367,6 +394,27 @@ func (f *rolloutFollower) track(s spawn, launcher, parent string) {
 	f.children[s.thread] = c
 	f.childOrder = append(f.childOrder, c)
 	f.threads.add(s.thread)
+	// Its rollout's creation is then an Event: it is found at once, not at
+	// its next look.
+	for _, day := range childDays(s) {
+		if f.folders[day] == nil {
+			_ = f.watch(day) //nolint:errcheck // looked for at its looks all the same
+		}
+	}
+}
+
+// childDays are the day folders where subagent s's rollout is saved, as
+// locateChild looks for it: its ID's day and the next, else its spawn's
+// day and the ones around it.
+func childDays(s spawn) []string {
+	if at, ok := idTime(s.thread); ok {
+		return []string{dayFolder(at), dayFolder(at.AddDate(0, 0, 1))}
+	}
+	if s.at.IsZero() {
+		return nil
+	}
+	at := s.at.Local()
+	return []string{dayFolder(at.AddDate(0, 0, -1)), dayFolder(at), dayFolder(at.AddDate(0, 0, 1))}
 }
 
 // drop stops following subagent c for good, saying msg once.
@@ -384,13 +432,16 @@ func (f *rolloutFollower) drop(c *child, msg string) {
 // theirs: each spawn record not seen yet tracks a subagent, whose rollout
 // is located (looked for again at each look until written; refused for
 // good when it isn't the launcher's subagent's), its stream started (a
-// start that fails is said once and tried again at the next look) and told
-// of its changes. all looks at every subagent's file, not only the ones
-// whose change was noted (the end).
+// start that fails is said once and tried again later) and told of its
+// changes. Until it is found and started it is looked at again at its
+// file's change or once its wait (later) is over. all looks at every
+// subagent's file, not only the ones whose change was noted or whose wait
+// is over (the end).
 func (f *rolloutFollower) followChildren(all bool) {
 	if f.chain == nil || f.sess == nil {
 		return
 	}
+	now := time.Now()
 	for _, cf := range f.chain.files {
 		key := cf.day + "/" + cf.name
 		scan := f.rootScans[key]
@@ -409,17 +460,24 @@ func (f *rolloutFollower) followChildren(all bool) {
 	// Subagents tracked here (a subagent's own) are looked at in this pass.
 	for i := 0; i < len(f.childOrder); i++ { //nolint:intrange // it grows in the loop
 		c := f.childOrder[i]
-		if c.dropped {
+		if c.dropped || c.sess == nil && !all && !c.dirty && now.Before(c.next) {
 			continue
 		}
 		if c.r.Path == "" && !f.locate(c) {
+			c.dirty = false
+			c.later(now)
 			continue
+		}
+		if c.unwatched {
+			f.watchChild(c)
 		}
 		if c.sess == nil {
 			if !f.startChild(c) {
+				c.dirty = false
+				c.later(now)
 				continue
 			}
-		} else if !c.dirty && !all {
+		} else if !c.dirty && !c.unwatched && !all {
 			continue
 		}
 		c.dirty = false
@@ -454,12 +512,23 @@ func (f *rolloutFollower) locate(c *child) bool {
 	}
 	c.r, c.day, c.name = r, day, filepath.Base(r.Path)
 	if f.folders[day] == nil {
-		if err := f.watch(day); err != nil {
-			// Its changes are then seen at the session's own and at the end.
-			f.reportOnce(fmt.Sprintf("Codex subagent %s: can't watch its folder (%v); its changes stream with the session's", c.thread, err))
-		}
+		f.watchChild(c)
 	}
 	return true
+}
+
+// watchChild watches located subagent c's day folder. While it can't, c is
+// unwatched (said once): its file is read at every look, each tick, and the
+// watch tried again.
+func (f *rolloutFollower) watchChild(c *child) {
+	if err := f.watch(c.day); err != nil {
+		if !c.unwatched {
+			c.unwatched = true
+			f.cfg.report(fmt.Sprintf("Codex subagent %s: can't watch its folder (%v); its file is read every second until it can be", c.thread, err))
+		}
+		return
+	}
+	c.unwatched = false
 }
 
 // startChild starts subagent c's stream, from its first file, with the
@@ -484,8 +553,9 @@ func (f *rolloutFollower) startChild(c *child) bool {
 	sess, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
 		c.failed = true
-		if f.ctx.Err() == nil {
-			f.reportOnce(fmt.Sprintf("Cannot stream Codex subagent %s yet (tried again shortly): %v", c.thread, err))
+		if f.ctx.Err() == nil && !c.told {
+			c.told = true
+			f.cfg.report(fmt.Sprintf("Cannot stream Codex subagent %s yet (tried again shortly): %v", c.thread, err))
 		}
 		return false
 	}
@@ -540,11 +610,11 @@ func (f *rolloutFollower) itemPath(c *child, final bool) bool {
 	return true
 }
 
-// unfollowed is whether a subagent tracked is still to be located or
-// started: the follow then looks again at its tick.
-func (f *rolloutFollower) unfollowed() bool {
+// childrenDue is whether a subagent is to be looked at on the follow's
+// tick (child.due).
+func (f *rolloutFollower) childrenDue(now time.Time) bool {
 	for _, c := range f.childOrder {
-		if !c.dropped && c.sess == nil {
+		if c.due(now) {
 			return true
 		}
 	}
@@ -565,13 +635,38 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 			if !f.itemPath(c, true) {
 				named = append(named, sessionsource.Named{Name: "Codex subagent " + c.thread, Session: c.sess})
 			}
-		case c.failed:
-			f.cfg.report(f.refusal(c.thread) + ": it could not be started (see above).")
 		default:
-			f.cfg.report(f.refusal(c.thread) + ": its saved file was never found.")
+			f.unstarted(c)
 		}
 	}
 	return named
+}
+
+// unstarted says, at the end, why subagent c (not started) was never
+// streamed.
+func (f *rolloutFollower) unstarted(c *child) {
+	if c.failed {
+		f.cfg.report(f.refusal(c.thread) + ": it could not be started (see above).")
+		return
+	}
+	f.cfg.report(f.refusal(c.thread) + ": its saved file was never found.")
+}
+
+// leaveChildren is the subagents' part of an end where the session's own
+// stream can't be ended (see finish): each started subagent's stream is
+// stopped, left open, and said so; each other one is said as at the end.
+func (f *rolloutFollower) leaveChildren() {
+	for _, c := range f.childOrder {
+		switch {
+		case c.dropped:
+		case c.sess != nil:
+			c.sess.Stop()
+			c.sess = nil
+			f.cfg.report(fmt.Sprintf("Codex subagent %s: stopped streaming with its session (see above); its stream stays open ('entire stream codex -- resume %s' resumes it)", c.thread, f.r.ID))
+		default:
+			f.unstarted(c)
+		}
+	}
 }
 
 // stopChildren stops every subagent's stream, leaving it open.

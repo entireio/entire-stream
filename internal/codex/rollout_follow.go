@@ -195,7 +195,8 @@ type rolloutFollower struct {
 	reported map[string]bool // messages reported once
 	err      error           // why it can't be streamed for good, once done
 
-	sess sessionsource.Session // nil until started
+	sess     sessionsource.Session // nil until started
+	streamed bool                  // a stream of the session started (it may have stopped since: combine)
 
 	// The session's subagents (subagents.go), once it streams: found from
 	// the spawn records of its files (rootScans, by "y/m/d/name") and of
@@ -289,9 +290,10 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 				if f.fire() {
 					return f.err
 				}
-			} else if f.unfollowed() {
-				// A subagent's rollout not saved yet is looked for again,
-				// a stream that couldn't start started again.
+			} else if f.childrenDue(now) {
+				// A subagent's rollout not found yet is looked for again,
+				// a stream that couldn't start started again, a file not
+				// watched read again.
 				if f.fire() {
 					return f.err
 				}
@@ -356,7 +358,7 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 
 // unreadable reports whether a file the follow waits for couldn't be read
 // for now: the session's, a continuation or another new rollout. (A
-// subagent not located or started yet is looked at again too: unfollowed.)
+// subagent not located or started yet is looked at again too: childrenDue.)
 func (f *rolloutFollower) unreadable() bool {
 	if f.chain == nil {
 		return f.unjudged
@@ -498,14 +500,19 @@ func (f *rolloutFollower) closeChain() {
 // Codex creates it, its nearest existing ancestor (trigger), for the files
 // that matter now (match).
 func (f *rolloutFollower) watch(day string) error {
+	if f.cfg.failWatch != nil {
+		if err := f.cfg.failWatch(day); err != nil {
+			return fmt.Errorf("codex: watch Codex's sessions folder %s: %w", day, err)
+		}
+	}
 	folder := f.folders[day]
 	if folder == nil {
 		folder = &trigger.Folder{Home: f.cfg.CodexHome, Path: append([]string{rolloutsFolder}, strings.Split(day, "/")...)}
-		f.folders[day] = folder
 	}
 	if err := f.w.Watch(folder, f.match(day)); err != nil {
 		return fmt.Errorf("codex: watch Codex's sessions folder %s: %w", day, err)
 	}
+	f.folders[day] = folder // only once watched: one that failed is watched again when asked
 	return nil
 }
 
@@ -911,7 +918,7 @@ func (f *rolloutFollower) startStream() (started, done bool) {
 		f.err = fmt.Errorf("cannot start its stream: %w", err)
 		return false, true
 	}
-	f.sess = sess
+	f.sess, f.streamed = sess, true
 	f.cfg.report("Streaming Codex session " + f.r.ID)
 	f.followChildren(false) // the subagents its files spawned already
 	return true, false
@@ -963,14 +970,21 @@ func (f *rolloutFollower) finish() {
 		f.cfg.report("Codex saved no new session in " + printable(f.s.Dir) + " (it saves one at the first prompt); nothing was streamed.")
 		return
 	case f.sess == nil && f.unread:
-		f.cfg.report(fmt.Sprintf("Codex session %s: its saved file couldn't be read; nothing was streamed.", f.r.ID))
+		what := "nothing was streamed"
+		if f.streamed {
+			what = "its stream stopped and stays open"
+		}
+		f.cfg.report(fmt.Sprintf("Codex session %s: its saved file couldn't be read; %s.", f.r.ID, what))
+		f.leaveChildren()
 		return
 	case f.sess == nil:
 		if item, decided := f.decider.Flush(); !f.item && (!decided || !item) {
 			f.err = errOldFormat
+			f.leaveChildren()
 			return
 		}
 		if _, done := f.startStream(); done || f.sess == nil {
+			f.leaveChildren()
 			return
 		}
 	}

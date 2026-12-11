@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -359,7 +361,7 @@ func TestFollowSubagentStartFails(t *testing.T) {
 	s, _ := spawningRoot(t, cfg, retried, never)
 	writeChild(t, cfg, retried, childRollout(t, retried, rolloutID))
 	writeChild(t, cfg, never, childRollout(t, never, rolloutID))
-	var failures atomic.Int32
+	var failures, nevers atomic.Int32
 	starter := &fakeStarter{fail: func(tr sessionsource.Transcript) error {
 		switch tr.SessionID {
 		case rolloutID + ":agent:" + retried:
@@ -367,13 +369,13 @@ func TestFollowSubagentStartFails(t *testing.T) {
 				return errors.New("locked")
 			}
 		case rolloutID + ":agent:" + never:
-			return errors.New("locked for good")
+			return errors.New("locked for good, try " + strconv.Itoa(int(nevers.Add(1)))) // said once all the same
 		}
 		return nil
 	}}
 	f := followOn(t, cfg, s, starter, true)
 	waitFor(t, "the retried start", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+retried) })
-	time.Sleep(2 * lookAgainEvery) // tried again, failing again
+	waitFor(t, "the failing start tried again", func() bool { return nevers.Load() >= 2 })
 	if err := f.exit(t); err != nil {
 		t.Fatal(err)
 	}
@@ -587,4 +589,113 @@ func waitQuiet(t *testing.T, in *ingest, sessions ...string) {
 		}
 		return time.Since(since) >= 500*time.Millisecond
 	})
+}
+
+// A subagent whose day folder can't be watched still streams its changes
+// as they are written, read at every look, not only at the end; the
+// failure is said once.
+func TestFollowSubagentUnwatched(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := idAt(time.Now().AddDate(0, 0, -10), 1) // a day folder no one else watches
+	day := childDay(t, thread, 0)
+	cfg.failWatch = func(d string) error {
+		if d == day {
+			return errors.New("no more watches")
+		}
+		return nil
+	}
+	s, _ := spawningRoot(t, cfg, thread)
+	childPath := writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	id := rolloutID + ":agent:" + thread
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	sess := told(t, f.starter, id)
+	before := sess.changes()
+	appendFile(t, childPath, `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t9"}}`+"\n")
+	waitFor(t, "the subagent's change before the end", func() bool { return sess.changes() > before })
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.reports.count("Codex subagent " + thread + ": can't watch its folder"); n != 1 {
+		t.Fatalf("watch failure reported %d times: %q", n, f.reports.all())
+	}
+}
+
+// A subagent whose rollout isn't saved yet is looked for less and less
+// often, but its rollout's creation in its own day folder (watched from
+// its spawn) is seen at once.
+func TestFollowSubagentSavedLate(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := idAt(time.Now().AddDate(0, 0, -10), 1)
+	s, _ := spawningRoot(t, cfg, thread)
+	f := followOn(t, cfg, s, &fakeStarter{}, false)
+	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
+	time.Sleep(10 * time.Second) // looked for at about 0, 1, 3 and 7 s; next at 15 s or later
+	writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+	saved := time.Now()
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+thread) })
+	if took := time.Since(saved); took > 4*time.Second {
+		t.Fatalf("the subagent started %s after its rollout was saved", took)
+	}
+}
+
+func TestChildRetryBackoff(t *testing.T) {
+	t.Parallel()
+	var c child
+	now := time.Now()
+	var got []time.Duration
+	for range 7 {
+		c.later(now)
+		got = append(got, c.next.Sub(now))
+	}
+	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
+	if !slices.Equal(got, want) {
+		t.Fatalf("retries after %v, want %v", got, want)
+	}
+}
+
+// A spawn whose rollout is never saved: at the end, one line says so, and
+// nothing streams for it.
+func TestFollowSubagentNeverSaved(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.reports.count(refusalOf(thread) + ": its saved file was never found."); n != 1 || f.starter.count() != 1 {
+		t.Fatalf("%d streams; the line said %d times: %q", f.starter.count(), n, f.reports.all())
+	}
+}
+
+// When the root's stream can't go on at the end (its restart on its log
+// after a continuation couldn't read its file), its subagents' streams are
+// said to be stopped and left open, not left unsaid.
+func TestFollowSubagentRootUnreadableAtTheEnd(t *testing.T) {
+	t.Parallel()
+	skipUnreadable(t)
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, path := spawningRoot(t, cfg, thread)
+	writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	id := rolloutID + ":agent:" + thread
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	writeRollout(t, cfg, dayFolder(time.Now()), continuationName("2030-01-03T09-00-00", windowID), resumedTurn(cfg.Repo))
+	waitFor(t, "the root's read failure", func() bool { return f.reports.count("can't read its saved file for now") >= 1 })
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	_, sess := started(t, f.starter, id)
+	if sess.log() != callsStopped || f.reports.count("Codex subagent "+thread+": stopped streaming") != 1 || f.reports.count("nothing was streamed") != 0 {
+		t.Fatalf("subagent calls %q, reports %q", sess.log(), f.reports.all())
+	}
 }

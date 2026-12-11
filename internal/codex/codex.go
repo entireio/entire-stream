@@ -63,6 +63,9 @@ type Config struct {
 	// subagentLimit bounds the subagents a session streams; zero means
 	// maxSubagents (tests lower it).
 	subagentLimit int
+	// failWatch, when set, fails the watch of a day folder (y/m/d) it
+	// returns an error for (tests).
+	failWatch func(day string) error
 }
 
 func (cfg Config) report(s string) {

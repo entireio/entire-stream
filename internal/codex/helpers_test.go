@@ -30,8 +30,11 @@ const liveTUI = `"source":"vscode","originator":"codex-tui"`
 
 // fresh is a UUIDv7 session ID made now (as Codex makes a new session's),
 // set apart by n.
-func fresh(n int) string {
-	ms := time.Now().UnixMilli()
+func fresh(n int) string { return idAt(time.Now(), n) }
+
+// idAt is a UUIDv7 session ID made at time at, set apart by n.
+func idAt(at time.Time, n int) string {
+	ms := at.UnixMilli()
 	return fmt.Sprintf("%08x-%04x-7000-8000-%012x", ms>>16, ms&0xffff, n)
 }
 
