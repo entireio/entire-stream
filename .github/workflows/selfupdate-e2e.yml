@@ -74,7 +74,7 @@ jobs:
           gh release download --repo entireio/cli --pattern "$asset" --pattern checksums.txt
           sha256sum --check --ignore-missing checksums.txt
           case $asset in
-          *.zip) unzip -q "$asset" ;;
+          *.zip) pwsh -NoProfile -Command "Expand-Archive -Path '$asset' -DestinationPath . -Force" ;;
           *) tar -xzf "$asset" ;;
           esac
       - name: Self-update end to end
