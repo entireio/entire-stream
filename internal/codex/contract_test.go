@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/entireio/cli/transcript"
 
@@ -325,6 +326,39 @@ func (r subagentRollout) parentID() string {
 	return source.Subagent.ThreadSpawn.ParentThreadID
 }
 
+// spawned is what the follower's own parser (spawnedThreads) reads from
+// r's lines: the threads they spawn, in order.
+func (r subagentRollout) spawned() []string {
+	var out []spawn
+	for line := range bytes.SplitSeq(r.data, []byte("\n")) {
+		out = append(out, spawnedThreads(line)...)
+	}
+	return threadsOf(out)
+}
+
+// checkFollowed checks the follower finds subagent child of launcher in
+// Codex's home as it would: launcher's rollout spawns child (by the
+// follower's own parser; alone unless others may be named), child's
+// session_meta names launcher as its parent, and locateChild finds and
+// verifies child's rollout.
+func checkFollowed(t *testing.T, version, home string, launcher, child subagentRollout, alone bool) {
+	t.Helper()
+	got := launcher.spawned()
+	if alone && !slices.Equal(got, []string{child.id}) || !slices.Contains(got, child.id) {
+		t.Errorf("%s: spawnedThreads over %s's rollout: %v, want [%s]", version, launcher.id, got, child.id)
+	}
+	if got := child.meta.parent(); got != launcher.id {
+		t.Errorf("%s: %s's rolloutMeta.parent() = %q, want %s", version, child.id, got, launcher.id)
+	}
+	if r, err := locateChild(Config{CodexHome: home}, child.id, time.Time{}, launcher.id); err != nil || r.Path != child.path {
+		t.Errorf("%s: locateChild(%s, launcher %s) = %+v, %v; want %s", version, child.id, launcher.id, r, err, child.path)
+	}
+	// Diagnostic: the records naming child, CollabAgentToolCall
+	// spawnAgent included (no Codex yet writes one; spawnedThreads reads
+	// only SubAgentActivity).
+	t.Logf("%s: %s's spawn records of %s: %v", version, launcher.id, child.id, launcher.spawnRecords(child.id))
+}
+
 // spawnRecords lists the item_completed records in r naming child as
 // spawned: "SubAgentActivity started" and "CollabAgentToolCall
 // spawnAgent".
@@ -477,12 +511,9 @@ func TestContractSubagent(t *testing.T) {
 	if got := child.parentID(); got != parent.id {
 		t.Errorf("%s: the subagent's session_meta source %s, want source.subagent.thread_spawn.parent_thread_id %s", version, child.meta.Source, parent.id)
 	}
-	// The parent's spawn record names the subagent.
-	records := parent.spawnRecords(child.id)
-	if len(records) == 0 {
-		t.Errorf("%s: the parent's rollout has no item_completed SubAgentActivity started or CollabAgentToolCall spawnAgent naming %s", version, child.id)
-	}
-	t.Logf("%s: the parent's spawn records: %v", version, records)
+	// The follower finds the subagent from the parent's spawn record, as
+	// it reads it.
+	checkFollowed(t, version, filepath.Join(userHome, ".codex"), parent, child, true)
 	// The parent's rollout takes the CLI's item path, the subagent's the
 	// response_item path.
 	if item, _ := transcript.CodexItemRolloutDecided(parent.data); !item {
@@ -511,7 +542,7 @@ func TestContractSubagent(t *testing.T) {
 // does, and the nested one's source names the subagent.
 func TestContractSubagentNested(t *testing.T) {
 	t.Parallel()
-	version, _, _, rollouts := runSubagents(t, true)
+	version, _, userHome, rollouts := runSubagents(t, true)
 	parent := rollouts[0]
 	var child, grandchild subagentRollout
 	for _, r := range rollouts[1:] {
@@ -525,11 +556,15 @@ func TestContractSubagentNested(t *testing.T) {
 	if child.id == "" || grandchild.parentID() != child.id {
 		t.Fatalf("%s: sources %s and %s, want one naming the parent %s and the other naming it", version, rollouts[1].meta.Source, rollouts[2].meta.Source, parent.id)
 	}
-	records := child.spawnRecords(grandchild.id)
-	if len(records) == 0 {
-		t.Errorf("%s: the subagent's rollout has no spawn record naming its own subagent %s", version, grandchild.id)
+	home := filepath.Join(userHome, ".codex")
+	checkFollowed(t, version, home, parent, child, false) // the grandchild may be named too (below)
+	checkFollowed(t, version, home, child, grandchild, true)
+	// The parent's rollout may name the grandchild too (fork_turns copies a
+	// parent's lines): the follower then takes the launcher its rollout
+	// names. Said, not required.
+	if records := parent.spawnRecords(grandchild.id); len(records) > 0 {
+		t.Logf("%s: the parent's rollout names the grandchild %s too: %v", version, grandchild.id, records)
 	}
-	t.Logf("%s: the subagent's spawn records: %v", version, records)
 	if item, _ := transcript.CodexItemRolloutDecided(child.data); item {
 		t.Errorf("%s: CodexItemRolloutDecided(subagent) is item, want the response_item path", version)
 	}

@@ -185,7 +185,8 @@ var errChildRefused = errors.New("not streaming the Codex subagent")
 // locateChild finds the first rollout file of subagent thread, which
 // thread launcher spawned (at spawned, the spawn line's time, zero when
 // unknown). It looks in the subagent's own day folder, from the time its
-// ID holds (a UUIDv7), else around spawned, and the next day's, never
+// ID holds (a UUIDv7), else from spawned, and the days around it (Codex
+// names its folders in its own time zone, which may not be ours), never
 // walking from the launcher's day (a resumed session can spawn weeks
 // later) and never through a link. The file's session_meta must name
 // thread, a subagent's, spawned by launcher. The first file by the name
@@ -201,14 +202,8 @@ func locateChild(cfg Config, thread string, spawned time.Time, launcher string) 
 	if !ValidID(launcher) || launcher == thread {
 		return Rollout{}, fmt.Errorf("codex: %w %s: its launcher %q is not another Codex thread", errChildRefused, thread, printable(launcher))
 	}
-	var days []string
-	if at, ok := idTime(thread); ok {
-		days = []string{dayFolder(at), dayFolder(at.AddDate(0, 0, 1))}
-	} else if !spawned.IsZero() {
-		// The rollout may be named just before the spawn line's time.
-		at := spawned.Local()
-		days = []string{dayFolder(at.AddDate(0, 0, -1)), dayFolder(at), dayFolder(at.AddDate(0, 0, 1))}
-	} else {
+	days := childDays(spawn{thread: thread, at: spawned})
+	if days == nil {
 		return Rollout{}, fmt.Errorf("codex: %w %s: neither its ID nor its spawn line tells when it began", errChildRefused, thread)
 	}
 	for _, day := range days {
@@ -415,17 +410,19 @@ func (f *rolloutFollower) track(s spawn, launcher, parent string) {
 }
 
 // childDays are the day folders where subagent s's rollout is saved, as
-// locateChild looks for it: its ID's day and the next, else its spawn's
-// day and the ones around it.
+// locateChild looks for it: its ID's day (a UUIDv7's time), else its
+// spawn's, and the days before and after (a time zone apart, a rollout
+// named around midnight); nil when neither tells.
 func childDays(s spawn) []string {
-	if at, ok := idTime(s.thread); ok {
-		return []string{dayFolder(at), dayFolder(at.AddDate(0, 0, 1))}
+	at, ok := idTime(s.thread)
+	if !ok {
+		if s.at.IsZero() {
+			return nil
+		}
+		at = s.at
 	}
-	if s.at.IsZero() {
-		return nil
-	}
-	at := s.at.Local()
-	return []string{dayFolder(at.AddDate(0, 0, -1)), dayFolder(at), dayFolder(at.AddDate(0, 0, 1))}
+	at = at.Local()
+	return []string{dayFolder(at), dayFolder(at.AddDate(0, 0, -1)), dayFolder(at.AddDate(0, 0, 1))}
 }
 
 // drop stops following subagent c for good, saying msg once.

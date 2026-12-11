@@ -317,7 +317,7 @@ func TestLocateChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, days := range []int{0, 1} {
+	for _, days := range []int{-1, 0, 1} { // the day before: a time zone apart
 		cfg := rolloutConfig(t)
 		path := writeRollout(t, cfg, childDay(t, fixtureChild, days), childRolloutName(fixtureChild), string(child))
 		r, err := locateChild(cfg, fixtureChild, time.Time{}, fixtureParent)
@@ -368,8 +368,8 @@ func TestLocateChildNotYet(t *testing.T) {
 		{"two days on (not searched)", func(cfg Config) {
 			writeRollout(t, cfg, childDay(t, thread, 2), childRolloutName(thread), subagentMeta(thread, parent))
 		}},
-		{"the day before (not searched)", func(cfg Config) {
-			writeRollout(t, cfg, childDay(t, thread, -1), childRolloutName(thread), subagentMeta(thread, parent))
+		{"two days before (not searched)", func(cfg Config) {
+			writeRollout(t, cfg, childDay(t, thread, -2), childRolloutName(thread), subagentMeta(thread, parent))
 		}},
 		{"only a continuation", func(cfg Config) {
 			writeRollout(t, cfg, childDay(t, thread, 0), "rollout-2026-12-10T23-10-12-"+thread+"_"+threadD+".jsonl", subagentMeta(thread, parent))

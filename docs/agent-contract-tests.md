@@ -71,17 +71,25 @@ input item since 0.172; skipped if none is offered), wait for it
    complete JSON, each ending with its turn's `task_complete`.
 2. The subagent's session_meta is a subagent's and names the parent at
    `source.subagent.thread_spawn.parent_thread_id`.
-3. The parent's rollout has an `event_msg` `item_completed` naming the
-   subagent: `SubAgentActivity` with `kind` `started` and
-   `agent_thread_id`, or `CollabAgentToolCall` `spawnAgent` with
-   `receiver_thread_ids[0]` (0.172 and 0.176 write only `SubAgentActivity`; their one
-   `CollabAgentToolCall` is the wait's, with no receivers).
+3. The follower finds the subagent as it would: its own parser
+   (`spawnedThreads`, an `event_msg` `item_completed` of a
+   `SubAgentActivity` with `kind` `started` and `agent_thread_id`) over
+   the parent's lines names the subagent and nothing else; the
+   subagent's `rolloutMeta.parent()` is the parent; and `locateChild`
+   finds and verifies the subagent's rollout in the run's `CODEX_HOME`.
+   The records naming the subagent, a `CollabAgentToolCall` `spawnAgent`
+   with `receiver_thread_ids[0]` included, are logged only (0.172 and
+   0.176 write only `SubAgentActivity`; their one `CollabAgentToolCall`
+   is the wait's, with no receivers).
 4. The CLI's `CodexItemRolloutDecided` takes the item path for the parent
    and the response_item path for the subagent.
 
-`TestContractSubagentNested` has the subagent spawn one of its own: its
-rollout records that spawn the same way, and the nested one's source names
-it. With `ENTIRE_CONTRACT_CAPTURE=<dir>`, `TestContractSubagent` writes
+`TestContractSubagentNested` has the subagent spawn one of its own and
+checks 3 for both links: the parent's rollout names the subagent, and
+the subagent's names the grandchild alone. Should the parent's rollout
+name the grandchild too (as `fork_turns` copies a parent's lines), that
+is logged: the follower then takes the launcher the grandchild's
+session_meta names. With `ENTIRE_CONTRACT_CAPTURE=<dir>`, `TestContractSubagent` writes
 both rollouts there, sanitized: `internal/codex/testdata/subagent/` is one
 such capture (its README says how it was made).
 
