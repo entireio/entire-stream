@@ -22,8 +22,36 @@ jobs:
       - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
       - name: Unit tests
         run: mise run test:ci
-      - name: Claude Code plugin tests
-        run: node --test plugins/claude-code/hooks/register.test.mjs
+
+  # The Claude Code plugin's checks run on Claude Code's own engine: `plugin
+  # test` loads the module as a session does, and `validate --strict`
+  # type-checks it against that build's API. Neither needs a login. They run
+  # on the current release (`latest`), which must pass, and on the coming one
+  # (`next`), which only warns: a red `next` is notice of a change in Claude
+  # Code before people get it, not a fault in the pull request.
+  test-claude-plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: ${{ matrix.channel == 'next' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [latest, next]
+    name: test-claude-plugin (${{ matrix.channel }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Install Claude Code (${{ matrix.channel }})
+        run: |
+          npm install -g "@anthropic-ai/claude-code@${{ matrix.channel }}"
+          claude --version
+      - name: Validate
+        run: |
+          claude plugin validate --strict .
+          claude plugin validate --strict plugins/claude-code
+      - name: Test
+        run: claude plugin test plugins/claude-code
 
   # The same tests on Windows: the locks, renames, .cmd launches and folder
   # names there have code of their own (the _windows.go files). Tests whose
@@ -54,9 +82,11 @@ jobs:
     needs:
       - test-unit
       - test-windows
+      - test-claude-plugin
     if: ${{ always() }}
     steps:
       - name: Check dependencies
         run: |
           [ "${{ needs.test-unit.result }}" = "success" ]
           [ "${{ needs.test-windows.result }}" = "success" ]
+          [ "${{ needs.test-claude-plugin.result }}" = "success" ]

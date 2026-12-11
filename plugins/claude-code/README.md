@@ -46,7 +46,11 @@ Inside a Claude Code session (after at least one message has been written to the
 
 ## Validation & Tests
 
+The module is TypeScript (`hooks/register.ts`), which Claude Code loads as is. Its tests run on Claude Code's own engine, with stand-ins for the `entire` child and the clock beneath the plugin. Neither command needs a login:
+
 ```sh
-claude plugin validate plugins/claude-code
-node --test plugins/claude-code/hooks/register.test.mjs
+claude plugin validate --strict plugins/claude-code   # manifest, module, and a type check against this Claude Code build
+claude plugin test plugins/claude-code                # hooks/*.test.ts
 ```
+
+Once Claude Code has loaded the plugin from a checkout (`--plugin-dir` in an interactive session), it writes its API types to `.claude-plugin/types/` (git-ignored), and `tsconfig.json` points editors and `tsc -p plugins/claude-code` at them.
