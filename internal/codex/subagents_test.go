@@ -605,3 +605,29 @@ func TestChildDecidedAgainWhenRewritten(t *testing.T) {
 		t.Fatal("rewritten to the item path: not stopped")
 	}
 }
+
+// A subagent's file rewritten from its start, longer than before, is read
+// for its turns again from its start: a turn that ran in the old content
+// runs no more when the new content has none running.
+func TestChildTurnsReadAgainWhenRewritten(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	day := childDay(t, thread, 0)
+	start := `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"c1"}}` + "\n"
+	path := writeRollout(t, cfg, day, childRolloutName(thread), subagentMeta(thread, threadA)+start)
+	f := &rolloutFollower{cfg: cfg, r: Rollout{ID: threadA}, reported: map[string]bool{}, threads: &childThreads{}}
+	c := &child{thread: thread, day: day, name: childRolloutName(thread), r: Rollout{ID: thread, Path: path}}
+	f.childOrder = []*child{c}
+	if running, _ := f.childTurns(); len(running) != 1 {
+		t.Fatalf("a turn started: running %v", running)
+	}
+	user := `{"timestamp":"2026-12-10T23:10:13.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + strings.Repeat("x", 400) + `"}]}}` + "\n"
+	rewritten := strings.Replace(subagentMeta(thread, threadA), "2026-12-10T23:10:12.473Z", "2026-12-10T23:10:12.999Z", 1) + user
+	if err := os.WriteFile(path, []byte(rewritten), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if running, _ := f.childTurns(); len(running) != 0 {
+		t.Fatalf("rewritten longer, no turn started: running %v", running)
+	}
+}

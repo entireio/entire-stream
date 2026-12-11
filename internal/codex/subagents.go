@@ -332,6 +332,7 @@ type child struct {
 	day, name string  // its day folder (y/m/d) and file name, once located
 	scan      spawnScan
 	turn      turnState                           // its turns: whether one runs, how much was read
+	turnHead  headPrint                           // its first bytes as turn read them: a rewrite is read again
 	decider   *transcript.CodexItemRolloutDecider // fed until decided
 	fed       int64                               // bytes fed to decider
 	decided   bool                                // decider decided: fed no more
@@ -779,7 +780,8 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 	return named
 }
 
-// childTurns reads the turns of the subagents found (turnState) and
+// childTurns reads the turns of the subagents found (turnState; a file
+// rewritten from its start, even longer, is read again from it) and
 // returns the threads of those whose turn still runs and how many bytes of
 // their files were read in all. A file that can't be read keeps what it
 // had.
@@ -790,7 +792,17 @@ func (f *rolloutFollower) childTurns() (running []string, read int64) {
 			continue
 		}
 		_ = c.turn.update(chainFile{day: c.day, name: c.name}, func(cf chainFile) (*os.File, error) { //nolint:errcheck // read again at the next look
-			return openRollout(home, cf.day, cf.name)
+			file, err := openRollout(home, cf.day, cf.name)
+			if err != nil {
+				return nil, err
+			}
+			if c.turnHead.changed(file) { // rewritten, even longer: read from its start
+				c.turn, c.turnHead = turnState{}, headPrint{}
+			}
+			if st, err := file.Stat(); err == nil { // its first bytes as now: update reads on from them
+				c.turnHead.note(file, st.Size())
+			}
+			return file, nil
 		})
 		if c.turn.running {
 			running = append(running, c.thread)
