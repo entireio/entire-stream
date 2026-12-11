@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DaAjiZWCtKtPzc9zjLdh5W",
+  "agent_id": "aa70fda170a5238e0",
+  "subagent_type": "general-purpose",
+  "task_description": "Task 4: one spawn card per child",
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 93801,
+    "cache_read_tokens": 1571842,
+    "output_tokens": 11991,
+    "api_call_count": 18
+  },
+  "started_at": "2026-12-10T15:30:37.718321-08:00",
+  "completed_at": "2026-12-10T15:34:56.799625-08:00"
+}

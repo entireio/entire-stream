@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01LJJrbXMW3VpvAFV1k2yAoZ",
+  "agent_id": "aa29514cd43765b99",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review CLI adapter commit",
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 303569,
+    "cache_read_tokens": 3680910,
+    "output_tokens": 31364,
+    "api_call_count": 30
+  },
+  "started_at": "2026-12-10T15:44:08.489637-08:00",
+  "completed_at": "2026-12-10T15:53:09.635019-08:00"
+}
