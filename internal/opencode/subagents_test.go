@@ -15,6 +15,9 @@ const (
 	testChild2 = "ses_c2"
 )
 
+// statusCompleted is a tool part's state once it finished.
+const statusCompleted = "completed"
+
 // taskPart is a task call (OpenCode 1's shape) of part ID part naming
 // subagent child, in status.
 func taskPart(part, child, status string) string {

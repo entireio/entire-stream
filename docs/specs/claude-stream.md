@@ -1260,7 +1260,9 @@ assistant's not completed). The last two hold for at most 5 minutes with
 nothing changing in it; past that it is exported at most once a minute
 while the database changes. A call naming it not seen before (a new call,
 a reuse through `task_id`, a background call done at launch) makes it
-active again. Once inactive it is exported once more. A failed export is
+active again, as an export that changed it does (its 10 s, and the 5
+minutes of its call or work), except in its launcher's first export of a
+resume. Once inactive it is exported once more. A failed export is
 reported, marked (`<child>.export-failed`) and tried again on the next
 change. A subagent whose launching message is undone stays followed. When
 `opencode` exits, the root gets a last export, and so does each subagent

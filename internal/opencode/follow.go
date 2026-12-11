@@ -549,8 +549,9 @@ func (f *follower) refusal(child string) string {
 // adopt follows the subagents launcher l's export (lines) names: one not
 // followed yet is started (follow); a call not in l's last export (a new
 // launch, one reusing a subagent through task_id with its call maybe
-// completed already) re-activates its subagent; which of l's subagents
-// are being launched is noted (calling).
+// completed already) makes its subagent active again, as a change does
+// (but in l's first export, a resume's, which exports it once); which of
+// l's subagents are being launched is noted (calling).
 func (f *follower) adopt(l *tracked, lines [][]byte) {
 	calling, parts := map[string]bool{}, map[string]bool{}
 	for _, c := range launches(lines) {
@@ -565,6 +566,12 @@ func (f *follower) adopt(l *tracked, lines [][]byte) {
 		}
 		if !l.parts[c.part] {
 			t.again, t.final = true, false
+			if l.parts != nil { // not l's first export (a resume's: exported once)
+				// Active again, as after a change: its later work is
+				// exported on changes, not taken for a stuck one's.
+				now := f.clock.Now()
+				t.changedAt, t.activeUntil = now, now.Add(active)
+			}
 		}
 	}
 	l.parts = parts

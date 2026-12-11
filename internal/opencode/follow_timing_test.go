@@ -1078,3 +1078,43 @@ func TestFollowTimingAnotherSessionsWrite(t *testing.T) {
 	}
 	m.endFollow(t)
 }
+
+// A finished subagent reused long after (a new call naming it, through
+// task_id), whose export shows nothing new yet when the call is first
+// seen, is active again: its later work is streamed on the next change,
+// and its last work at the end, whether the call runs or was done at
+// launch (a background one).
+func TestFollowTimingReusedSubagent(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{statusRunning, statusCompleted} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			o := newFakeOpenCode(t, "1.18.33")
+			o.instrument(t)
+			o.exportsAs(t, testID, exportOf(testID, "", true, taskPart("prt_t1", testChild, "completed")))
+			o.exportsAs(t, testChild, exportOf(testChild, testID, true, textPart("done")))
+			m := startManual(t, o, nil)
+			m.firstLook(t)
+			m.drain(t)
+			m.clk.Advance(active)
+			m.clk.Tick(t) // its final export
+			m.drain(t)
+			m.clk.Advance(stuckAfter + time.Minute)
+			o.exportsAs(t, testID, exportOf(testID, "", false, taskPart("prt_t1", testChild, "completed"), taskPart("prt_t2", testChild, status)))
+			m.change(t) // the reuse seen, the subagent not written yet
+			o.exportsAs(t, testChild, exportOf(testChild, testID, false, textPart("second reply"),
+				`{"id":"prt_b","type":"tool","callID":"c","tool":"bash","state":{"status":"running","input":{"command":"ls"}}}`))
+			m.change(t)
+			log := filepath.Join(childDir(o.cfg.Repo), testChild+".redacted.jsonl")
+			if b, err := os.ReadFile(log); err != nil || !strings.Contains(string(b), "second reply") {
+				t.Fatalf("the reused subagent's work is not in its log (%v)", err)
+			}
+			o.exportsAs(t, testID, exportOf(testID, "", true, taskPart("prt_t1", testChild, "completed"), taskPart("prt_t2", testChild, "completed")))
+			o.exportsAs(t, testChild, exportOf(testChild, testID, true, textPart("last words")))
+			m.endFollow(t)
+			if b, err := os.ReadFile(log); err != nil || !strings.Contains(string(b), "last words") {
+				t.Fatalf("the reused subagent's last work is not in its log at the end (%v)", err)
+			}
+		})
+	}
+}
