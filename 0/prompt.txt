@@ -1,0 +1,1 @@
+Spawn a subagent to read internal/codex/subagents.go and summarize what it does in three bullets, then tell me its summary.
