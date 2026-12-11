@@ -44,6 +44,7 @@ export function register(on) {
   let activeProc = null;
   let activeSessionId = null;
   let activeLink = null;
+  let starting = false;
   let resumeStreaming = false;
   let lastEndedSessionId = null;
 
@@ -98,15 +99,26 @@ export function register(on) {
     }
 
     if (arg === "" || arg === "stream") {
+      if (activeProc || starting) {
+        return {
+          text: `Already streaming this session: ${activeLink || activeSessionId || "(starting...)"}`,
+        };
+      }
+      starting = true;
+      resumeStreaming = false;
+      lastEndedSessionId = null;
+
+      let id;
+      try {
+        id = await $.session.id();
+      } finally {
+        starting = false;
+      }
       if (activeProc) {
         return {
           text: `Already streaming this session: ${activeLink || activeSessionId}`,
         };
       }
-      resumeStreaming = false;
-      lastEndedSessionId = null;
-
-      const id = await $.session.id();
       if (!isValidSessionId(id)) {
         return { text: "Could not determine a valid Claude session ID." };
       }
