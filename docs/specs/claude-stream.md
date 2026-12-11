@@ -1409,6 +1409,15 @@ and cloud sessions, and long-running sessions).
   be running); attaching again resumes from the last acked event with no
   lost or duplicated events.
 
+#### Optional Claude Code plugin (`plugins/claude-code`)
+
+An optional Claude Code plugin module registers `/entire` with `/entire stream`, `/entire stream off`, and `/entire stream status`. It is installed from this repository's marketplace (`.claude-plugin/marketplace.json`) or loaded with `claude --plugin-dir plugins/claude-code`. It writes nothing to Claude's settings and does nothing until invoked:
+
+- `/entire stream` validates the current `$.session.id()` and spawns `entire stream attach claude:<id>` via `$.process.spawn`, so Claude Code owns and cleans up the child process on `/entire stream off`, session end, reload, or exit. It waits up to 10 seconds for the `live:` line, then returns and lets the stream keep starting in the background. It runs mid-turn (`immediate`). It says that teammates see the conversation so far: `attach` sends the session from its start (or from the last acked event). It does not show the `live:` line's URL, which is the API's event stream, not a page.
+- A failure to start is explained: no transcript on disk yet (send a message first), a stream plugin without `attach` (upgrade it), no stream plugin (install it), a session another run already streams, or a binary that cannot be started. The plugin's `entireBinary` option (`userConfig`) sets the path to `entire` for a Claude Code whose `PATH` lacks it.
+- `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) stop streaming and say so: each ends the session the person opted in for, and the next one streams only after `/entire stream`. A stream whose child exits on its own clears the status line and says so.
+- Streams are kept per session id, so a module instance serving more than one session keeps them apart.
+
 ### `entire stream list`
 
 `claude.List` (and the other agents' `List`), a table under the header

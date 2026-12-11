@@ -1,0 +1,18 @@
+{
+  "name": "entire-stream",
+  "version": "0.1.0",
+  "description": "Stream the current Claude Code session live to Entire with /entire stream and /entire stream off.",
+  "author": {
+    "name": "Entire",
+    "url": "https://entire.io"
+  },
+  "repository": "https://github.com/entireio/entire-stream",
+  "userConfig": {
+    "entireBinary": {
+      "type": "string",
+      "title": "Entire binary",
+      "description": "Path to the entire CLI, for when Claude Code's PATH does not include it (often the case in the desktop app). Leave empty to use `entire` from PATH.",
+      "default": ""
+    }
+  }
+}
