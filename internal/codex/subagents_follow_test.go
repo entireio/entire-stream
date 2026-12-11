@@ -699,3 +699,48 @@ func TestFollowSubagentRootUnreadableAtTheEnd(t *testing.T) {
 		t.Fatalf("subagent calls %q, reports %q", sess.log(), f.reports.all())
 	}
 }
+
+// When the root's follow is over before the end (its file removed: Codex
+// compresses inactive sessions), its subagents' streams are said to be
+// stopped and left open, not stopped unsaid; a follow cancelled (the
+// command interrupted) says nothing of them.
+func TestFollowSubagentRootGone(t *testing.T) {
+	t.Parallel()
+	for name, cancelled := range map[string]bool{"gone": false, "cancelled": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := rolloutConfig(t)
+			thread := fresh(1)
+			s, path := spawningRoot(t, cfg, thread)
+			writeChild(t, cfg, thread, childRollout(t, thread, rolloutID))
+			rep := &reports{}
+			cfg.Report = rep.report
+			starter := &fakeStarter{}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- follow(ctx, cfg, s, starter, make(chan struct{})) }()
+			id := rolloutID + ":agent:" + thread
+			waitFor(t, "the subagent's stream", func() bool { return startedOnce(starter, id) })
+			if cancelled {
+				cancel()
+			} else if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("follow did not return")
+			}
+			_, sess := started(t, starter, id)
+			said := rep.count("Codex subagent " + thread + ": stopped streaming with its session")
+			switch {
+			case cancelled && (err != nil || said != 0 || sess.log() != callsStopped):
+				t.Fatalf("cancelled: err %v, subagent calls %q, reports %q", err, sess.log(), rep.all())
+			case !cancelled && (!errors.Is(err, sessionsource.ErrTranscriptGone) || said != 1 || sess.log() != callsStopped):
+				t.Fatalf("gone: err %v, subagent calls %q, reports %q", err, sess.log(), rep.all())
+			}
+		})
+	}
+}

@@ -626,6 +626,7 @@ func (f *rolloutFollower) childrenDue(now time.Time) bool {
 // response_item path), each one not streaming is said, and the started
 // ones are returned for End, by name.
 func (f *rolloutFollower) endChildren() []sessionsource.Named {
+	f.childrenSaid = true
 	f.followChildren(true)
 	var named []sessionsource.Named
 	for _, c := range f.childOrder {
@@ -655,7 +656,12 @@ func (f *rolloutFollower) unstarted(c *child) {
 // leaveChildren is the subagents' part of an end where the session's own
 // stream can't be ended (see finish): each started subagent's stream is
 // stopped, left open, and said so; each other one is said as at the end.
+// Their end is said once.
 func (f *rolloutFollower) leaveChildren() {
+	if f.childrenSaid {
+		return
+	}
+	f.childrenSaid = true
 	for _, c := range f.childOrder {
 		switch {
 		case c.dropped:

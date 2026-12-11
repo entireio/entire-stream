@@ -202,10 +202,11 @@ type rolloutFollower struct {
 	// the spawn records of its files (rootScans, by "y/m/d/name") and of
 	// theirs, by thread, in the order found; threads is the set the
 	// watch's matchers read.
-	children   map[string]*child
-	childOrder []*child
-	rootScans  map[string]*spawnScan
-	threads    *childThreads
+	children     map[string]*child
+	childOrder   []*child
+	childrenSaid bool // their end was said (endChildren, leaveChildren): never again
+	rootScans    map[string]*spawnScan
+	threads      *childThreads
 
 	// Once codex exited while a turn ran (Codex 0.167 keeps running it in
 	// the background), the follow drains: it goes on until the turn ends.
@@ -1004,7 +1005,13 @@ func (f *rolloutFollower) stopRoot() {
 }
 
 // stopAll stops the session's stream and its subagents', leaving them open.
+// A follow over before its end (its file gone, its log torn, the watch
+// failed, a drain given up) says so of each subagent (leaveChildren); a
+// cancelled one (the command interrupted) says nothing.
 func (f *rolloutFollower) stopAll() {
+	if f.ctx.Err() == nil {
+		f.leaveChildren()
+	}
 	f.stopRoot()
 	f.stopChildren()
 }
