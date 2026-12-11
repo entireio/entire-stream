@@ -138,16 +138,16 @@ N is always the same content for the same transcript.
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`), and `End(ctx, timeout,
 report, what, []Named)` (end sessions and flush them together, reporting
 what was not sent). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace}`,
-where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
-`Describe(toolName, input)`, `OnePerChild`: one `subagent.spawned` per
-child rather than per call, which Codex sets) is the agent-specific part of `subagent.spawned`,
-the optional `Edits` (`EditNaming`: `Tools`, tool name → path fields;
-`ToolPaths`, tool name → a function reading the paths from its input, for
-paths not in top-level fields (Codex's `FileChange`);
-`Root`/`RootResolved`; `WorkDir`, resolved; `Rebase`) the agent-specific
-part of `files.edited`, and `RewritesInPlace` is set by an agent that rewrites its transcript in
-place. `EditedPath(rel)` spells a path as `files.edited` sends it
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace}`.
+The optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
+`Describe(toolName, input)`, `OnePerChild`) is the agent-specific part of
+`subagent.spawned`. `OnePerChild`, which Codex sets, sends one
+`subagent.spawned` per child rather than one per call. The optional `Edits`
+(`EditNaming`: `Tools`, tool name → path fields; `ToolPaths`, tool name →
+a function reading the paths from its input, for paths not in top-level
+fields (Codex's `FileChange`); `Root`/`RootResolved`; `WorkDir`, resolved;
+`Rebase`) is the agent-specific part of `files.edited`. `RewritesInPlace`
+is set by an agent that rewrites its transcript in place. `EditedPath(rel)` spells a path as `files.edited` sends it
 (NFC, and whether entire-api keeps it). It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 

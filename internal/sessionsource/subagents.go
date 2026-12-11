@@ -43,8 +43,9 @@ const (
 	// spawned. The oldest is forgotten first: a launching call's result
 	// follows its call closely, so only a launch restated after more calls
 	// than this, or a child named again after more children than this,
-	// could be emitted again (the server replaces it: it keeps one per
-	// childSessionId).
+	// could be emitted again. The server keeps the last one per
+	// childSessionId, so with OnePerChild that child's card then moves to
+	// its last call, off the one that spawned it.
 	maxToolCalls = 1024
 	// maxSpawnText caps the name and task of a subagent.spawned body.
 	maxSpawnText = 4 << 10
