@@ -1094,7 +1094,10 @@ stream it started; its subagents' counted in it) and how long it streamed:
 5m12s; the stream is closed`, or `stopped streaming claude:<id>: N events
 delivered in 16s` (a stream left open). A session closed before and
 streamed again on a new stream (which a closed one gets, from seq 1) has
-its events counted as `N resent` too. No session streamed prints none. An error that stops the command is printed as it is.
+its events counted as `N resent` too: those the closed stream had sent,
+but its `session.close`. A new stream started for another reason (a
+format change, a transcript rewritten) reads its transcript afresh and
+says nothing resent. No session streamed prints none. An error that stops the command is printed as it is.
 Nothing the command prints is prefixed (`entire stream` is plainly what
 printed it); `list`'s warnings neither. While `claude` runs, Ctrl-C is left to it (the terminal delivers
 it to `claude`; the command ignores it); the first SIGTERM or SIGHUP is

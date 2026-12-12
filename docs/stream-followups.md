@@ -1111,8 +1111,10 @@ Missing features, gaps for less common options, and robustness.
     (`livestream` starts a new one from seq 1), so its events are sent
     again in full and it is closed again. The stored result is right, but
     the viewer shows the subagent live again for a moment, and the
-    closing line counts its events as delivered (as "N resent" since this
-    change). Where: `codex` (`subagents.go`, `startChild`: ask the stream
+    closing line counts its events as delivered (as "N resent": the
+    closed stream's events but its `session.close`; a new stream started
+    for another reason, a format change or a transcript rewritten, says
+    none resent, as its events aren't the earlier stream's). Where: `codex` (`subagents.go`, `startChild`: ask the stream
     state, through `Config`, whether the child's stream is closed, and
     leave it unstarted, said once, unless its file grew since), with
     `livestream` telling a closed saved stream (`ReadSaved` has it).

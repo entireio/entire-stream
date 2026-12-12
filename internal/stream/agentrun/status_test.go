@@ -269,7 +269,8 @@ func TestSummaryClosesTheRootBesideAnOpenSubagent(t *testing.T) {
 
 // A session closed before, streamed again on a new stream (a resumed
 // subagent already closed): its closing line says how many of the events
-// were sent again.
+// were sent again, the earlier stream's session.close not among them (the
+// new stream's event at its seq is a new one).
 func TestSummaryCountsResentEvents(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -281,7 +282,7 @@ func TestSummaryCountsResentEvents(t *testing.T) {
 	saveState(t, repo, "r1", earlierStream, 4, 4, true) // not streamed again
 	saveState(t, repo, "r1:agent:c1", thisStream, 3, 3, true)
 	s.Summary([]string{"r1", "r1:agent:c1"}, repo)
-	if !strings.HasPrefix(term.String(), "streamed codex:r1: 3 events (including 1 subagent's and 3 resent) delivered in ") {
+	if !strings.HasPrefix(term.String(), "streamed codex:r1: 3 events (including 1 subagent's and 2 resent) delivered in ") {
 		t.Fatalf("terminal:\n%s", term.String())
 	}
 }

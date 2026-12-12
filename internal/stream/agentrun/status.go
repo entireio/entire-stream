@@ -337,13 +337,18 @@ func (s *Status) Summary(ids []string, repo string) {
 // since before, the same stream's state when the run started, or all of
 // them on a stream the run started; resent is how many of those a session
 // closed before had sent already (its new stream, which a closed one gets,
-// sends it again from seq 1).
+// sends it again from seq 1): the closed stream's events but its last,
+// session.close, whose seq is a new event on the new stream. Only a stream
+// closed before counts: a new stream started for another reason (a format
+// change, a transcript rewritten) reads its transcript afresh, its events
+// not the earlier stream's, and none is said resent (the line never says
+// "0 resent", so it claims nothing of them).
 func delivered(now, before livestream.Saved) (events, resent int64) {
 	switch {
 	case before.StreamID == now.StreamID:
 		return max(0, now.LastAck-before.LastAck), 0
 	case before.Closed:
-		return now.LastAck, min(now.LastAck, before.LastAck)
+		return now.LastAck, max(0, min(now.LastAck, before.LastAck-1))
 	}
 	return now.LastAck, 0
 }
