@@ -554,19 +554,18 @@ func (f *rolloutFollower) followChildren(all bool) {
 			c.later(now, f.cfg.limits.minRetry, f.cfg.limits.maxRetry)
 			continue
 		}
+		if c.sess != nil && !c.dirty && !c.unwatched && !all {
+			continue // started, its file unchanged (a rewrite is a change too)
+		}
 		if !f.reverified(c) {
 			continue
 		}
 		if c.unwatched {
 			f.watchChild(c)
 		}
-		if c.sess == nil {
-			if !f.startChild(c) {
-				c.dirty = false
-				c.later(now, f.cfg.limits.minRetry, f.cfg.limits.maxRetry)
-				continue
-			}
-		} else if !c.dirty && !c.unwatched && !all {
+		if c.sess == nil && !f.startChild(c) {
+			c.dirty = false
+			c.later(now, f.cfg.limits.minRetry, f.cfg.limits.maxRetry)
 			continue
 		}
 		c.dirty = false
@@ -574,8 +573,7 @@ func (f *rolloutFollower) followChildren(all bool) {
 			continue
 		}
 		c.sess.Changed()
-		home, day, name := f.cfg.CodexHome, c.day, c.name
-		spawns, _ := c.scan.update(func() (*os.File, error) { return openRollout(home, day, name) }) //nolint:errcheck // read again at its next change
+		spawns, _ := c.scan.update(func() (*os.File, error) { return f.openFile(c) }) //nolint:errcheck // read again at its next change
 		for _, s := range spawns {
 			f.track(s, c.thread)
 		}
@@ -679,7 +677,7 @@ func (f *rolloutFollower) launcherOf(parent, thread string) (string, error) {
 // verified again (checkChild), and c dropped, its subagents too, unless it
 // still is: the rewritten content is never streamed.
 func (f *rolloutFollower) reverified(c *child) bool {
-	file, err := openRollout(f.cfg.CodexHome, c.day, c.name)
+	file, err := f.openFile(c)
 	if err != nil {
 		return true // looked at again at its next change
 	}
@@ -694,6 +692,15 @@ func (f *rolloutFollower) reverified(c *child) bool {
 	what := c.stopped()
 	f.drop(c, fmt.Sprintf("%s: its saved file was rewritten and isn't its own any more (%v); %s.", f.refusal(c.thread), err, what))
 	return false
+}
+
+// openFile opens located subagent c's rollout for the follower's own
+// reads (its stream opens it itself: openChild).
+func (f *rolloutFollower) openFile(c *child) (*os.File, error) {
+	if f.cfg.limits.opened != nil {
+		f.cfg.limits.opened(c.name)
+	}
+	return openRollout(f.cfg.CodexHome, c.day, c.name)
 }
 
 // watchChild watches located subagent c's day folder. While it can't, c is
@@ -803,7 +810,7 @@ func openChild(home, day, name, thread, launcher string) (*os.File, error) {
 // items needs another adapter). final flushes the decider: the file is
 // complete.
 func (f *rolloutFollower) itemPath(c *child, final bool) bool {
-	file, err := openRollout(f.cfg.CodexHome, c.day, c.name)
+	file, err := f.openFile(c)
 	if err == nil && c.head.changed(file) { // rewritten: decided again from its start
 		c.fed, c.decided, c.head = 0, false, headPrint{}
 		c.decider = transcript.NewCodexItemRolloutDecider()
@@ -928,13 +935,12 @@ func (f *rolloutFollower) childrenState() [4]int {
 // mid-subagent) and that hasn't changed since the follow began holds
 // nothing.
 func (f *rolloutFollower) childTurns() (running []string, read int64) {
-	home := f.cfg.CodexHome
 	for _, c := range f.childOrder {
 		if c.dropped || c.r.Path == "" {
 			continue
 		}
-		_ = c.turn.update(chainFile{day: c.day, name: c.name}, func(cf chainFile) (*os.File, error) { //nolint:errcheck // read again at the next look
-			file, err := openRollout(home, cf.day, cf.name)
+		_ = c.turn.update(chainFile{day: c.day, name: c.name}, func(chainFile) (*os.File, error) { //nolint:errcheck // read again at the next look
+			file, err := f.openFile(c)
 			if err != nil {
 				return nil, err
 			}

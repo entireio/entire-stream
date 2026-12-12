@@ -78,6 +78,9 @@ type limits struct {
 	// failWatch, when set, fails the watch of a day folder (y/m/d) it
 	// returns an error for (tests).
 	failWatch func(day string) error
+	// opened, when set, is told the name of each subagent's file the
+	// follower opens for its own reads (tests).
+	opened func(name string)
 }
 
 // withDefaults is l, each zero field its default.

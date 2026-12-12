@@ -676,3 +676,57 @@ func TestNoteDroppedSubagent(t *testing.T) {
 		}
 	}
 }
+
+// lookingFollower is a follower of a root (spawningRoot) that spawns
+// subagents threads, each written, its looks at its subagents made by the
+// test (followChildren), every subagent started; opened counts the
+// opens of each subagent's file by name.
+func lookingFollower(t *testing.T, threads ...string) (f *rolloutFollower, opened map[string]int) {
+	t.Helper()
+	cfg := rolloutConfig(t)
+	opened = map[string]int{}
+	cfg.limits.opened = func(name string) { opened[name]++ }
+	cfg.limits = cfg.limits.withDefaults()
+	for _, th := range threads {
+		writeChild(t, cfg, th, childRollout(t, th, rolloutID))
+	}
+	s, _ := spawningRoot(t, cfg, threads...)
+	w, err := trigger.NewFileWatch(trigger.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	f = &rolloutFollower{ctx: t.Context(), cfg: cfg, starter: &fakeStarter{}, s: s, w: w, folders: map[string]*trigger.Folder{},
+		ignored: map[string]bool{}, pending: map[string]int{}, judged: map[string]bool{}, reported: map[string]bool{}, threads: &childThreads{}}
+	if err := f.take(s.rollout); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(f.closeChain)
+	f.streamed = true
+	f.followChildren(true)
+	for _, c := range f.childOrder {
+		if c.sess == nil {
+			t.Fatalf("subagent %s not started", c.thread)
+		}
+	}
+	return f, opened
+}
+
+// A look at the subagents opens only the files of those whose file
+// changed (or that aren't started or watched): a started one's unchanged
+// file isn't read at every look.
+func TestFollowChildrenOpensOnlyWhatChanged(t *testing.T) {
+	t.Parallel()
+	a, b := fresh(1), fresh(2)
+	f, opened := lookingFollower(t, a, b)
+	clear(opened)
+	f.followChildren(false)
+	if len(opened) != 0 {
+		t.Fatalf("an unrelated look opened %v", opened)
+	}
+	f.children[a].dirty = true
+	f.followChildren(false)
+	if opened[childRolloutName(a)] == 0 || opened[childRolloutName(b)] != 0 {
+		t.Fatalf("a look after A's change opened %v", opened)
+	}
+}
