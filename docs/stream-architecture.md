@@ -576,12 +576,16 @@ session of the launch folder, which the command repeats in the summary.
   start, even longer, is read again from it), read by the spawn look only
   once one of them changed (`rootDirty`, set by any Event but a
   subagent's) and by the drain. A thread not seen yet is tracked (`track`:
-  at most `limits.children`, 256, followed at once, those dropped not
-  counted, then said once) and located (`locateChildIn`, its day folders
+  at most `limits.children`, 256, followed in a run, those dropped not
+  counted, finished ones counted until the root ends, then said once;
+  and at most `trackedPer` times that, 1,024, tracked, those dropped
+  included, as a dropped subagent stays tracked) and located (`locateChildIn`, its day folders
   listed once a look: `listDay`): the first file `rollout-*-<thread>.jsonl`
   of its own day folder (from its UUIDv7's time, else from the spawn
   line's) or the day before or after (`childDays`, each watched from the
-  spawn), never through a link, its `session_meta` naming the thread, a
+  spawn, through `watchForChild`: at most `foldersPer` times the limit,
+  768, day folders watched for subagents, past which a located
+  subagent's folder is read each tick, `unwatched`), never through a link, its `session_meta` naming the thread, a
   subagent's, spawned by the launcher; spawned by another parent
   (`otherParentError`) that is the root or a subagent verified
   (`launcherOf`), that parent becomes its launcher; another waits

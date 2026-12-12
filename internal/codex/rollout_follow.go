@@ -216,6 +216,7 @@ type rolloutFollower struct {
 	childOrder   []*child
 	childMoves   int  // subagents tracked, located, started or dropped: followChildren tells a change
 	childrenSaid bool // their end was said (endChildren, leaveChildren): never again
+	childFolders int  // day folders watched for subagents (watchForChild), at most foldersPer times the limit
 	rootScans    fileScans
 	rootDirty    bool // a file of the session's may have changed since its last read for spawns
 	threads      *childThreads

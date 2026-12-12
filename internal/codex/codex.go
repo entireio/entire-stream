@@ -68,8 +68,10 @@ type Config struct {
 
 // limits bound how a follow follows its subagents; tests change them.
 type limits struct {
-	// children bounds the subagents a session streams at once (not
-	// dropped); zero means maxSubagents.
+	// children bounds the subagents a session streams in a run (not
+	// dropped; finished ones count until the root ends), and through it
+	// those tracked and the day folders watched for them (trackedPer,
+	// foldersPer); zero means maxSubagents.
 	children int
 	// minRetry and maxRetry bound a subagent's wait between looks while
 	// its rollout isn't found or its stream can't start (child.later);

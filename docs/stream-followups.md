@@ -1519,9 +1519,12 @@ Edge cases, checks and tidying.
     subagents.** _(Codex)_ What: nothing, unless it costs. Why: a
     subagent's day folders come from its thread ID's time, so a session
     resumed weeks after a subagent ran watches that subagent's old day
-    folders (three a subagent: its day and the days either side, so at
-    most 768 for 256 subagents, fewer as they share days) for as long as
-    it streams; with kqueue each watched folder holds a descriptor per entry.
-    Bounded and harmless so far. Where: `codex` (`subagents.go`,
+    folders (three a subagent: its day and the days either side, fewer
+    as they share days) for as long as it streams; with kqueue each
+    watched folder holds a descriptor per entry. Bounded: at most 768
+    day folders are watched for subagents in a run (`foldersPer` times
+    the limit, refused subagents' included, as a watch is never
+    released), past which a subagent's file is read every second
+    instead. Harmless so far. Where: `codex` (`subagents.go`,
     `childDays` and `watchChild`: stop watching a located subagent's
     other day folder, or a finished subagent's).

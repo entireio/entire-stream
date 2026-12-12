@@ -1251,9 +1251,13 @@ refused or itself, is refused, said once. A subagent's file rewritten from
 its start is verified again (each open its stream makes checks it too); one
 no longer its own is stopped, its stream left open, said once (follow-up
 166), and a subagent stopped for good stops those it launched. A session
-follows at most 256 subagents at once, its subagents' own included (those
+follows at most 256 subagents in a run, its subagents' own included (those
 refused or stopped for good don't count; those waiting for their rollout or
-parent do); one past it is said once, not followed. A subagent streams from
+parent do, and finished ones until the root ends); one past it is said
+once, not followed. Refused ones are bounded too: past 1,024 subagents
+named in a run, those refused included, no more are followed, said once,
+and at most 768 day folders are watched for subagents (a subagent whose
+folder isn't watched is read every second instead, said once). A subagent streams from
 its first file only (follow-up 161) with the CLI's
 `transcript.NewCodexResponseRolloutAdapter` (its folded records equal
 `Convert`'s), its edits counted as the root's are; one whose file turns out

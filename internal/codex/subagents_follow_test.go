@@ -389,6 +389,76 @@ func TestFollowSubagentLimitCountsOnlyFollowed(t *testing.T) {
 	}
 }
 
+// Refused subagents don't count toward the limit, but they are bounded
+// all the same: a file naming many (fabricated, or not subagents') stops
+// being followed past 4 times the limit, said once, and the day folders
+// watched for subagents stay within 3 times the limit.
+func TestFollowSubagentRefusedAreBounded(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	cfg.limits.children = 2
+	var mu sync.Mutex
+	asked := map[string]bool{}
+	cfg.limits.failWatch = func(day string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		asked[day] = true
+		return nil
+	}
+	var refused []string
+	for i := range 12 {
+		th := idAt(time.Now().AddDate(0, 0, -10*(i+1)), i+1)
+		refused = append(refused, th)
+	}
+	s, path := spawningRoot(t, cfg)
+	for _, th := range refused {
+		writeChild(t, cfg, th, strings.Replace(metaLine(cfg.Repo, ""), rolloutID, th, 1))
+	}
+	f := followOn(t, cfg, s, &fakeStarter{}, false)
+	// Named one at a time, each refused before the next: never two
+	// followed at once, the limit never reached.
+	for _, th := range refused[:8] {
+		appendFile(t, path, spawnLineOf(t, th))
+		waitFor(t, th+"'s refusal", func() bool { return f.reports.count(refusalOf(th)) == 1 })
+	}
+	bound := "Not following more Codex subagents of session " + rolloutID + ": 8 were named"
+	for _, th := range refused[8:] {
+		appendFile(t, path, spawnLineOf(t, th))
+	}
+	waitFor(t, "the bound's report", func() bool { return f.reports.count(bound) == 1 })
+	a := fresh(1)
+	writeChild(t, cfg, a, childRollout(t, a, rolloutID))
+	root := told(t, f.starter, rolloutID)
+	before := root.changes()
+	appendFile(t, path, spawnLineOf(t, a))
+	waitFor(t, "the root's change", func() bool { return root.changes() > before })
+	time.Sleep(2 * lookAgainEvery)
+	if f.starter.count() != 1 || f.reports.count(bound) != 1 {
+		t.Fatalf("%d streams, reports %q", f.starter.count(), f.reports.all())
+	}
+	for _, th := range refused[8:] {
+		if f.reports.count(refusalOf(th)) != 0 {
+			t.Fatalf("%s followed past the bound: reports %q", th, f.reports.all())
+		}
+	}
+	// The root's own day folders: its file's, yesterday's and today's.
+	rootDays := map[string]bool{}
+	for _, d := range []string{dayFolder(time.Now().AddDate(0, 0, -3)), dayFolder(time.Now().AddDate(0, 0, -1)), dayFolder(time.Now())} {
+		rootDays[d] = true
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	n := 0
+	for day := range asked {
+		if !rootDays[day] {
+			n++
+		}
+	}
+	if n > 6 {
+		t.Fatalf("%d day folders watched for subagents, want at most 6: %v", n, asked)
+	}
+}
+
 // A subagent's stream that fails to start is reported once and started
 // again later; one never started is said at the end.
 func TestFollowSubagentStartFails(t *testing.T) {

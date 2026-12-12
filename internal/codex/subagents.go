@@ -263,10 +263,11 @@ func checkChild(cfg Config, thread, launcher, day, name string) (Rollout, error)
 	return Rollout{ID: thread, Path: path, CWD: meta.CWD}, nil
 }
 
-// maxSubagents bounds the subagents a root session follows at once, its
-// subagents' own included (those refused or stopped for good don't
-// count; those waiting for their rollout or parent do): Codex's own bound
-// on a session's agents.
+// maxSubagents bounds the subagents a root session follows in a run (a
+// follow), its subagents' own included: those refused or stopped for good
+// don't count; those waiting for their rollout or parent do, and so do
+// finished ones, until the root ends. Codex's own bound on a session's
+// agents. trackedPer and foldersPer bound the rest from it.
 const maxSubagents = 256
 
 // child is a subagent the followed session (or one of its subagents)
@@ -405,6 +406,12 @@ func (f *rolloutFollower) track(s spawn, launcher string) {
 		f.reportOnce(fmt.Sprintf("Not streaming more Codex subagents of session %s: the limit is %d.", f.r.ID, f.cfg.limits.children))
 		return
 	}
+	if bound := trackedPer * f.cfg.limits.children; len(f.childOrder) >= bound {
+		// Those dropped stay tracked (a spawn restated is the same
+		// subagent): a file naming many refused ones is bounded too.
+		f.reportOnce(fmt.Sprintf("Not following more Codex subagents of session %s: %d were named, those refused included, the bound.", f.r.ID, bound))
+		return
+	}
 	id := childSessionID(f.r.ID, s.thread)
 	if id == "" {
 		f.reportOnce(fmt.Sprintf("%s: its stream ID would pass entire-api's %d characters.", f.refusal(s.thread), maxStreamID))
@@ -421,10 +428,38 @@ func (f *rolloutFollower) track(s spawn, launcher string) {
 	// Its rollout's creation is then an Event: it is found at once, not at
 	// its next look.
 	for _, day := range childDays(s) {
-		if f.folders[day] == nil {
-			_ = f.watch(day) //nolint:errcheck // looked for at its looks all the same
-		}
+		_ = f.watchForChild(day) //nolint:errcheck // looked for at its looks all the same
 	}
+}
+
+// The bounds on what a session's subagents hold, beside the limit on
+// those followed (limits.children): the subagents tracked, those dropped
+// included, and the day folders watched for them (three a subagent: its
+// day and the days either side), each a multiple of the limit.
+const (
+	trackedPer = 4
+	foldersPer = 3
+)
+
+// errChildFolders: the day folders watched for subagents reached their
+// bound (foldersPer); a subagent's is then read at its looks instead.
+var errChildFolders = errors.New("the day folders watched for subagents reached their bound")
+
+// watchForChild watches day folder day for a subagent unless it is
+// watched already; past the bound on the folders watched for subagents it
+// isn't (errChildFolders).
+func (f *rolloutFollower) watchForChild(day string) error {
+	if f.folders[day] != nil {
+		return nil
+	}
+	if f.childFolders >= foldersPer*f.cfg.limits.children {
+		return errChildFolders
+	}
+	if err := f.watch(day); err != nil {
+		return err
+	}
+	f.childFolders++
+	return nil
 }
 
 // followed counts the subagents followed: not dropped (refused or stopped
@@ -604,9 +639,7 @@ func (f *rolloutFollower) locate(c *child) bool {
 	}
 	c.r, c.day, c.name = r, day, filepath.Base(r.Path)
 	f.childMoves++
-	if f.folders[day] == nil {
-		f.watchChild(c)
-	}
+	f.watchChild(c)
 	// Those waiting for it are looked for again now, not after their wait:
 	// a chain named in reverse is found in one look. One looked at before
 	// it in this look starts at the next tick.
@@ -688,7 +721,7 @@ func (f *rolloutFollower) openFile(c *child) (*os.File, error) {
 // unwatched (said once): its file is read at every look, each tick, and the
 // watch tried again.
 func (f *rolloutFollower) watchChild(c *child) {
-	if err := f.watch(c.day); err != nil {
+	if err := f.watchForChild(c.day); err != nil {
 		if !c.unwatched {
 			c.unwatched = true
 			f.cfg.report(fmt.Sprintf("Codex subagent %s: can't watch its folder (%v); its file is read every second until it can be", c.thread, err))
