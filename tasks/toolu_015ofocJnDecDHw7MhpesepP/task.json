@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_015ofocJnDecDHw7MhpesepP",
+  "agent_id": "a8810f842e75c1ea6",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review of #115",
+  "token_usage": {
+    "input_tokens": 40,
+    "cache_creation_tokens": 146536,
+    "cache_read_tokens": 2281200,
+    "output_tokens": 20467,
+    "api_call_count": 20
+  },
+  "started_at": "2026-12-11T15:29:43.921642-08:00",
+  "completed_at": "2026-12-11T15:34:31.358711-08:00"
+}

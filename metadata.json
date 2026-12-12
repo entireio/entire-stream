@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.13.8-nightly.202612110619.1cbf12a83",
+  "checkpoint_id": "01M9M07B51HDXPRKSD5JXGHGV0",
+  "strategy": "manual-commit",
+  "branch": "peyton/codex-subagents",
+  "checkpoints_count": 12,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 78,
+    "cache_creation_tokens": 56910,
+    "cache_read_tokens": 10302761,
+    "output_tokens": 29985,
+    "api_call_count": 39,
+    "subagent_tokens": {
+      "input_tokens": 256,
+      "cache_creation_tokens": 942378,
+      "cache_read_tokens": 17338924,
+      "output_tokens": 101795,
+      "api_call_count": 127
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 74,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 8,
+      "credential_key": 0,
+      "credential_value": 24,
+      "credentialed_uri": 0,
+      "entropy": 38,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
