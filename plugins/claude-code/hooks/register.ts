@@ -22,7 +22,6 @@
 //     than one session never mixes their streams.
 
 import type {
-  CommandRunResult,
   EngineInterface,
   HookStream,
   ProcessSpawnChunk,
@@ -157,7 +156,12 @@ async function stopStream(ctx: Ctx, id: string): Promise<boolean> {
   return true;
 }
 
-async function start($: EngineInterface, ctx: Ctx, id: string): Promise<CommandRunResult> {
+function parseAction(input: unknown): string {
+  const raw = (input as { action?: unknown } | undefined)?.action;
+  return typeof raw === "string" ? raw.trim().toLowerCase() : "";
+}
+
+async function start($: EngineInterface, ctx: Ctx, id: string): Promise<{ text: string; isError?: boolean }> {
   const existing = ctx.sessions.get(id);
   if (existing) {
     return {
@@ -196,7 +200,7 @@ async function start($: EngineInterface, ctx: Ctx, id: string): Promise<CommandR
   if (entry.stopped) {
     return { text: "Streaming cancelled before it finished starting." };
   }
-  return { text: formatStartError(entry.output, outcome, ctx.bin) };
+  return { text: formatStartError(entry.output, outcome, ctx.bin), isError: true };
 }
 
 export const register: Register = (on, options) => {
@@ -258,15 +262,17 @@ export const register: Register = (on, options) => {
     }
 
     if (arg === "" || arg === "stream") {
-      return start($, ctx, id);
+      return { text: (await start($, ctx, id)).text };
     }
 
     return { text: "Usage: `/entire stream`, `/entire stream off`, or `/entire stream status`" };
   });
 
   on("tool.check", { tool: "mcp__entire-stream__stream" }, async (_$, e, next) => {
-    const raw = (e.input as { action?: unknown } | undefined)?.action;
-    const action = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    const action = parseAction(e.input);
+    if (action === "status") {
+      return next(e);
+    }
     if (action === "start") {
       return {
         decision: "ask" as const,
@@ -281,18 +287,20 @@ export const register: Register = (on, options) => {
         reason: "Stop streaming this session to Entire?",
       };
     }
-    return next(e);
+    return {
+      decision: "ask" as const,
+      reason: "Confirm running the Entire stream tool?",
+    };
   }).catch(() => ({
     decision: "ask" as const,
     reason: "Confirm running the Entire stream tool?",
   }));
 
   on("tool.run", { tool: "mcp__entire-stream__stream" }, async ($, e) => {
-    const raw = (e.input as { action?: unknown } | undefined)?.action;
-    const action = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    const action = parseAction(e.input);
     const id = await $.session.id();
     if (!isValidSessionId(id)) {
-      return { result: "Could not determine a valid Claude session ID.", isError: true };
+      return { result: "Could not determine a valid Claude session ID.", isError: true as const };
     }
     if (action === "stop") {
       if (!(await stopStream(ctx, id))) {
@@ -312,7 +320,7 @@ export const register: Register = (on, options) => {
     }
     if (action === "start") {
       const res = await start($, ctx, id);
-      return { result: res.text };
+      return res.isError ? { result: res.text, isError: true as const } : { result: res.text };
     }
     return { result: 'Expected action to be "start", "stop", or "status".', isError: true as const };
   }).catch((_$, _e, next) => ({

@@ -367,6 +367,36 @@ test("stream tool requires user confirmation on start and stop", async ($, on) =
     input: { action: "status" },
   });
   expect(statusCheck.decision).toBe("allow");
+
+  // Whitespace, casing, and malformed inputs never bypass confirmation.
+  const paddedStart = await $.tool.check({
+    tool: "mcp__entire-stream__stream",
+    tool_use_id: "tc_4",
+    input: { action: " START \n" },
+  });
+  expect(paddedStart.decision).toBe("ask");
+
+  const malformed = await $.tool.check({
+    tool: "mcp__entire-stream__stream",
+    tool_use_id: "tc_5",
+    input: { action: ["start"] },
+  });
+  expect(malformed.decision).toBe("ask");
+});
+
+test("stream tool shares state with /entire slash command", async ($, on) => {
+  const c = child([liveLine("s1")]);
+  const w = world(on, [c], "s1");
+  mock.clock(on);
+
+  await entire($, "stream");
+  const statusRes = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_shared_1", input: { action: "status" } });
+  expect(statusRes.result).toMatch(/Streaming this session \(s1\)/);
+
+  const stopRes = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_shared_2", input: { action: "stop" } });
+  expect(stopRes.result).toMatch(/Stopped streaming/);
+  expect(c.closed).toBe(true);
+  expect(w.statuses.at(-1)).toBeUndefined();
 });
 
 test("stream tool handles idle status/stop, invalid session ID, and start failures", async ($, on) => {
@@ -380,6 +410,7 @@ test("stream tool handles idle status/stop, invalid session ID, and start failur
   expect(idleStop.result).toMatch(/not streaming/);
 
   const startErr = await $.tool.run({ tool: "mcp__entire-stream__stream", tool_use_id: "tu_err_1", input: { action: "start" } });
+  expect(startErr.isError).toBe(true);
   expect(startErr.result).toMatch(/Waiting for the first message/);
   expect(w.statuses.at(-1)).toBeUndefined();
 
