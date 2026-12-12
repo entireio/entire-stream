@@ -313,7 +313,9 @@ const (
 
 // running reports whether a turn of c runs: the last turn mark of its file
 // started one, and its file changed during this follow (an earlier run's
-// subagent left mid-turn never ends it).
+// subagent left mid-turn never ends it). Only such a turn holds the
+// session's end; one mid-turn but not live isn't closed at the end either
+// (endChildren): it may be quiet, not over.
 func (c *child) running() bool { return c.lines.running && c.live }
 
 // stopped says what dropping c does to its stream: none started, or
@@ -842,7 +844,8 @@ func (f *rolloutFollower) childrenDue(now time.Time) bool {
 // endChildren is the subagents' part of the end: every subagent is looked
 // at once more (the files are final: an undecided rollout takes the
 // response_item path), each one not streaming is said, and the started
-// ones are returned for End, by name.
+// ones are returned for End, by name, but those whose file ends mid-turn:
+// stopped, left open, and said (a resume streams the rest).
 func (f *rolloutFollower) endChildren() []sessionsource.Named {
 	f.childrenSaid = true
 	// Looked at until nothing changes (a parent found late in a look lets
@@ -868,6 +871,17 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 			if !slices.Contains(f.saidKids, c.thread) { // the Ctrl-C's line named it
 				f.cfg.report(fmt.Sprintf("Codex subagent %s: its turn still runs; stopped streaming and left the stream open ('entire stream codex -- resume %s' streams the rest)", c.thread, f.r.ID))
 			}
+		case c.sess != nil && c.lines.running:
+			// Mid-turn but not live: unchanged since before the follow
+			// began. It held nothing (an earlier run's, Codex killed
+			// mid-subagent, would hold the end for good), but it may be a
+			// subagent Codex still runs in the background, quiet in a long
+			// command since before a resume: its stream is never closed
+			// while its turn may run (its later writes would never stream),
+			// it is stopped, left open.
+			c.sess.Stop()
+			c.sess = nil
+			f.cfg.report(fmt.Sprintf("Codex subagent %s: its saved file ends mid-turn, unchanged since this stream began, so its turn may still run (a long command) or was cut off (codex killed); stopped streaming and left the stream open ('entire stream codex -- resume %s' streams the rest)", c.thread, f.r.ID))
 		case c.sess != nil:
 			if !f.finalItemPath(c) {
 				named = append(named, sessionsource.Named{Name: "Codex subagent " + c.thread, Session: c.sess})

@@ -621,7 +621,13 @@ session of the launch folder, which the command repeats in the summary.
   turns: one whose last mark is `task_started` holds the end only when
   `live`, its file's mtime not before the follow's start (or codex's
   launch), to the second, so a subagent an earlier run left mid-turn
-  doesn't. The drain goes on while the root's or a live subagent's turn
+  doesn't (it becomes live once its file is written during the follow).
+  Such a subagent, mid-turn but not live, isn't closed at the end
+  either: no signal tells a dead turn from a quiet one (a long command
+  since before a resume; `OtherCodex` would tell only that some other
+  codex runs in the folder, not that this turn does), so
+  `endChildren` stops its stream, open, and says so; the root never
+  waits on it. The drain goes on while the root's or a live subagent's turn
   runs, their writes all counting toward `TurnIdle`; `finish` then ends
   the root and its started subagents together through `sessionsource.End`
   (`endChildren` looks at every subagent until `followChildren` reports

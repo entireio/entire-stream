@@ -1267,9 +1267,14 @@ said at the end if it never streams (its launcher's card still links to
 it: follow-up 167). Subagents end with the root: once
 codex exits, the drain waits while a turn of the root or of a subagent
 runs, their writes all counting toward `TurnIdle`. A subagent's turn
-counts only if its file changed during this run: one an earlier run left
-mid-turn (Codex killed mid-subagent) holds nothing and ends with the root.
-Then all close together and the closing line counts them. A drain given up
+counts only if its file changed during this run: one left mid-turn and
+unchanged since before it (an earlier run's, Codex killed mid-subagent; or
+one Codex still runs in the background, quiet in a long command since
+before a resume) holds nothing, so the root never waits on it for good,
+but its stream isn't closed either, as its turn may still run: at the end
+it is stopped, left open, and said once (a resume streams the rest). One
+that writes again during the run counts from then on. Then all close
+together and the closing line counts them. A drain given up
 (`TurnIdle`) stops every stream, open; a Ctrl-C closes the root and each
 subagent whose turn is over, and stops each one whose turn still runs, left
 open. Either line names the subagents left open, once (the terminal's

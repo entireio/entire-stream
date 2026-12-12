@@ -842,22 +842,40 @@ func TestFollowSubagentTurnRunsAtTheEnd(t *testing.T) {
 	}
 }
 
-// A subagent whose rollout ends mid-turn, left so by an earlier run (Codex
-// killed mid-subagent) and unchanged during this one, holds nothing: once
-// codex exits the session ends, its subagent's stream with it, with no
-// drain. (One written during the run is drained:
-// TestFollowSubagentTurnRunsAtTheEnd.)
-func TestFollowSubagentStaleTurnHoldsNothing(t *testing.T) {
-	t.Parallel()
-	cfg := rolloutConfig(t)
-	cfg.TurnIdle = 2 * time.Second
-	thread := fresh(1)
-	s, _ := spawningRoot(t, cfg, thread)
+// quietMidTurn writes subagent thread's rollout, its turn running, last
+// written an hour before the follow starts: a subagent an earlier run left
+// mid-turn (Codex killed), or one still in a long command, written nothing
+// since. Its path is returned.
+func quietMidTurn(t *testing.T, cfg Config, thread string) string {
+	t.Helper()
 	path := writeChild(t, cfg, thread, childMidTurn(thread))
 	earlier := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(path, earlier, earlier); err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+// mayStillRun is the line said of subagent thread, left mid-turn and quiet
+// since before the follow, at the end.
+func mayStillRun(thread string) string {
+	return "Codex subagent " + thread + ": its saved file ends mid-turn"
+}
+
+// A subagent whose rollout ends mid-turn, unchanged since before this run
+// (an earlier run's, Codex killed mid-subagent), holds nothing: once codex
+// exits the session ends at once, with no drain. Its stream isn't closed
+// mid-turn either (its turn may yet run: TestFollowSubagentQuietTurnOnResume):
+// it is stopped, left open, and said so. (One written during the run is
+// drained: TestFollowSubagentTurnRunsAtTheEnd.)
+func TestFollowSubagentStaleTurnHoldsNothing(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	cfg.TurnIdle = time.Minute
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	s.launched = time.Now()
+	quietMidTurn(t, cfg, thread)
 	f := followOn(t, cfg, s, &fakeStarter{}, true)
 	id := rolloutID + ":agent:" + thread
 	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
@@ -867,8 +885,67 @@ func TestFollowSubagentStaleTurnHoldsNothing(t *testing.T) {
 	}
 	_, root := started(t, f.starter, rolloutID)
 	_, sess := started(t, f.starter, id)
-	if root.log() != callsEnded || sess.log() != callsEnded || f.reports.count("still running") != 0 || f.reports.count("its turn still runs") != 0 {
+	if root.log() != callsEnded || sess.log() != callsStopped || f.reports.count("still running") != 0 || f.reports.count(mayStillRun(thread)) != 1 {
 		t.Fatalf("calls: root %q, subagent %q; reports %q", root.log(), sess.log(), f.reports.all())
+	}
+}
+
+// A resume (no launch time: the follow's start is the line) of a session
+// whose subagent still runs in the background, quiet in a long command
+// since before the resume: when codex exits, the root ends, and the
+// subagent's stream isn't closed while its turn may run (its later writes
+// would never stream): it is stopped, left open, and the line says a resume
+// streams the rest.
+func TestFollowSubagentQuietTurnOnResume(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	quietMidTurn(t, cfg, thread)
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	id := rolloutID + ":agent:" + thread
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	close(f.end)
+	if err := f.awaitDone(t); err != nil {
+		t.Fatal(err)
+	}
+	_, root := started(t, f.starter, rolloutID)
+	_, sess := started(t, f.starter, id)
+	if root.log() != callsEnded || sess.log() != callsStopped {
+		t.Fatalf("calls: root %q, subagent %q; reports %q", root.log(), sess.log(), f.reports.all())
+	}
+	if !slices.ContainsFunc(f.reports.all(), func(r string) bool {
+		return strings.HasPrefix(r, mayStillRun(thread)) && strings.Contains(r, "may still run") && strings.Contains(r, "'entire stream codex -- resume "+rolloutID+"'")
+	}) {
+		t.Fatalf("reports %q", f.reports.all())
+	}
+}
+
+// A subagent quiet since before the follow that writes again during it
+// (its long command over) is live: its turn holds the end, drained as any.
+func TestFollowSubagentQuietTurnWritesAgain(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	path := quietMidTurn(t, cfg, thread)
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	id := rolloutID + ":agent:" + thread
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	sess := told(t, f.starter, id)
+	before := sess.changes()
+	appendFile(t, path, `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}`+"\n")
+	waitFor(t, "the subagent's change", func() bool { return sess.changes() > before })
+	close(f.end)
+	waitFor(t, "the drain", func() bool {
+		return f.reports.count("codex exited while subagent "+thread+"'s turn was still running") == 1
+	})
+	appendFile(t, path, childTurnDone)
+	if err := f.awaitDone(t); err != nil {
+		t.Fatal(err)
+	}
+	if sess.log() != callsEnded || f.reports.count(mayStillRun(thread)) != 0 {
+		t.Fatalf("subagent calls %q; reports %q", sess.log(), f.reports.all())
 	}
 }
 
