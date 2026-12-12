@@ -24,8 +24,10 @@ const (
 	// session streamed from its rollouts. Streams an earlier build recorded
 	// from Codex's app-server, tagged codex-daemon, start again once, and so
 	// do those tagged codex-rollout, recorded before file changes were sent
-	// as files.edited (their later events would otherwise be renumbered).
-	formatRollout = "codex-rollout/2"
+	// as files.edited, and codex-rollout/2, recorded before a session's
+	// subagents were sent as subagent.spawned, one per child (their later
+	// events would otherwise be renumbered).
+	formatRollout = "codex-rollout/3"
 	// lookAgainEvery is how often the follower looks whether the day
 	// changed (a new day's folder is then watched too) and, while a file of
 	// the session or a new rollout couldn't be read, reads it again (a
@@ -83,8 +85,8 @@ const launchSlack = 5 * time.Second
 // task_complete or turn_aborted, then 750 ms quiet; Config.Notice says so),
 // or stops, leaving the stream open, once the session's files didn't grow
 // for Config.TurnIdle. Config.Quit (a Ctrl-C: the user ends the session)
-// ends the wait at once, without the rest of a turn still running. It then ends the session and flushes it within Config.FinalFlush
-// (sessionsource.End), stops it and returns nil; a rollout still undecided then takes the old
+// ends the wait at once, without the rest of a turn still running. It then ends the session, with its subagents, and flushes them within Config.FinalFlush
+// (sessionsource.End), stops them and returns nil; a rollout still undecided then takes the old
 // response_item path and is refused. When ctx ends first, the stream is
 // only stopped: it stays open for a resume.
 func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}) error {
@@ -113,7 +115,9 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 // when a continuation appears. A rollout removed or renamed
 // while followed is reported once and the follow stops (nil). Each step
 // shows once Codex saves it, complete. Stopping never ends the session: the
-// stream stays open for a resume. follow returns an error when the
+// stream stays open for a resume. Once the session streams, the subagents
+// its files spawn (and theirs) stream as its children (subagents.go), from
+// their own rollouts, and end with it. follow returns an error when the
 // session can't be streamed for good (a rollout that doesn't take the item
 // path, one whose first turn passes 64 MiB undecided, a stream that can't
 // start) and when the file watch fails.
@@ -124,15 +128,24 @@ func follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	if cfg.TurnIdle <= 0 {
 		cfg.TurnIdle = defaultTurnIdle
 	}
+	cfg.limits = cfg.limits.withDefaults()
 	watch, err := trigger.NewFileWatch(trigger.Options{})
 	if err != nil {
 		return fmt.Errorf("codex: %w", err)
 	}
 	defer func() { _ = watch.Close() }()
-	f := &rolloutFollower{ctx: ctx, cfg: cfg, starter: sessions, s: s, launched: end != nil, w: watch,
+	// The follow's start, or codex's launch when earlier, to the second (a
+	// file system may keep times to the second): a subagent's file changed
+	// since was written by this run.
+	began := time.Now()
+	if !s.launched.IsZero() && s.launched.Before(began) {
+		began = s.launched
+	}
+	f := &rolloutFollower{ctx: ctx, cfg: cfg, starter: sessions, s: s, launched: end != nil, began: began.Truncate(time.Second), w: watch,
 		folders: map[string]*trigger.Folder{}, decider: transcript.NewCodexItemRolloutDecider(),
-		ignored: map[string]bool{}, pending: map[string]int{}, judged: map[string]bool{}, reported: map[string]bool{}}
-	defer f.stop()
+		ignored: map[string]bool{}, pending: map[string]int{}, judged: map[string]bool{}, reported: map[string]bool{}, threads: &childThreads{},
+		rootDirty: true}
+	defer f.stopAll()
 	defer f.closeChain()
 	if s.rollout.Path != "" {
 		if err := f.take(s.rollout); err != nil {
@@ -163,7 +176,8 @@ type rolloutFollower struct {
 	cfg      Config
 	starter  Starter
 	s        Session
-	launched bool // codex runs: end closes, and other new sessions of the folder are reported
+	launched bool      // codex runs: end closes, and other new sessions of the folder are reported
+	began    time.Time // when the follow (or codex) started, to the second: subagent.live
 	w        *trigger.FileWatch
 	folders  map[string]*trigger.Folder // the day folders watched, by y/m/d
 	today    string                     // the day folder when last looked
@@ -191,14 +205,31 @@ type rolloutFollower struct {
 	reported map[string]bool // messages reported once
 	err      error           // why it can't be streamed for good, once done
 
-	sess sessionsource.Session // nil until started
+	sess     sessionsource.Session // nil until started
+	streamed bool                  // a stream of the session started (it may have stopped since: combine)
+
+	// The session's subagents (subagents.go), once it streams: found from
+	// the spawn records of its files (rootScans, read again once rootDirty)
+	// and of theirs, by thread, in the order found; threads is the set the
+	// watch's matchers read.
+	children     map[string]*child
+	childOrder   []*child
+	childMoves   int  // subagents tracked, located, started or dropped: followChildren tells a change
+	childrenSaid bool // their end was said (endChildren, leaveChildren): never again
+	childFolders int  // day folders watched for subagents (watchForChild), at most foldersPer times the limit
+	rootScans    fileScans
+	rootDirty    bool // a file of the session's may have changed since its last read for spawns
+	threads      *childThreads
+	listings     map[string][]fs.DirEntry // day folders listed in this look at the subagents (followChildren); nil between looks
 
 	// Once codex exited while a turn ran (Codex 0.167 keeps running it in
-	// the background), the follow drains: it goes on until the turn ends.
-	turns     turns
+	// the background), the follow drains: it goes on until the turn ends
+	// (rootScans' turn marks, and its subagents').
 	draining  bool
-	read      int64     // the session's bytes turns read
-	lastWrite time.Time // when turns last found them grown, while draining
+	read      int64        // the session's bytes turns read
+	lastWrite time.Time    // when turns last found them grown, while draining
+	running   turnsRunning // whose turns ran at turnRunning's last look
+	saidKids  []string     // the subagents a Ctrl-C's or a drain's line named, left open: not said again
 }
 
 // loop reacts to the watch's Events (trigger debounces them) until ctx
@@ -223,9 +254,18 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 				return f.err
 			}
 			if f.turnRunning() {
-				// The user ends the session: the rest of the turn Codex runs
+				// The user ends the session: the rest of the turns Codex runs
 				// on isn't streamed (a resume of the session streams it).
-				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of the turn Codex still runs ('entire stream codex -- resume %s' streams the session again, with it)", f.r.ID, f.r.ID)
+				what, plural := f.running.what("the turn")
+				it := "it"
+				if plural {
+					it = "them"
+				}
+				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of %s, which Codex still runs ('entire stream codex -- resume %s' streams the session again, with %s)", f.r.ID, what, f.r.ID, it)
+				if kids := f.running.kidsStopped(); kids != "" {
+					msg += "; " + kids
+				}
+				f.saidKids = f.running.kids
 				f.cfg.report(msg)
 				f.cfg.notice(msg)
 			}
@@ -258,7 +298,12 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 			if f.turnRunning() {
 				settled = nil
 				f.draining, f.lastWrite = true, time.Now() // read was set by turnRunning
-				msg := fmt.Sprintf("Codex session %s: codex exited while a turn was still running, and Codex goes on with it in the background; streaming until the turn ends (Ctrl-C ends the session now, without the rest of the turn)", f.r.ID)
+				what, plural := f.running.what("a turn")
+				was, it, ends := "was", "it", "it ends"
+				if plural {
+					was, it, ends = "were", "them", "they end"
+				}
+				msg := fmt.Sprintf("Codex session %s: codex exited while %s %s still running, and Codex goes on with %s in the background; streaming until %s (Ctrl-C ends the session now, without the rest of %s)", f.r.ID, what, was, it, ends, it)
 				f.cfg.report(msg)
 				f.cfg.notice(msg)
 				continue
@@ -272,7 +317,14 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 				// A new day's folder is watched too, for a new session's
 				// rollout or a continuation; a file that couldn't be read
 				// is read again.
-				f.today, f.rescan = dayFolder(now), true
+				f.today, f.rescan, f.rootDirty = dayFolder(now), true, true
+				if f.fire() {
+					return f.err
+				}
+			} else if f.childrenDue(now) {
+				// A subagent's rollout not found yet is looked for again,
+				// a stream that couldn't start started again, a file not
+				// watched read again.
 				if f.fire() {
 					return f.err
 				}
@@ -284,16 +336,25 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 	}
 }
 
-// turnRunning reports whether a turn of the session is still running
-// (turns), and notes when the session's files last grew. A session not
+// turnRunning reports whether a turn of the session or of one of its
+// subagents is still running (turns), and notes when their files last
+// grew. A session not
 // streaming has none. A file that can't be read is reported once: at the
 // end's settle the session then has none (the follow ends as before),
 // while draining the turn runs on (TurnIdle bounds it).
 func (f *rolloutFollower) turnRunning() bool {
-	if f.chain == nil || f.sess == nil || len(f.chain.files) == 0 {
-		return false
+	var running bool
+	var read int64
+	var err error
+	if f.chain != nil && f.sess != nil && len(f.chain.files) > 0 {
+		running, read, err = f.rootScans.update(f.chain.files, f.chain.open)
 	}
-	running, read, err := f.turns.update(f.chain.files, f.chain.open)
+	// Its subagents' turns and writes count too: the root may wait on one.
+	kids, childRead := f.childTurns()
+	f.running = turnsRunning{root: running || err != nil && f.draining, kids: kids}
+	childRunning := len(kids) > 0
+	running = running || childRunning
+	read += childRead
 	if read != f.read {
 		f.read, f.lastWrite = read, time.Now()
 	}
@@ -303,7 +364,7 @@ func (f *rolloutFollower) turnRunning() bool {
 		return true
 	case err != nil:
 		f.reportOnce(fmt.Sprintf("Codex session %s: can't tell whether a turn still runs (%v); ending the session", f.r.ID, err))
-		return false
+		return childRunning
 	}
 	return running
 }
@@ -327,7 +388,13 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 	case running && quiet >= f.cfg.TurnIdle:
 		// A quiet turn may be a long command, not a dead one: the stream
 		// stops, open, never closed mid-turn.
-		msg := fmt.Sprintf("Codex session %s: its turn wrote nothing for %s after codex exited; stopped streaming and left the stream open ('entire stream codex -- resume %s' resumes it)", f.r.ID, f.cfg.TurnIdle, f.r.ID)
+		what, _ := f.running.what("its turn")
+		streams := "the stream"
+		if len(f.running.kids) > 0 {
+			streams = "the streams"
+		}
+		msg := fmt.Sprintf("Codex session %s: %s wrote nothing for %s after codex exited; stopped streaming and left %s open ('entire stream codex -- resume %s' resumes it)", f.r.ID, what, f.cfg.TurnIdle, streams, f.r.ID)
+		f.saidKids = f.running.kids
 		f.cfg.report(msg)
 		f.cfg.notice(msg)
 		return true
@@ -336,7 +403,8 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 }
 
 // unreadable reports whether a file the follow waits for couldn't be read
-// for now: the session's, a continuation or another new rollout.
+// for now: the session's, a continuation or another new rollout. (A
+// subagent not located or started yet is looked at again too: childrenDue.)
 func (f *rolloutFollower) unreadable() bool {
 	if f.chain == nil {
 		return f.unjudged
@@ -349,14 +417,28 @@ func (f *rolloutFollower) unreadable() bool {
 // it is known, a continuation's change makes the chain be looked at again,
 // as does a folder's (it may have gone, or hold a new file), and a new
 // rollout while codex runs is judged once (another session of the folder,
-// reported). The chain's own files are read at every reaction.
+// reported). A followed subagent's file is its subagent's change only,
+// never judged as another session (a dropped one's is judged as any new
+// rollout: a subagent's is never taken for another session). The chain's own files are read at every reaction.
 func (f *rolloutFollower) note(ev trigger.Event) {
 	if f.chain == nil {
 		return
 	}
+	if ev.Folder != nil && ev.Name != "" {
+		if c := f.children[firstFileID(ev.Name)]; c != nil && !c.dropped {
+			if c.r.Path == "" || filepath.Join(ev.Folder.Dir(), ev.Name) == c.r.Path {
+				c.dirty = true
+			}
+			return
+		}
+	}
+	f.rootDirty = true // a subagent's change alone doesn't read the session's files for spawns
 	switch {
 	case ev.Folder == nil || ev.Name == "":
 		f.rescan = true
+		for _, c := range f.childOrder {
+			c.dirty = true
+		}
 	case continuation(ev.Name, f.r.ID) != "":
 		f.rescan = true
 	case f.launched && ev.Name != f.name && firstFileID(ev.Name) != "":
@@ -398,11 +480,17 @@ func (f *rolloutFollower) fire() (done bool) {
 		}
 	}
 	if f.sess != nil {
-		return f.copyChain()
+		if f.copyChain() {
+			return true
+		}
+		f.followChildren(false)
+		return false
 	}
 	started, done := f.start()
 	if started {
 		f.sess.Changed()
+	} else if !done {
+		f.followChildren(false) // once it streamed, its subagents stream on while it can't
 	}
 	return done
 }
@@ -462,26 +550,32 @@ func (f *rolloutFollower) closeChain() {
 // Codex creates it, its nearest existing ancestor (trigger), for the files
 // that matter now (match).
 func (f *rolloutFollower) watch(day string) error {
+	if f.cfg.limits.failWatch != nil {
+		if err := f.cfg.limits.failWatch(day); err != nil {
+			return fmt.Errorf("codex: watch Codex's sessions folder %s: %w", day, err)
+		}
+	}
 	folder := f.folders[day]
 	if folder == nil {
 		folder = &trigger.Folder{Home: f.cfg.CodexHome, Path: append([]string{rolloutsFolder}, strings.Split(day, "/")...)}
-		f.folders[day] = folder
 	}
 	if err := f.w.Watch(folder, f.match(day)); err != nil {
 		return fmt.Errorf("codex: watch Codex's sessions folder %s: %w", day, err)
 	}
+	f.folders[day] = folder // only once watched: one that failed is watched again when asked
 	return nil
 }
 
 // match is which files of day folder day make Events: before the session's
 // rollout is known, a new first file; then the session's files, its
-// continuations, and, while codex runs, another new first file. It reads
+// continuations, its subagents' first files (threads, read under its
+// lock), and, while codex runs, another new first file. Otherwise it reads
 // only what doesn't change once taken (the watch calls it from its own
 // goroutine).
 func (f *rolloutFollower) match(day string) func(string) bool {
-	id, first, launched, before := f.r.ID, f.name, f.launched, f.s.before
+	id, first, launched, before, threads := f.r.ID, f.name, f.launched, f.s.before, f.threads
 	return func(name string) bool {
-		if id != "" && (name == first || continuation(name, id) != "") {
+		if id != "" && (name == first || continuation(name, id) != "" || threads.has(name)) {
 			return true
 		}
 		return (id == "" || launched) && firstFileID(name) != "" && !before[day+"/"+name]
@@ -742,7 +836,7 @@ func (f *rolloutFollower) gone(path string) bool {
 // Were they different, the client would start a new stream from seq 1.
 func (f *rolloutFollower) combine() (done bool) {
 	streaming := f.sess != nil
-	f.stop()
+	f.stopRoot() // its subagents stream on
 	if err := f.chain.combine(); err != nil {
 		f.err = err
 		return true
@@ -861,20 +955,22 @@ func (f *rolloutFollower) startStream() (started, done bool) {
 		SessionID:  f.r.ID,
 		Agent:      AgentName,
 		CWD:        f.cfg.Repo,
-		NewAdapter: func() sessionsource.Adapter { return transcript.NewCodexRolloutAdapter() },
+		NewAdapter: sessionAdapter,
 		// The first file itself, or the session's files in order (its
 		// redacted log) once Codex saved a resumed turn to another.
 		Open:      open,
 		FormatTag: formatRollout,
 		Edits:     editNaming(f.cfg.Repo, f.r.CWD),
+		Subagents: subagentNaming(f.r.ID),
 	}
 	sess, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
 		f.err = fmt.Errorf("cannot start its stream: %w", err)
 		return false, true
 	}
-	f.sess = sess
+	f.sess, f.streamed = sess, true
 	f.cfg.report("Streaming Codex session " + f.r.ID)
+	f.followChildren(false) // the subagents its files spawned already
 	return true, false
 }
 
@@ -890,23 +986,40 @@ func (f *rolloutFollower) decide() (item, decided bool, err error) {
 		return false, false, err
 	}
 	defer file.Close()
+	item, decided, err = feedDecider(f.decider, file, &f.fed)
+	switch {
+	case errors.Is(err, errTooLargeToDecide):
+		return false, false, fmt.Errorf("%w (over %d MiB)", err, maxDecide>>20)
+	case err != nil:
+		return false, false, fmt.Errorf("read %s: %w", f.r.Path, err)
+	}
+	return item, decided, nil
+}
+
+// feedDecider feeds d file's bytes from *fed on, counting them in *fed,
+// until it decides whether the rollout takes the item path or the file's
+// end; past maxDecide in all, undecided, it returns errTooLargeToDecide.
+func feedDecider(d *transcript.CodexItemRolloutDecider, file *os.File, fed *int64) (item, decided bool, err error) {
+	if st, err := file.Stat(); err == nil && st.Size() <= *fed {
+		return false, false, nil // nothing new
+	}
 	buf := make([]byte, 256<<10)
 	for {
-		n, rerr := file.ReadAt(buf, f.fed)
+		n, rerr := file.ReadAt(buf, *fed)
 		if n > 0 {
-			f.fed += int64(n)
-			if item, decided = f.decider.Feed(buf[:n]); decided {
+			*fed += int64(n)
+			if item, decided = d.Feed(buf[:n]); decided {
 				return item, true, nil
 			}
 		}
-		if f.fed > maxDecide {
-			return false, false, fmt.Errorf("%w (over %d MiB)", errTooLargeToDecide, maxDecide>>20)
+		if *fed > maxDecide {
+			return false, false, errTooLargeToDecide
 		}
 		if errors.Is(rerr, io.EOF) {
 			return false, false, nil
 		}
 		if rerr != nil {
-			return false, false, fmt.Errorf("read %s: %w", f.r.Path, rerr)
+			return false, false, rerr //nolint:wrapcheck // the callers say what was read
 		}
 	}
 }
@@ -924,26 +1037,47 @@ func (f *rolloutFollower) finish() {
 		f.cfg.report("Codex saved no new session in " + printable(f.s.Dir) + " (it saves one at the first prompt); nothing was streamed.")
 		return
 	case f.sess == nil && f.unread:
-		f.cfg.report(fmt.Sprintf("Codex session %s: its saved file couldn't be read; nothing was streamed.", f.r.ID))
+		what := "nothing was streamed"
+		if f.streamed {
+			what = "its stream stopped and stays open"
+		}
+		f.cfg.report(fmt.Sprintf("Codex session %s: its saved file couldn't be read; %s.", f.r.ID, what))
+		f.leaveChildren()
 		return
 	case f.sess == nil:
 		if item, decided := f.decider.Flush(); !f.item && (!decided || !item) {
 			f.err = errOldFormat
+			f.leaveChildren()
 			return
 		}
 		if _, done := f.startStream(); done || f.sess == nil {
+			f.leaveChildren()
 			return
 		}
 	}
 	what := "Codex session " + f.r.ID
-	sessionsource.End(f.ctx, f.cfg.FinalFlush, f.cfg.report, what, []sessionsource.Named{{Name: what, Session: f.sess}})
+	named := append([]sessionsource.Named{{Name: what, Session: f.sess}}, f.endChildren()...)
+	sessionsource.End(f.ctx, f.cfg.FinalFlush, f.cfg.report, what, named)
 	f.cfg.report(what + " ended")
 }
 
-// stop stops the stream if it started, leaving it open.
-func (f *rolloutFollower) stop() {
+// stopRoot stops the session's own stream if it started, leaving it open;
+// its subagents' stream on.
+func (f *rolloutFollower) stopRoot() {
 	if f.sess != nil {
 		f.sess.Stop()
 		f.sess = nil
 	}
+}
+
+// stopAll stops the session's stream and its subagents', leaving them open.
+// A follow over before its end (its file gone, its log torn, the watch
+// failed, a drain given up) says so of each subagent (leaveChildren); a
+// cancelled one (the command interrupted) says nothing.
+func (f *rolloutFollower) stopAll() {
+	if f.ctx.Err() == nil {
+		f.leaveChildren()
+	}
+	f.stopRoot()
+	f.stopChildren()
 }

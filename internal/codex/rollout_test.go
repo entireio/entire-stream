@@ -100,7 +100,13 @@ func TestLocateRolloutRefuses(t *testing.T) {
 			// The real rollout shape: lower case.
 			writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, `"source":{"subagent":{"thread_spawn":{"parent_thread_id":"01a17007-0000-7000-8000-0000000000b2","depth":1}}}`))
 			return rolloutID
-		}, ErrSubagent, nil},
+		}, ErrSubagent, []string{rolloutID + " is a Codex subagent, which streams with its parent session 01a17007-0000-7000-8000-0000000000b2: entire stream codex:01a17007-0000-7000-8000-0000000000b2"}},
+		{"nested subagent", func(t *testing.T, cfg Config) string {
+			// Its session_id names the root (Codex 0.176): the hint names it,
+			// not the subagent that spawned it.
+			writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, `"session_id":"01a17007-0000-7000-8000-0000000000c3","source":{"subagent":{"thread_spawn":{"parent_thread_id":"01a17007-0000-7000-8000-0000000000b2","depth":2}}}`))
+			return rolloutID
+		}, ErrSubagent, []string{rolloutID + " is a Codex subagent, which streams with its root session 01a17007-0000-7000-8000-0000000000c3: entire stream codex:01a17007-0000-7000-8000-0000000000c3"}},
 		{"archived", func(t *testing.T, cfg Config) string {
 			dir := filepath.Join(cfg.CodexHome, "archived_sessions")
 			if err := os.MkdirAll(dir, 0o700); err != nil {

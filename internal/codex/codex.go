@@ -11,6 +11,7 @@
 package codex
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -59,6 +60,37 @@ type Config struct {
 	// one this run launched) whose folder is dir, for telling a new session
 	// apart; an error means it couldn't tell. Nil checks nothing.
 	OtherCodex func(dir string) ([]int, error)
+
+	// limits are the follow's bounds on its subagents and its test hooks;
+	// follow fills each zero field with its default.
+	limits limits
+}
+
+// limits bound how a follow follows its subagents; tests change them.
+type limits struct {
+	// children bounds the subagents a session streams in a run (not
+	// dropped; finished ones count until the root ends), and through it
+	// those tracked and the day folders watched for them (trackedPer,
+	// foldersPer); zero means maxSubagents.
+	children int
+	// minRetry and maxRetry bound a subagent's wait between looks while
+	// its rollout isn't found or its stream can't start (child.later);
+	// zero means the defaults, 1 s and 30 s.
+	minRetry, maxRetry time.Duration
+	// failWatch, when set, fails the watch of a day folder (y/m/d) it
+	// returns an error for (tests).
+	failWatch func(day string) error
+	// opened, when set, is told the name of each subagent's file the
+	// follower opens for its own reads (tests).
+	opened func(name string)
+}
+
+// withDefaults is l, each zero field its default.
+func (l limits) withDefaults() limits {
+	l.children = cmp.Or(l.children, maxSubagents)
+	l.minRetry = cmp.Or(l.minRetry, minRetry)
+	l.maxRetry = cmp.Or(l.maxRetry, maxRetry)
+	return l
 }
 
 func (cfg Config) report(s string) {

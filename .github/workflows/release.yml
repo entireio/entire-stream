@@ -23,7 +23,7 @@ jobs:
 
       # Go and goreleaser at the versions pinned in mise.toml, the same ones
       # `mise run release:check` uses locally.
-      - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
 
       - name: Unit tests
         run: mise run test:ci

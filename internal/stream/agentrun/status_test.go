@@ -218,3 +218,71 @@ func TestStatusKeepRefusals(t *testing.T) {
 		}
 	}
 }
+
+// saveState writes session id's stream state in repo, as livestream saves
+// it (its file name escaped the same way).
+func saveState(t *testing.T, repo, id, stream string, seq, ack int, closed bool) {
+	t.Helper()
+	dir := filepath.Join(repo, StreamsDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := strings.ReplaceAll(id, ":", "%3A") + ".json"
+	state := fmt.Sprintf(`{"sessionId":%q,"streamId":%q,"lastSeq":%d,"lastAck":%d,"format":"f","closed":%t}`, id, stream, seq, ack, closed)
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Stream IDs the summary tests save: the run's, and an earlier one.
+const (
+	earlierStream = "01M6RDTW2WN493HWHRB3QPXHW4"
+	thisStream    = "01M6RDTW2WN493HWHRB3QPXHW5"
+)
+
+// A root session closed with a subagent left open (its turn running at a
+// Ctrl-C) and another never found: the terminal shows the subagent's
+// stream open and the other's refusal, then, last, the root's closing
+// line, its count the subagent's included.
+func TestSummaryClosesTheRootBesideAnOpenSubagent(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	var term bytes.Buffer
+	s := NewStatus(&term, "Codex", "codex", "Not streaming Codex session")
+	s.KeepRefusals()
+	if err := s.toLog(filepath.Join(t.TempDir(), "codex.log")); err != nil {
+		t.Fatal(err)
+	}
+	s.baseline(repo)
+	saveState(t, repo, "r1", thisStream, 5, 5, true)
+	saveState(t, repo, "r1:agent:c1", thisStream, 1, 1, false)
+	s.Line("Not streaming Codex session r1's subagent c2: its saved file was never found.")
+	s.Summary([]string{"r1", "r1:agent:c1"}, repo)
+	lines := strings.Split(strings.TrimSuffix(term.String(), "\n"), "\n")
+	last := lines[len(lines)-1]
+	if !strings.Contains(term.String(), "session r1:agent:c1: open (the next run resumes it), 1 event acked\n") ||
+		!strings.Contains(term.String(), "Not streaming Codex session r1's subagent c2") ||
+		!strings.HasPrefix(last, "streamed codex:r1: 6 events (including 1 subagent's) delivered in ") || !strings.HasSuffix(last, "; the stream is closed") {
+		t.Fatalf("terminal:\n%s", term.String())
+	}
+}
+
+// A session closed before, streamed again on a new stream (a resumed
+// subagent already closed): its closing line says how many of the events
+// were sent again, the earlier stream's session.close not among them (the
+// new stream's event at its seq is a new one).
+func TestSummaryCountsResentEvents(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	var term bytes.Buffer
+	s := NewStatus(&term, "Codex", "codex", "")
+	saveState(t, repo, "r1", earlierStream, 4, 4, true)
+	saveState(t, repo, "r1:agent:c1", earlierStream, 3, 3, true)
+	s.baseline(repo)
+	saveState(t, repo, "r1", earlierStream, 4, 4, true) // not streamed again
+	saveState(t, repo, "r1:agent:c1", thisStream, 3, 3, true)
+	s.Summary([]string{"r1", "r1:agent:c1"}, repo)
+	if !strings.HasPrefix(term.String(), "streamed codex:r1: 3 events (including 1 subagent's and 2 resent) delivered in ") {
+		t.Fatalf("terminal:\n%s", term.String())
+	}
+}

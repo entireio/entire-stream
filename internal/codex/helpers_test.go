@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"runtime"
 	"slices"
@@ -30,8 +31,11 @@ const liveTUI = `"source":"vscode","originator":"codex-tui"`
 
 // fresh is a UUIDv7 session ID made now (as Codex makes a new session's),
 // set apart by n.
-func fresh(n int) string {
-	ms := time.Now().UnixMilli()
+func fresh(n int) string { return idAt(time.Now(), n) }
+
+// idAt is a UUIDv7 session ID made at time at, set apart by n.
+func idAt(at time.Time, n int) string {
+	ms := at.UnixMilli()
 	return fmt.Sprintf("%08x-%04x-7000-8000-%012x", ms>>16, ms&0xffff, n)
 }
 
@@ -112,7 +116,10 @@ func (s *fakeSession) changes() int {
 
 // fakeStarter records every Start.
 type fakeStarter struct {
-	hang     chan struct{} // given to every session's Flush
+	hang chan struct{} // given to every session's Flush
+	// fail, when set, is called first: a non-nil result fails the Start,
+	// which is then not recorded.
+	fail     func(t sessionsource.Transcript) error
 	mu       sync.Mutex
 	starts   []sessionsource.Transcript
 	sessions []*fakeSession
@@ -121,6 +128,11 @@ type fakeStarter struct {
 func (f *fakeStarter) Start(_ context.Context, t sessionsource.Transcript) (sessionsource.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail != nil {
+		if err := f.fail(t); err != nil {
+			return nil, err
+		}
+	}
 	s := &fakeSession{hang: f.hang}
 	f.starts = append(f.starts, t)
 	f.sessions = append(f.sessions, s)
@@ -137,6 +149,20 @@ func (f *fakeStarter) first() (sessionsource.Transcript, *fakeSession) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.starts[0], f.sessions[0]
+}
+
+// of is every Start of session id, in order.
+func (f *fakeStarter) of(id string) ([]sessionsource.Transcript, []*fakeSession) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var ts []sessionsource.Transcript
+	var ss []*fakeSession
+	for i, t := range f.starts {
+		if t.SessionID == id {
+			ts, ss = append(ts, t), append(ss, f.sessions[i])
+		}
+	}
+	return ts, ss
 }
 
 // last is the transcript and session of the last Start: the stream as it
@@ -162,6 +188,13 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// locateChild is locateChildIn, listing Codex's day folders.
+func locateChild(cfg Config, thread string, spawned time.Time, launcher string) (Rollout, error) {
+	return locateChildIn(cfg, thread, spawned, launcher, func(day string) ([]fs.DirEntry, error) {
+		return readDayFolder(cfg.CodexHome, day)
+	})
 }
 
 // skipUnreadable skips a test that makes a file unreadable with its mode

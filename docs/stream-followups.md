@@ -311,9 +311,9 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 Missing features, gaps for less common options, and robustness.
 
 - **22. Subagents of subagents.** _(Subagents)_ What: link a Claude subagent's own launches
-    (`subagent.spawned` on the child's stream). Why: for Claude and Codex
-    only root sessions get `Transcript.Subagents` (OpenCode's subagents get
-    the naming too), so a Claude subagent that launches another one streams
+    (`subagent.spawned` on the child's stream). Why: for Claude only root
+    sessions get `Transcript.Subagents` (OpenCode's and Codex's subagents
+    get the naming too), so a Claude subagent that launches another one streams
     it, but its card isn't linked. And the CLI's exported Claude adapter
     sets `agent.id` only from `toolUseResult.agentId`, which Claude Code
     2.1.311+ no longer writes in subagent transcripts (the CLI reads the
@@ -837,25 +837,6 @@ Missing features, gaps for less common options, and robustness.
     (`Expect`, `discover`), `internal/stream/codex` (`otherCodex`); better, a session
     ID option or the TUI's PID in `session_meta` if Codex adds one.
 
-- **87. Codex subagents.** _(Codex)_ What: stream a Codex session's subagents as
-    linked child sessions. Why: out of scope for the first version: their
-    rollouts are skipped by discovery and `list`, and a spawn shows as a
-    tool call without a linked child. And a `thread_spawn` child's rollout
-    takes the CLI's response_item path, which
-    `transcript.NewCodexRolloutAdapter` doesn't implement, so
-    `internal/codex` refuses such rollouts. Where: first a CLI PR (an
-    exported live adapter for the response_item path whose folded output
-    equals `Convert`'s for the same bytes), then `codex`, pinning that CLI:
-    a child is named by a tracked rollout's spawn records (`agent.id`, the
-    child's thread ID; the item path gives two tool calls per spawn, so the
-    naming keeps one launch per child), its rollout found as the CLI finds
-    it (`rollout-*-<id>.jsonl` in the day folders, verified by
-    `session_meta.payload.id`; copied, not imported) and looked for again
-    while not yet written; the refusal of subagent rollouts stays for root
-    discovery only; a child ends with its root, with the same 5 s settle.
-    Before that, one manual Codex run with `spawn_agent` for a committed
-    parent and child fixture.
-
 - **88. Codex's resumed-session logs are never cleaned up.** _(Codex)_ What: remove
     old logs from `.entire/tmp/codex/`. Why: a session saved in more than
     one file (Codex 0.156's continuations; 0.166 appends to one file, which
@@ -891,7 +872,7 @@ Missing features, gaps for less common options, and robustness.
     session, `resume <id>` and `attach` MATCHed; `/quit` mid-turn left the
     turn running in the daemon, which the stream then closed early on
     (26 of 29 messages), so a turn running at exit is now drained
-    (`turnState`). Left: a session started
+    (`lineScan`). Left: a session started
     before midnight and first prompted after; `/new` (0.166 asks where the
     new conversation should run first) creating a new first file; a session
     resumed with a continuation file under `entire stream codex`; and the
@@ -932,10 +913,11 @@ Missing features, gaps for less common options, and robustness.
 - **94. Streams recorded from the app-server restart once.** _(Codex)_ What: nothing
     to do unless it matters to someone. Why: a stream recorded by the
     earlier, app-server-based `entire stream codex` (format tag
-    `codex-daemon`) is not resumed by the rollout path (`codex-rollout/2`),
+    `codex-daemon`) is not resumed by the rollout path (`codex-rollout/3`),
     whose events differ: its next run starts a new stream that sends the
     whole transcript. So does one recorded from the rollouts before file
-    changes were sent as `files.edited` (`codex-rollout`). Where: `codex` (`formatRollout`).
+    changes were sent as `files.edited` (`codex-rollout`), or before
+    subagents were sent as `subagent.spawned` (`codex-rollout/2`). Where: `codex` (`formatRollout`).
 
 - **101. Verify a streaming reply against real OpenCode.** _(OpenCode)_ What:
     run `entire stream opencode` (1.18 and 2.2) with a working model and
@@ -1008,8 +990,10 @@ Missing features, gaps for less common options, and robustness.
     shows root sessions only and reads only the root's stream state and
     log, so a root whose subagent still has events to send, or whose
     subagent's last export failed (`<child>.export-failed`), shows as all
-    sent. Where: `internal/stream/list.go` and each agent's `List`
-    (`opencode.List`: the child folder).
+    sent. Codex's `list` likewise reads only the root's stream state.
+    Where: `internal/stream/list.go` and each agent's `List`
+    (`opencode.List`: the child folder; `codex.List`: the subagents'
+    stream states, `<root>:agent:<thread>`).
 
 - **121. A nested subagent's failed first export isn't retried after its
     launcher's last export.** _(OpenCode)_ What: retry a subagent whose
@@ -1045,12 +1029,106 @@ Missing features, gaps for less common options, and robustness.
     lets a user do this (tests never run real OpenCode). Where: `opencode`
     (`follow.go`, `look` and `due`; `cli.go`'s session list).
 
+- **161. A resumed Codex subagent's continuation isn't followed.**
+    _(Codex)_ What: follow a Codex subagent's continuation files
+    (`rollout-…-<thread>_<window id>.jsonl`, which Codex saves when a
+    subagent is resumed), as the root's are, through a redacted log of its
+    files' lines. Why: only a subagent's first file is located and
+    streamed, so the turns Codex saves to a resumed subagent's
+    continuation are missing from its stream, which ends with the root as
+    if complete.
+    The same holds when a resumed root re-activates a subagent of an
+    earlier run (the resumed root sends it a message): its
+    spawn record is old, its first file is found and streamed again from
+    its stream's last ack, but its new turns, saved to a continuation,
+    are not. Where: `codex` (`subagents.go`: `locateChildIn`, `startChild`;
+    a `rolloutChain` per subagent, as `rollout_follow.go` keeps the
+    root's), with a contract test that resumes a subagent, and one that
+    resumes a root whose subagent is then messaged again, to see where
+    Codex saves their next turns.
+
+- **162. A Codex subagent stopped by the item-path guard is left open.**
+    _(Codex)_ What: close a subagent's stream without reading on, when its
+    rollout turns out to take the item path after its stream started.
+    Why: a subagent streams with the response_item adapter from its
+    start, before its first turn decides its path, so what was sent before
+    the decision used that adapter; the guard (`itemPath`) then stops the
+    stream so nothing more is, which leaves it open: the viewer shows it
+    live with nothing following it. Closing it needs a way to end a
+    `sessionsource.Session` without reading on (`Ended` and `Flush` send
+    what the transcript has first, through the wrong adapter). Where: `sessionsource` (an end
+    that sends only `session.close`), then `codex` (`subagents.go`,
+    `itemPath`); or, better, an item-path adapter for subagents once a
+    Codex writes them so.
+
+- **163. The Codex root follower's read-failure lines alternate.**
+    _(Codex)_ What: say "can't read its saved file for now" and "its saved
+    files can be read again" once each per failure. Why: while the rescan
+    for continuations fails to read (a day folder unreadable, say) but the
+    session's files sync, each tick's rescan reports the failure
+    (`readError` sets `unread`) and the next sync clears it
+    (`copyChain` and `startStream` report it readable again), so the two
+    lines alternate every second in the log. On `main` too, before
+    subagents. Where: `codex` (`rollout_follow.go`: `fire`'s rescan, a
+    separate flag for the rescan's failure from the files' own).
+
+- **166. A Codex subagent's file rewritten in place mid-read is read on.**
+    _(Codex, sessionsource)_ What: check a subagent's `session_meta`
+    before every read, not only at each open. Why: every open its stream
+    makes checks it (`openChild`), and a rewrite seen at the file's end
+    (`checkTail`) starts a new stream, whose open fails, so the stream
+    stops; but a file truncated and rewritten in place, longer, while the
+    stream is mid-read (a backlog larger than a batch, a send in flight)
+    is read on from the stream's offset through the handle it holds, with
+    no open, until the follower's own check (`reverified`, at the file's
+    next change) stops it. Codex only appends, so this takes a rewrite
+    no Codex makes. Where: `sessionsource` (a `Transcript` hook run
+    before each read of a held file, or `checkTail` at every read as
+    `RewritesInPlace` does, without its replay), then `codex`
+    (`subagents.go`, `startChild`).
+
+- **167. A subagent never streamed still gets its launcher's card.**
+    _(Codex, Claude, OpenCode, sessionsource)_ What: send no
+    `subagent.spawned`, or one marked not streamed, for a subagent the
+    follower won't stream. Why: the CLI's adapter makes the cards from the
+    launcher's transcript (the spawn call), before and apart from what the
+    follower decides, so a Codex subagent refused for its parent, written
+    only after codex exited, or named by a fork's copied spawn records
+    gets a card whose `childSessionId` never has a stream; the viewer
+    links to a session that never exists. The same holds for Claude and
+    OpenCode subagents (120 is OpenCode's refusals). Where:
+    `sessionsource` (a `SubagentNaming` hook the follower answers, to
+    withhold or mark a card for a child it won't stream, the card held
+    until it decides), then `codex` (`subagents.go`), `claude` and
+    `opencode`; or entire-api and the viewer, showing a card whose child
+    never streamed as "not streamed".
+
+- **168. A resume streams a Codex subagent closed before again in full.**
+    _(Codex)_ What: skip a subagent whose stream is already closed on the
+    server when a resumed root finds it again. Why: on a resume the spawn
+    records are read from line 1, so every subagent of the earlier runs is
+    tracked and started again; a closed stream isn't resumed
+    (`livestream` starts a new one from seq 1), so its events are sent
+    again in full and it is closed again. The stored result is right, but
+    the viewer shows the subagent live again for a moment, and the
+    closing line counts its events as delivered (as "N resent": the
+    closed stream's events but its `session.close`; a new stream started
+    for another reason, a format change or a transcript rewritten, says
+    none resent, as its events aren't the earlier stream's). Where: `codex` (`subagents.go`, `startChild`: ask the stream
+    state, through `Config`, whether the child's stream is closed, and
+    leave it unstarted, said once, unless its file grew since), with
+    `livestream` telling a closed saved stream (`ReadSaved` has it).
+
 ## Low
 
 Edge cases, checks and tidying.
 
-- **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins the
-    nightly tag `v0.13.7-nightly.202612040616.f95c480b1`, the first with
+- **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins
+    entireio/cli#3343's merge on `main`
+    (`transcript.NewCodexResponseRolloutAdapter`, for Codex's subagents),
+    after the nightly `v0.13.8-nightly.202612110619.1cbf12a83`, which
+    includes
+    `v0.13.7-nightly.202612040616.f95c480b1`, the first with
     entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi
     and Codex adapters; it includes #2953, the Codex rollout adapter and
     `CodexItemRolloutDecider`, #2904, the Pi adapter, and #2858, #2859 and
@@ -1428,3 +1506,27 @@ Edge cases, checks and tidying.
     own, with its own cap). Where: entire-api's ingest count, else
     `opencode` (the log's lines: a growing message's parts apart); see 3
     and 102.
+
+- **164. A Codex spawn's task isn't shown.** _(Codex)_ What: send the
+    spawn's task (its `message` argument) as `subagent.spawned`'s `task`.
+    Why: in the rollouts of Codex's own model provider the `message` is
+    encrypted, and a plain string can't be told from an encrypted one by
+    its shape, so `describeSpawn` sends an empty task rather than risk
+    showing ciphertext; the card shows the task name only. Where: `codex`
+    (`subagents.go`, `describeSpawn`), once the encrypted form is known
+    (a marker or a field beside it), or the task read from the subagent's
+    own first user message.
+
+- **165. Old day folders are watched for a late-resumed session's
+    subagents.** _(Codex)_ What: nothing, unless it costs. Why: a
+    subagent's day folders come from its thread ID's time, so a session
+    resumed weeks after a subagent ran watches that subagent's old day
+    folders (three a subagent: its day and the days either side, fewer
+    as they share days) for as long as it streams; with kqueue each
+    watched folder holds a descriptor per entry. Bounded: at most 768
+    day folders are watched for subagents in a run (`foldersPer` times
+    the limit, refused subagents' included, as a watch is never
+    released), past which a subagent's file is read every second
+    instead. Harmless so far. Where: `codex` (`subagents.go`,
+    `childDays` and `watchChild`: stop watching a located subagent's
+    other day folder, or a finished subagent's).

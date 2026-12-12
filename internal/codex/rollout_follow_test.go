@@ -247,7 +247,7 @@ func TestFollowRolloutDecidesOnWhatIsNew(t *testing.T) {
 	f := &rolloutFollower{ctx: t.Context(), cfg: cfg, starter: st, r: r,
 		dir: filepath.Dir(path), day: "2030/01/02", name: filepath.Base(path), chain: chain,
 		decider: transcript.NewCodexItemRolloutDecider(), pending: map[string]int{}, judged: map[string]bool{}, reported: map[string]bool{}}
-	t.Cleanup(f.stop)
+	t.Cleanup(f.stopAll)
 	write := trigger.Event{Folder: &trigger.Folder{Home: cfg.CodexHome, Path: []string{"sessions", "2030", "01", "02"}}, Name: filepath.Base(path)}
 	for range 100 {
 		f.note(write)
@@ -429,7 +429,10 @@ func TestFollowRolloutFollowsAContinuation(t *testing.T) {
 	today := dayFolder(time.Now())
 	path := writeRollout(t, f.cfg, today, continuationName("2030-01-03T09-00-00", windowID), resumed)
 	want := metaLine("", "") + rolloutTurns + resumed
-	waitFor(t, "the continuation streamed", func() bool { return f.starter.count() == 2 && string(f.streamed(t)) == want })
+	waitFor(t, "the continuation streamed", func() bool {
+		_, last := f.starter.last()
+		return f.starter.count() == 2 && string(f.streamed(t)) == want && last.changes() > 0 // told after it starts
+	})
 	if f.reports.count("following its continuation") != 1 {
 		t.Fatalf("reports %q", f.reports.all())
 	}

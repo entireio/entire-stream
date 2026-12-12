@@ -28,7 +28,8 @@ streams.
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's
   transcript), `internal/codex` (agent: finds and follows a Codex
-  session's saved rollout files), `internal/opencode` (agent: finds an
+  session's saved rollout files, and its subagents' rollouts as child
+  sessions, through the CLI's response_item adapter), `internal/opencode` (agent: finds an
   OpenCode session and follows it through `opencode`'s exports into a
   redacted session log), `internal/sessionsource`
   (transcript), `internal/trigger` (when to look again: debounced file
@@ -71,7 +72,8 @@ stream state and the tests the spec lists are in scope.
   `livestream` don't change (an agent fills `sessionsource`'s generic hooks,
   `Transcript.Subagents` and `Transcript.Edits`; `Edits` and
   `sessionsource/6` were the one change for `files.edited`, and
-  `EditNaming.ToolPaths` the one for Codex's file changes; OpenCode's
+  `EditNaming.ToolPaths` the one for Codex's file changes, and
+  `SubagentNaming.OnePerChild` the one for Codex's subagents; OpenCode's
   `files.edited` needed none). The earlier ACP
   prototype is in git history (up to `ef1e35c`) to
   copy from, never to restore as a dependency.

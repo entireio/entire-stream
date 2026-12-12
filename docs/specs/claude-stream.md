@@ -171,6 +171,7 @@ type Transcript struct {
 type SubagentNaming struct {
 	ChildSessionID func(agentID string) string                            // the child stream's session ID; "" skips it
 	Describe       func(toolName string, input json.RawMessage) (name, task string) // once per tool_use block, when first seen
+	OnePerChild    bool // one subagent.spawned per child, for the first call naming it (Codex)
 }
 
 // The agent-specific part of files.edited. sessionsource finds edits itself:
@@ -398,6 +399,16 @@ content. `sessionsource` knows no tool names or input fields:
   more. The state is the last 1024 tool calls by ID, rebuilt from line 1 by
   `ResetTo`, and a reset that lands between a line's `records` event and its
   spawns resumes exactly there.
+- With `Subagents.OnePerChild`, at most one per child as well: the first
+  tool call whose result names the child sends it, and later calls naming
+  the same child send nothing, so its card stays on the launch. Codex sets
+  it: it names a child again in each call that interacts with it. The
+  children are remembered like the calls (the last 1024, rebuilt from line
+  1 by `ResetTo`), so a replay sends the same events. Unset (Claude,
+  OpenCode), every call naming a child sends one and the server keeps the
+  last, so a resumed or reused child's card moves to its later call.
+  `sessionsource.Format` doesn't change (an agent's events change only when
+  it sets it; Codex's rollout tag went to `codex-rollout/3`).
 
 ### `files.edited`
 
@@ -1066,19 +1077,27 @@ streaming (best effort). Earlier builds' per-run logs
 alone: delete them by hand. After `claude` exits
 the command
 writes a summary to the log: each session streamed in this run, closed or
-open with its acked events (from the stream state). The terminal gets, per
-session that went well (its subagents counted in it), a closing line with
-what this run delivered (events acked since the run started, or all of a
-stream it started) and how long it streamed: `streamed claude:<id>: N events
-delivered in 5m12s; the stream is closed`, or `stopped streaming
-claude:<id>: N events delivered in 16s` (a stream left open); no session streamed prints none. Then the problems: the lines
+open with its acked events (from the stream state). The terminal gets the
+problems: the lines
 that mean streaming stopped (a stream stopped by the server, a login
 refused, a session that couldn't start, the watch failing), a session
-left unstreamed (Codex rollouts that couldn't be told apart, or another new
-Codex session in the launch folder), a session whose
+left unstreamed (Codex rollouts that couldn't be told apart, another new
+Codex session in the launch folder, a subagent never streamed), a session
+(a subagent's too) whose
 delivery is unknown, left open (the agent's exit should have closed it) or
 with events not acked, and a log that couldn't be written; then
-`details: <log>`. An error that stops the command is printed as it is.
+`details: <log>`. Last, per root session whose own stream went well
+(whatever its subagents' did), a closing line with
+what this run delivered (events acked since the run started, or all of a
+stream it started; its subagents' counted in it) and how long it streamed:
+`streamed claude:<id>: N events (including 2 subagents') delivered in
+5m12s; the stream is closed`, or `stopped streaming claude:<id>: N events
+delivered in 16s` (a stream left open). A session closed before and
+streamed again on a new stream (which a closed one gets, from seq 1) has
+its events counted as `N resent` too: those the closed stream had sent,
+but its `session.close`. A new stream started for another reason (a
+format change, a transcript rewritten) reads its transcript afresh and
+says nothing resent. No session streamed prints none. An error that stops the command is printed as it is.
 Nothing the command prints is prefixed (`entire stream` is plainly what
 printed it); `list`'s warnings neither. While `claude` runs, Ctrl-C is left to it (the terminal delivers
 it to `claude`; the command ignores it); the first SIGTERM or SIGHUP is
@@ -1214,6 +1233,69 @@ experimental_thread_store=…` (no local session files; one set in
 `config.toml` isn't seen, and its session is never found), `-C`/`--cd`,
 `--worktree`, `--help` and `--version`.
 
+Codex's subagents (`spawn_agent`'s `thread_spawn` children) stream too,
+each as `<root>:agent:<thread>`, a child of its launcher's stream (a
+subagent's own subagents too: all flat under the root). What names one is
+a spawn record in a file streamed, the session's or a subagent's: an
+`event_msg` `item_completed` whose item is a `SubAgentActivity` of `kind`
+`started`, its `agent_thread_id` the subagent's thread (Codex 0.172 to
+0.176 write one per spawn, on the item and the response_item path alike).
+Its rollout is the first file `rollout-*-<thread>.jsonl` in its own day
+folder (from its thread ID's time, else the spawn line's) or the day
+before or after, never one through a link. It streams only once verified:
+its `session_meta` names the thread, is a subagent's, and names one parent
+(`source.subagent.thread_spawn.parent_thread_id`) that is its launcher, or
+the root or a subagent already verified, which then is its launcher (a
+subagent named first by another rollout: a sibling's, a fork's copied
+lines). One naming any other parent waits for it, and never streams if it
+never verifies (two naming each other, another session's subagent); one
+that isn't a subagent's, names no parent or two, or names a parent
+refused or itself, is refused, said once. A subagent's file rewritten from
+its start is verified again (each open its stream makes checks it too); one
+no longer its own is stopped, its stream left open, said once (follow-up
+166), and a subagent stopped for good stops those it launched. A session
+follows at most 256 subagents in a run, its subagents' own included (those
+refused or stopped for good don't count; those waiting for their rollout or
+parent do, and finished ones until the root ends); one past it is said
+once, not followed. Refused ones are bounded too: past 1,024 subagents
+named in a run, those refused included, no more are followed, said once,
+and at most 768 day folders are watched for subagents (a subagent whose
+folder isn't watched is read every second instead, said once). A subagent streams from
+its first file only (follow-up 161) with the CLI's
+`transcript.NewCodexResponseRolloutAdapter` (its folded records equal
+`Convert`'s), its edits counted as the root's are; one whose file turns out
+to take the item path is stopped there, left open, said once (follow-up
+162). The launcher's `subagent.spawned` is one per subagent (`OnePerChild`:
+Codex names a subagent again in each later call that interacts with it),
+its `name` the spawn's `task_name`, else its agent path, else the tool's
+name, its `task` empty (follow-up 164). A subagent not found yet,
+unreadable for now, or whose stream can't start is looked at again, and
+said at the end if it never streams (its launcher's card still links to
+it: follow-up 167). Subagents end with the root: once
+codex exits, the drain waits while a turn of the root or of a subagent
+runs, their writes all counting toward `TurnIdle`. A subagent's turn
+counts only if its file changed during this run: one left mid-turn and
+unchanged since before it (an earlier run's, Codex killed mid-subagent; or
+one Codex still runs in the background, quiet in a long command since
+before a resume) holds nothing, so the root never waits on it for good,
+but its stream isn't closed either, as its turn may still run: at the end
+it is stopped, left open, and said once (a resume streams the rest). One
+that writes again during the run counts from then on. Then all close
+together and the closing line counts them. A drain given up
+(`TurnIdle`) stops every stream, open; a Ctrl-C closes the root and each
+subagent whose turn is over, and stops each one whose turn still runs, left
+open. Either line names the subagents left open, once (the terminal's
+notice too), and the root's closing line still ends the summary. A follow
+that stops before its end (the root's file removed, its log torn, the
+watch failing) says of each started subagent that it stopped with its
+stream left open; an interrupted run says nothing more. A continuation of
+the root restarts the root's stream only. On a resume the spawn records
+are read from line 1 of every file, so the subagents are found again and
+their streams resume by ID, nothing sent twice; one closed before is sent
+again in full on a new stream (follow-up 168). `list` shows root sessions
+only. How the follower does this (its reads, waits and checks) is in the
+architecture.
+
 `entire stream opencode` does the same for `opencode`, 1.x or 2.x (it reads
 `opencode --version` first, and takes that version's arguments and
 commands). OpenCode names a new session at the first prompt, so none given
@@ -1307,7 +1389,8 @@ terminal it passes down. To stream it, quit it and resume it under
 For Codex, a session Codex hasn't saved yet (it saves one at
 its first prompt), one Codex compressed (`.jsonl.zst`; resuming it in
 Codex restores it) or archived (`codex unarchive` restores it), a
-sub-agent's, one in a format the stream can't follow (an older Codex's,
+sub-agent's (the refusal names the session it streams with: its root, by
+its `session_id`, else its parent), one in a format the stream can't follow (an older Codex's,
 which saves prompts only as `response_item`s; under `entire stream codex`
 a session still undecided when codex exits is that one) and a
 `$CODEX_HOME/sessions` (or a folder below it) that is a symbolic link are
@@ -1419,7 +1502,8 @@ an ID: a bare ID and an unknown agent are refused, and so is a subagent
 (`<agent>:<root>:agent:<child>`, or a bare `<root>:agent:<child>`) for every
 agent, naming the root's command instead: `entire stream <agent>:<root>`,
 the agent named, else the one the ID's shape names (OpenCode's for a `ses_`
-ID, else Claude's). An
+ID; Claude's and Codex's, both, for a lower-case UUID, since both agents'
+session IDs are UUIDs; else Claude's). An
 argument without `:`, or one starting with `-`, is left as it is. The
 agent-args must not choose another session: the agent's last choice would
 win.
@@ -1601,7 +1685,11 @@ What a user meets (moved here from the README):
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
   subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't
-  listed. Codex's subagents aren't followed either.
+  listed. Of a Codex subagent only its first file streams (follow-up 161),
+  and its spawn's card shows no task (follow-up 164). A subagent never
+  streamed (Codex's, Claude's or OpenCode's) still gets its launcher's
+  card, linking to no session (follow-up 167); a Codex subagent closed
+  before is streamed again in full on a resume (follow-up 168).
 - Codex: `/new`, `/resume` and `/fork` inside a running Codex start
   another session, which is not followed (a new one in the folder is
   reported). Each step streams once Codex saves it, complete: no word by
@@ -1680,7 +1768,10 @@ Each package with fakes at its boundary:
   while one with other events is a new stream; a synthetic
   Claude-shaped fixture with `Agent` calls gives `records` then
   `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
-  per tool call, and none with a nil `Subagents`; a Claude-shaped edit
+  per tool call, and none with a nil `Subagents`; with `OnePerChild`, calls
+  naming one child give one body, for the first, the same after every
+  `ResetTo(n)` and from a fresh source, and the oldest of more than 1024
+  children is forgotten; a Claude-shaped edit
   fixture gives `files.edited` after its line's other events, with the
   `tool_use`'s time, every `ResetTo(n)` equal to a straight read, launch
   and resume spellings (links, a subfolder) giving the same events, failed,
@@ -1729,6 +1820,20 @@ Each package with fakes at its boundary:
   transcript for its `--session-id` or `--resume`) and a fake ingest; no
   request carries a planted secret, and a failing scanner stops the stream
   before any records are sent, with the reason in the summary.
+- `codex` subagents: `TestContractSubagent` (the nightly agent contract
+  tests, the latest Codex; run by hand on 0.172 and 0.176; a scripted
+  local model) checks where a subagent's
+  rollout is saved and its spawn record, and captured the committed
+  parent/child fixture; unit tests with the fixture and hand-made files:
+  spawn records (forged and quoted ones name nothing), locating and
+  verifying a subagent's rollout (another parent, not a subagent's, a
+  continuation, a link), one stream per subagent as the root's child whose
+  events fold to `Convert`'s, a rollout saved after its spawn, nested
+  subagents, the cap, a start failing then retried, the item-path guard,
+  restated spawns, a continuation of the root, a resume resuming both
+  streams with nothing sent twice, and the follow stopping early; end to
+  end, `stream/codex` with a fake `codex` saving the fixture pair as Codex
+  does to the `httptest` ingest.
 - Real server (phase 4): `tools/stream-replay` replays a transcript file
   through `sessionsource`, `livestream` and `entireapi` to a local entire-api,
   and `--check` compares the session's snapshot with the transcript redacted
@@ -1789,7 +1894,9 @@ session, `--agent cursor` and its transcript
 Codex session, `--agent codex` and its saved rollout
 (`~/.codex/sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl`), with `--transcript`
 repeated for each continuation, in order: that checks an `entire stream
-codex` stream exactly. For an OpenCode session,
+codex` stream exactly. A subagent's rollout is checked the same way, with
+`--session <root>:agent:<thread>`: its session_meta makes the tool read it
+on the response_item path, as the stream does (`codex.RolloutAdapter`). For an OpenCode session,
 `--agent opencode` and the stream's own session log
 (`.entire/tmp/opencode/<id>.redacted.jsonl` in the checkout), whose last
 state is what the snapshot must show.
@@ -1800,7 +1907,7 @@ For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned to the nightly tag `v0.13.7-nightly.202612040616.f95c480b1`, the first with entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi and Codex adapters and the compact transcript's `anchor` line). It contains #2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses), the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results. Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
+- `github.com/entireio/cli` is pinned to `v0.13.8-nightly.202612110619.1cbf12a83.0.20261211225356-590bec163a97`, the merge of entireio/cli#3343 (`transcript.NewCodexResponseRolloutAdapter`, the live adapter for a Codex subagent's response_item rollout) on `main`, after the nightly `v0.13.8-nightly.202612110619.1cbf12a83`. That includes `v0.13.7-nightly.202612040616.f95c480b1`, the first with entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi and Codex adapters and the compact transcript's `anchor` line). It contains #2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses), the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results. Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude
