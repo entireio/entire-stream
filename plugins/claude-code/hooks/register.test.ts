@@ -472,7 +472,7 @@ test("console tool.check respects Claude allow/deny and only forwards ask with t
   expect(c.sent).toContainEqual({
     kind: "permission.resolved",
     request_id: "tu-ask-1",
-    state: "allowed",
+    decision: "allow",
     answered_via: "web",
   });
 
@@ -483,7 +483,7 @@ test("console tool.check respects Claude allow/deny and only forwards ask with t
   expect(c.sent).toContainEqual({
     kind: "permission.resolved",
     request_id: "tu-timeout",
-    expired: "timeout",
+    expired: "turn_end",
   });
 
   // /entire off closes bridge cleanly.

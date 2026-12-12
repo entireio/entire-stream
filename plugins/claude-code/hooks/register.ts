@@ -595,7 +595,7 @@ export const register: Register = (on, options) => {
       void $.clock.sleep(PERMISSION_TIMEOUT_MS, { signal: abort.signal }).then(
         () => {
           if (entry.pendingPerms.delete(reqId)) {
-            resolve({ fallback: true, expired: "timeout" });
+            resolve({ fallback: true, expired: "turn_end" });
           }
         },
         () => {
@@ -615,7 +615,7 @@ export const register: Register = (on, options) => {
     await sendBridge($, entry, {
       kind: "permission.resolved",
       request_id: reqId,
-      state: res.decision === "allow" ? "allowed" : "denied",
+      decision: res.decision,
       answered_via: "web",
     });
     return res;
