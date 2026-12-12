@@ -1,7 +1,7 @@
 {
   "name": "entire-stream",
   "version": "0.1.0",
-  "description": "Stream the current Claude Code session live to Entire with /entire stream and /entire stream off.",
+  "description": "Stream or control the current Claude Code session on Entire with /entire stream, /entire console, and /entire off.",
   "author": {
     "name": "Entire",
     "url": "https://entire.io"
