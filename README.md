@@ -240,6 +240,10 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
 
 ## Limits
 
+- `entire stream` works only in the terminal (the CLI). It doesn't work in
+  desktop apps (Claude Desktop, Codex App) or in IDEs. To stream a session
+  started there, resume it in the terminal with
+  `entire stream <agent>:<session-id>`.
 - Edits are seen only through the agents' edit tools. Shell commands
   (`sed -i`, `mv`, formatters) aren't, and Cursor and Droid sessions send
   no edited files yet.

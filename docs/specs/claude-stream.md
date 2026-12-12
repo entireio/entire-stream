@@ -1524,6 +1524,10 @@ upgrade` (follow-ups 20 and 61).
 What a user meets (moved here from the README):
 
 
+- **Terminal only**: `entire stream` works only in the terminal (the CLI). It
+  doesn't work in desktop apps (Claude Desktop, Codex App) or in IDEs. A session
+  started there is streamed once it is resumed in the terminal with
+  `entire stream <agent>:<session-id>`.
 - **Secrets are redacted with the built-in rules only**: each transcript line
   goes through the CLI's checkpoint redaction (`redact.JSONLBytes`: known
   token shapes, entropy, URL passwords, connection strings, credential
