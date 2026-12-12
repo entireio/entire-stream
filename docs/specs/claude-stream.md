@@ -714,13 +714,13 @@ Shell out to the `entire` binary on `PATH`, with `entire stream`'s `--context`
 `entire` honours, or the active context):
 
 - `entire auth token` → bearer token (cached; refreshed on 401).
-- `entire repo view --json` in the checkout → `repoId`, `apiUrl` (cached;
-  refreshed on `409 wrong_cell`). Missing fields mean the repo isn't onboarded:
+- `entire repo view --json` in the checkout → `repoId`, `apiUrl`, `repo` (cached;
+  refreshed on `409 wrong_cell`). Missing `repoId`/`apiUrl` mean the repo isn't onboarded:
   fail with that message. Only GitHub-hosted `origin` remotes resolve.
 - Local development overrides, from the environment only:
   `ENTIRE_STREAM_API=URL` replaces `apiUrl` (`http://localhost:8082`,
-  `entireapi.WithAPIURL`) and `ENTIRE_STREAM_REPO_ID=ULID` replaces `repoId` (`entireapi.WithRepoID`; must be 26 Crockford base32
-  characters, else `Target` fails). With only one set, `repo view --json` still
+  `entireapi.WithAPIURL`), `ENTIRE_STREAM_REPO_ID=ULID` replaces `repoId` (`entireapi.WithRepoID`; must be 26 Crockford base32
+  characters, else `Target` fails; when it names another repo than the checkout's, `Repo` returns `""` so no page of the checkout's repo is linked), and `ENTIRE_WEB_BASE_URL=URL` overrides the web app origin used to build the `live:` link (otherwise `https://entire.com` for `*.entire.io`, `https://partial.to` for `*.partial.to`, or none for other hosts). With only one of `ENTIRE_STREAM_API`/`ENTIRE_STREAM_REPO_ID` set, `repo view --json` still
   supplies the other. With both set, `repo view` is never run (a local core
   whose `repo view` can't resolve the checkout doesn't block streaming) and
   `RefreshTarget` keeps them.
@@ -1031,7 +1031,8 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
 
 Status lines never carry content or the
 token: the target, each session's live link the first time it starts
-(the API's viewer stream URL; a viewer deep link is a follow-up),
+(its page in the Entire web app — `<web>/<forge>/<owner>/<repo>/live/<id>` —
+when the web origin and repo path are known, else the API's viewer stream URL),
 retries, refusals and the summary. They go only to the session's log,
 never to the terminal (so never into Claude's TUI); the terminal gets only
 the closing lines and the problems after the run (below). The log is the
@@ -1327,7 +1328,9 @@ Everything else comes from the environment:
   with `ENTIRE_PLUGIN_ENV`, or keep it in OpenCode's own login).
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
-  repo view` isn't run). The live link is the API's event stream URL. The URL
+  repo view` isn't run), and `ENTIRE_WEB_BASE_URL=URL` overrides the web app
+  origin for the `live:` link (without it, a local API falls back to the API's
+  event stream URL). The API URL
   (this one or the resolved one) must be `https`, or plain `http` only to
   `localhost`, `127.0.0.1` or `::1`; anything else is refused before `claude`
   starts.
