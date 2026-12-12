@@ -15,7 +15,8 @@ you start.
 
 It only reads. Nothing prompts or controls the agent, nothing is written to
 its settings, and no hooks are installed: you start your agent through
-`entire stream` and use it as usual.
+`entire stream` (or attach to an already-running session with
+`entire stream attach <agent>:<session-id>`) and use it as usual.
 
 ## Features
 

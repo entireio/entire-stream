@@ -72,6 +72,10 @@ listed in it as final (the layers, `trigger` among them, `cmd/entire-stream`,
 `tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, `agentcontract`, `stream/streamtest`, the test itself), so a new
 one is placed on purpose.
 
+### Optional agent plugins: `plugins/claude-code`
+
+`plugins/claude-code/` is an optional Claude Code plugin module (installed from this repository's marketplace, or loaded with `claude --plugin-dir plugins/claude-code`) that adds `/entire stream`, `/entire stream off`, and `/entire stream status` slash commands. It is a thin trigger over `entire stream attach claude:<id>` via Claude Code's in-process `$.process.spawn` API: it writes nothing to Claude's settings, does nothing until a command runs, and leaves all transcript reading and streaming in the Go layers above.
+
 ### Protocol: `livestream`
 
 **Does:** speaks entire-api's live-session ingest for any number of streams on
@@ -718,15 +722,15 @@ own beyond wiring and printing status. Each agent's command is a package of
 its own, `internal/stream/<agent>` (`claude`, `pi`, `droid`, `cursor`,
 `codex`, `opencode`): its
 cobra subcommand, flags and `-h`, the reading of the agent's arguments
-(`args.go`), its run and `List`. They share
+(`args.go`), its run, `Attach` and `List`. They share
 `internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
-`Launch`, `Status` and the logs), which knows no agent. The
+`Launch`, `Attach`, `Status` and the logs), which knows no agent. The
 root package, `internal/stream`, is the cobra root (it does nothing itself,
-so it lists the subcommands), `list`, which gathers every agent's
+so it lists the subcommands), `attach`, `list`, which gathers every agent's
 sessions, and `version`. A new agent is a new package next to them, added
-to the root's commands and `list`. There is no `attach`: `entire stream`
-streams only a session whose agent it launches, on the terminal it
-passes down (one day to carry messages to the agent, follow-up 114).
+to the root's commands, `attach` and `list`. `entire stream attach` follows
+an already-running session in the checkout without launching or controlling
+its agent (so it cannot carry downstream messages, follow-up 114).
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
@@ -809,6 +813,16 @@ passes down (one day to carry messages to the agent, follow-up 114).
 - `entire stream <agent>:<id> [flags] [-- args…]` (`ref.go`): rewritten,
   before cobra, as `entire stream <agent> [flags] -- <agent>.ResumeArgs(id)
   [args…]`; the agent's command does the rest.
+- `entire stream attach [--detach] [--context NAME] [<agent>:<id>]` (`attach.go`):
+  dispatches to the agent package's `Attach`, which locates the existing
+  session in this checkout, claims it via `agentrun.StartStreaming`, prints
+  the live link, and follows it via `agentrun.Attach` until interrupted
+  (leaving the stream open so re-attaching resumes from the last ack). With
+  `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
+  its startup line on stdout, prints the link and PID, and returns at once.
+  With no reference given, reads the caller's session-ID environment
+  variable (`claude.SessionEnv`, `codex.SessionEnv`, `opencode.SessionEnv`,
+  `pi.SessionEnv`, or `cursor.SessionEnv`) when unambiguous.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
   `cursor.List`, `codex.List` and `opencode.List` merged newest first,
   keeping those the stream state has or a run is streaming, as
