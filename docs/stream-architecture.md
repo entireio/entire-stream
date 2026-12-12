@@ -49,10 +49,11 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach`, `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, `stream/console`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/console`: agent-neutral console host bridge (`RunStdio`), ordered call queue (`callQueue`), and repo redaction (`ConfigureRedaction`) for `entire stream attach --console` | `stream/agentrun`, `livestream`, `localfs`, `cli/redact` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -813,9 +814,18 @@ its agent (so it cannot carry downstream messages, follow-up 114).
 - `entire stream <agent>:<id> [flags] [-- args…]` (`ref.go`): rewritten,
   before cobra, as `entire stream <agent> [flags] -- <agent>.ResumeArgs(id)
   [args…]`; the agent's command does the rest.
-- `entire stream attach [--detach] [--context NAME] [<agent>:<id>]` (`attach.go`):
+- `entire stream attach [--detach | --console] [--context NAME] [<agent>:<id>]` (`attach.go`):
   dispatches to the agent package's `Attach`, which locates the existing
   session in this checkout, claims it via `agentrun.StartStreaming`, prints
+  the live link (unless `--console` owns stdout), and follows the transcript.
+  With `--console` (mutually exclusive with `--detach`), `attach.go` also
+  runs `console.RunStdio` concurrently over stdin/stdout NDJSON, connecting
+  an external native-TUI plugin to `entire-api`'s `/api/v1` console host
+  routes (`internal/livestream/host.go`: `RegisterHost`, `Heartbeat`,
+  `PostHostState`, `PostHostEvents`, `OpenPermission`, `ResolvePermission`,
+  `PollCommands`) with `callQueue` retries, repo redaction, 30 s command-age
+  expiry, open-permission `request_id` validation, `bypassPermissions`
+  watch-only gating, and a per-agent fail-closed slash-command allowlist.
   the live link, and follows it via `agentrun.Attach` until interrupted
   (leaving the stream open so re-attaching resumes from the last ack). With
   `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for

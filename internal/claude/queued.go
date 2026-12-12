@@ -15,9 +15,13 @@ import (
 // later events would otherwise be renumbered.
 const formatQueued = "claude/2"
 
-// queuedMarker is in every line that holds a queued_command attachment; a
-// byte search for it skips the other lines without parsing them.
-var queuedMarker = []byte("queued_command")
+// queuedMarker is in every line that holds a queued_command attachment;
+// pluginPromptMarker is in every line written from a plugin-submitted prompt.
+// A byte search skips other lines without parsing them.
+var (
+	queuedMarker       = []byte("queued_command")
+	pluginPromptMarker = []byte("pluginPrompt")
+)
 
 // adapter is the CLI's Claude adapter, fed each prompt Claude took from
 // its queue mid-turn as the user entry it would otherwise have been.
@@ -50,7 +54,7 @@ func (a *adapter) Feed(chunk []byte) []transcript.Record {
 			line = append(a.partial, line...)
 			a.partial = nil
 		}
-		out = append(out, a.inner.Feed(queuedAsUser(line))...)
+		out = append(out, a.inner.Feed(normalizeLine(line))...)
 	}
 	return out
 }
@@ -59,14 +63,18 @@ func (a *adapter) Feed(chunk []byte) []transcript.Record {
 // it: transcript.Convert of it is the fold of the adapter's records of src
 // (stream-replay --check compares the server's snapshot with it).
 func Export(src []byte) []byte {
-	if !bytes.Contains(src, queuedMarker) {
+	if !bytes.Contains(src, queuedMarker) && !bytes.Contains(src, pluginPromptMarker) {
 		return src
 	}
 	out := make([]byte, 0, len(src))
 	for line := range bytes.Lines(src) {
-		out = append(out, queuedAsUser(line)...)
+		out = append(out, normalizeLine(line)...)
 	}
 	return out
+}
+
+func normalizeLine(line []byte) []byte {
+	return unwrapPluginPrompt(queuedAsUser(line))
 }
 
 // queuedEntry is what queuedAsUser reads of a transcript line.
@@ -133,6 +141,65 @@ func queuedAsUser(line []byte) []byte {
 	u.Message.Role = transcript.TypeUser
 	u.Message.Content = p
 	b, err := json.Marshal(u)
+	if err != nil {
+		return line
+	}
+	if bytes.HasSuffix(line, []byte("\n")) {
+		b = append(b, '\n')
+	}
+	return b
+}
+
+// pluginPromptEntry is what unwrapPluginPrompt reads of a Claude user entry
+// created by a plugin's $.prompt.submit call.
+type pluginPromptEntry struct {
+	Type   string `json:"type"`
+	Origin struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	} `json:"origin"`
+	PluginPrompt struct {
+		Name string `json:"name"`
+		Text string `json:"text"`
+	} `json:"pluginPrompt"`
+}
+
+// unwrapPluginPrompt replaces Claude Code's synthetic plugin-prompt wrapper
+// ("The entire-stream plugin sent a message: ...\n\nThis is how Claude Code
+// surfaces a prompt...") with the raw prompt text from pluginPrompt.text, only
+// for prompts submitted by the entire-stream plugin.
+func unwrapPluginPrompt(line []byte) []byte {
+	if !bytes.Contains(line, pluginPromptMarker) {
+		return line
+	}
+	var e pluginPromptEntry
+	if json.Unmarshal(line, &e) != nil ||
+		e.Type != transcript.TypeUser ||
+		e.Origin.Kind != "plugin" ||
+		e.Origin.Name != "entire-stream" ||
+		e.PluginPrompt.Name != "entire-stream" ||
+		e.PluginPrompt.Text == "" {
+		return line
+	}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(line, &raw) != nil {
+		return line
+	}
+	var msg map[string]json.RawMessage
+	if json.Unmarshal(raw["message"], &msg) != nil {
+		return line
+	}
+	content, err := json.Marshal(e.PluginPrompt.Text)
+	if err != nil {
+		return line
+	}
+	msg["content"] = content
+	msgRaw, err := json.Marshal(msg)
+	if err != nil {
+		return line
+	}
+	raw["message"] = msgRaw
+	b, err := json.Marshal(raw)
 	if err != nil {
 		return line
 	}

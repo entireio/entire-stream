@@ -200,6 +200,11 @@ type Client struct {
 
 	reportMu sync.Mutex
 
+	// group is the repo's group id (repo_<ULID>) the console's host routes
+	// are addressed by, once read (host.go); "" until then.
+	groupMu sync.Mutex
+	group   string
+
 	// randN returns a random duration in [0, n) for n > 0: the retry
 	// delays' jitter. Tests replace it.
 	randN func(n time.Duration) time.Duration

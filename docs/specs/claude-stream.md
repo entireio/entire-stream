@@ -857,7 +857,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it (codex, opencode, pi, cursor, droid the same)
 entire stream claude:<session-id> [--context NAME] [-- claude-args…]  start streaming a listed session (codex:, opencode:, pi:, cursor:, droid: too)
-entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent
+entire stream attach [--detach | --console] [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent (--console: also serve the NDJSON console host bridge on stdin/stdout)
 entire stream list [--unstreamed]                          sessions streamed from this checkout, as claude:<id>, codex:<id>, … (--unstreamed: those never streamed instead)
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
@@ -1407,6 +1407,22 @@ and cloud sessions, and long-running sessions).
   the live link to stdout, and follows the transcript in the foreground
   (`agentrun.Attach`, `end == nil`) through the same pipeline and built-in
   redaction rules as a launched run.
+- With `--console` (mutually exclusive with `--detach`, optional
+  `--agent-version`), it suppresses human-readable lines on stdout and runs
+  `console.RunStdio` concurrently with transcript following. `RunStdio`
+  applies the repo's redaction settings (`ConfigureRedaction`), registers the
+  session host on `entire-api`'s `/api/v1` console routes (retrying briefly
+  on `no_live_session` while the first ingest batch lands), emits a `ready`
+  NDJSON line on stdout, and bridges turn state, redacted permission requests
+  (tracking open `request_id`s in Go), heartbeats, and long-polled web
+  commands (`prompt`, `decision`, `stop`, `end`) over stdin/stdout NDJSON
+  for an external native-TUI plugin. It enforces a 30 s `AgeMS` expiry
+  (`command.expired`), `StopBody` for both `turn_id` and `prompt_seq`,
+  `bypassPermissions` watch-only gating (`ControlBypass` / `PromptBypass`),
+  and a fail-closed per-agent slash-command allowlist (Claude: `/compact`,
+  `/cost`, `/model`; never `/exit`). Returning on page `End`, `session.end`,
+  `host_superseded`, or stdin EOF drains the final `ended` state and stops
+  following cleanly.
 - `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` (foreground) stops following
   and exits without closing the stream on the server (the agent may still
   be running); attaching again resumes from the last acked event with no
