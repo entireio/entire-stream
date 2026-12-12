@@ -228,6 +228,7 @@ type rolloutFollower struct {
 	read      int64        // the session's bytes turns read
 	lastWrite time.Time    // when turns last found them grown, while draining
 	running   turnsRunning // whose turns ran at turnRunning's last look
+	saidKids  []string     // the subagents a Ctrl-C's or a drain's line named, left open: not said again
 }
 
 // loop reacts to the watch's Events (trigger debounces them) until ctx
@@ -254,11 +255,16 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 			if f.turnRunning() {
 				// The user ends the session: the rest of the turns Codex runs
 				// on isn't streamed (a resume of the session streams it).
-				what, _ := f.running.what("the turn")
-				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of %s Codex still runs ('entire stream codex -- resume %s' streams the session again, with it)", f.r.ID, what, f.r.ID)
+				what, plural := f.running.what("the turn")
+				it := "it"
+				if plural {
+					it = "them"
+				}
+				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of %s, which Codex still runs ('entire stream codex -- resume %s' streams the session again, with %s)", f.r.ID, what, f.r.ID, it)
 				if kids := f.running.kidsStopped(); kids != "" {
 					msg += "; " + kids
 				}
+				f.saidKids = f.running.kids
 				f.cfg.report(msg)
 				f.cfg.notice(msg)
 			}
@@ -382,7 +388,12 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 		// A quiet turn may be a long command, not a dead one: the stream
 		// stops, open, never closed mid-turn.
 		what, _ := f.running.what("its turn")
-		msg := fmt.Sprintf("Codex session %s: %s wrote nothing for %s after codex exited; stopped streaming and left the stream open ('entire stream codex -- resume %s' resumes it)", f.r.ID, what, f.cfg.TurnIdle, f.r.ID)
+		streams := "the stream"
+		if len(f.running.kids) > 0 {
+			streams = "the streams"
+		}
+		msg := fmt.Sprintf("Codex session %s: %s wrote nothing for %s after codex exited; stopped streaming and left %s open ('entire stream codex -- resume %s' resumes it)", f.r.ID, what, f.cfg.TurnIdle, streams, f.r.ID)
+		f.saidKids = f.running.kids
 		f.cfg.report(msg)
 		f.cfg.notice(msg)
 		return true

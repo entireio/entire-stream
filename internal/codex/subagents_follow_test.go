@@ -303,7 +303,7 @@ func TestFollowSubagentRefused(t *testing.T) {
 	if err := f.exit(t); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.count(); n != 1 || f.reports.count(refusal) != 1 || f.reports.count("names subagent "+threadB+" as its launcher, which was never verified") != 1 {
+	if n := f.starter.count(); n != 1 || f.reports.count(refusal) != 1 || f.reports.count("its saved file names "+threadB+" as its parent, which isn't this session or one of its subagents.") != 1 {
 		t.Fatalf("%d streams, reports %q", n, f.reports.all())
 	}
 }
@@ -901,7 +901,7 @@ func TestFollowSubagentDrainCountsItsWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, sess := started(t, f.starter, rolloutID+":agent:"+thread)
-	if sess.log() != callsStopped || f.reports.count("subagent "+thread+"'s turn wrote nothing") != 1 || f.reports.count("its turn wrote nothing") != 0 || f.reports.count("Codex subagent "+thread+": stopped streaming") != 1 {
+	if sess.log() != callsStopped || f.reports.count("subagent "+thread+"'s turn wrote nothing") != 1 || f.reports.count("its turn wrote nothing") != 0 || f.reports.count("Codex subagent "+thread+": stopped streaming") != 0 {
 		t.Fatalf("subagent calls %q, reports %q", sess.log(), f.reports.all())
 	}
 }
@@ -935,11 +935,11 @@ func TestFollowSubagentQuitWhileItsTurnRuns(t *testing.T) {
 	if root.log() != callsEnded || fin.log() != callsEnded || run.log() != callsStopped {
 		t.Fatalf("calls: root %q, finished subagent %q, running subagent %q", root.log(), fin.log(), run.log())
 	}
-	if f.reports.count("Codex subagent "+running+": its turn still runs") != 1 || f.reports.count("Codex subagent "+done+": its turn") != 0 {
+	if f.reports.count("subagent "+running+" is stopped") != 1 || f.reports.count("Codex subagent "+running+": its turn still runs") != 0 || f.reports.count("Codex subagent "+done+": its turn") != 0 {
 		t.Fatalf("reports %q", f.reports.all())
 	}
 	if !slices.ContainsFunc(n.all(), func(s string) bool {
-		return strings.Contains(s, "without the rest of subagent "+running+"'s turn") && strings.Contains(s, "subagent "+running+" is stopped") && !strings.Contains(s, done)
+		return strings.Contains(s, "without the rest of subagent "+running+"'s turn, which Codex still runs") && strings.Contains(s, "subagent "+running+" is stopped") && !strings.Contains(s, done)
 	}) {
 		t.Fatalf("notices %q: the running subagent not named", n.all())
 	}
@@ -966,7 +966,35 @@ func TestFollowSubagentQuitWhileTheRootsTurnRuns(t *testing.T) {
 	if err := f.awaitDone(t); err != nil {
 		t.Fatal(err)
 	}
-	if all := n.all(); len(all) != 2 || !strings.Contains(all[1], "closing the session without the rest of the turn") || strings.Contains(all[1], "subagent") {
+	if all := n.all(); len(all) != 2 || !strings.Contains(all[1], "closing the session without the rest of the turn, which Codex still runs") || strings.Contains(all[1], "subagent") {
+		t.Fatalf("notices %q", n.all())
+	}
+}
+
+// A Ctrl-C while both the session's own turn and a subagent's run: the
+// drain and the close name the session's own turn and the subagent's.
+func TestFollowSubagentQuitWhileBothTurnsRun(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	quit := make(chan struct{})
+	cfg.Quit = quit
+	var n notices
+	cfg.Notice = n.notice
+	thread := fresh(1)
+	s, path := spawningRoot(t, cfg, thread)
+	appendFile(t, path, `{"timestamp":"2030-01-02T03:06:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t3"}}`+"\n")
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
+	writeChild(t, cfg, thread, childMidTurn(thread)) // written during this run
+	waitFor(t, "the subagent", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+thread) })
+	close(f.end)
+	both := "the session's own turn and subagent " + thread + "'s turn"
+	waitFor(t, "the drain", func() bool { return f.reports.count("codex exited while "+both+" were still running") == 1 })
+	close(quit)
+	if err := f.awaitDone(t); err != nil {
+		t.Fatal(err)
+	}
+	if all := n.all(); len(all) != 2 || !strings.Contains(all[1], "closing the session without the rest of "+both+", which Codex still runs") {
 		t.Fatalf("notices %q", n.all())
 	}
 }

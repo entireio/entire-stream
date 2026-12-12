@@ -52,7 +52,8 @@ step appears once it completes. Exits with Codex's exit code. Arguments
 after -- go to codex unchanged: resume <id> and resume --last resume a
 session (the resume picker, resume by name, other subcommands, --remote,
 -C/--cd, --worktree, -h and -V aren't supported). A new session is found
-once Codex saves it, at the first prompt.
+once Codex saves it, at the first prompt. Subagents stream as child
+sessions of the session, from the files Codex saves for them.
 
 Examples:
   entire stream codex

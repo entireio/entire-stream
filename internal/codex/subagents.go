@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -864,7 +865,9 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 			// of its turn isn't streamed, its stream isn't closed mid-turn.
 			c.sess.Stop()
 			c.sess = nil
-			f.cfg.report(fmt.Sprintf("Codex subagent %s: its turn still runs; stopped streaming and left the stream open ('entire stream codex -- resume %s' streams the rest)", c.thread, f.r.ID))
+			if !slices.Contains(f.saidKids, c.thread) { // the Ctrl-C's line named it
+				f.cfg.report(fmt.Sprintf("Codex subagent %s: its turn still runs; stopped streaming and left the stream open ('entire stream codex -- resume %s' streams the rest)", c.thread, f.r.ID))
+			}
 		case c.sess != nil:
 			if !f.finalItemPath(c) {
 				named = append(named, sessionsource.Named{Name: "Codex subagent " + c.thread, Session: c.sess})
@@ -918,7 +921,7 @@ func (f *rolloutFollower) unstarted(c *child) {
 		f.cfg.report(fmt.Sprintf("%s: it couldn't be read: %v.", f.refusal(c.thread), c.readErr))
 		return
 	case c.awaits != "":
-		f.cfg.report(fmt.Sprintf("%s: its saved file names subagent %s as its launcher, which was never verified as this session's subagent.", f.refusal(c.thread), c.awaits))
+		f.cfg.report(fmt.Sprintf("%s: its saved file names %s as its parent, which isn't this session or one of its subagents.", f.refusal(c.thread), c.awaits))
 		return
 	}
 	f.cfg.report(f.refusal(c.thread) + ": its saved file was never found.")
@@ -936,6 +939,9 @@ func (f *rolloutFollower) leaveChildren() {
 	for _, c := range f.childOrder {
 		switch {
 		case c.dropped:
+		case c.sess != nil && slices.Contains(f.saidKids, c.thread): // the drain's line named it
+			c.sess.Stop()
+			c.sess = nil
 		case c.sess != nil:
 			c.sess.Stop()
 			c.sess = nil
@@ -964,10 +970,14 @@ type turnsRunning struct {
 }
 
 // what names the turns running, the root's as own ("the turn", "its
-// turn"), the subagents' by thread (up to three, else counted); plural
-// tells whether it names more than one.
+// turn") alone or as the session's own beside its subagents', the
+// subagents' by thread (up to three, else counted); plural tells whether
+// it names more than one.
 func (r turnsRunning) what(own string) (what string, plural bool) {
 	var parts []string
+	if r.root && len(r.kids) > 0 {
+		own = "the session's own turn"
+	}
 	if r.root {
 		parts = append(parts, own)
 	}

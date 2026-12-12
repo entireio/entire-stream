@@ -339,7 +339,9 @@ func TestFollowClosesOnQuitWhileATurnRuns(t *testing.T) {
 			if _, sess := f.starter.first(); sess.log() != callsEnded {
 				t.Fatalf("session calls = %q, want %q (closed)", sess.log(), callsEnded)
 			}
-			if f.reports.count("closing the session without the rest of the turn") != 1 || !slices.ContainsFunc(n.all(), func(s string) bool { return strings.Contains(s, "closing the session without the rest of the turn") }) {
+			if f.reports.count("closing the session without the rest of the turn, which Codex still runs") != 1 || !slices.ContainsFunc(n.all(), func(s string) bool {
+				return strings.Contains(s, "closing the session without the rest of the turn, which Codex still runs")
+			}) {
 				t.Fatalf("reports %q, notices %q; want the terminal told", f.reports.all(), n.all())
 			}
 		})

@@ -169,7 +169,7 @@ exit 0
 	if !strings.Contains(term.String(), "the stream is closed") {
 		t.Errorf("summary does not say the stream is closed:\n%s", term.String())
 	}
-	if !strings.Contains(term.String(), "without the rest of the turn Codex still runs") {
+	if !strings.Contains(term.String(), "without the rest of the turn, which Codex still runs") {
 		t.Errorf("the terminal is not told the rest of the turn isn't streamed:\n%s", term.String())
 	}
 }

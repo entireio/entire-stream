@@ -31,8 +31,8 @@ var (
 	// ErrArchived: Codex archived the session (its rollout moved to
 	// archived_sessions).
 	ErrArchived = errors.New("Codex archived this session; unarchive it (codex unarchive <id>) to follow it") //nolint:staticcheck // Codex is a name
-	// ErrSubagent: the rollout is a sub-agent's, streamed with its parent.
-	ErrSubagent = errors.New("the Codex session is a sub-agent's")
+	// ErrSubagent: the rollout is a subagent's, streamed with its parent.
+	ErrSubagent = errors.New("a Codex subagent")
 	// errTooManyEntries: a folder of the sessions folder has more than
 	// maxRolloutEntries entries; it isn't searched.
 	errTooManyEntries = fmt.Errorf("more than %d entries; not searching it", maxRolloutEntries)
@@ -95,8 +95,10 @@ func LocateRollout(cfg Config, id string) (Rollout, error) {
 	switch {
 	case meta.ID != id:
 		return Rollout{}, fmt.Errorf("codex: %s names session %q, not %s", path, meta.ID, id)
+	case meta.subagent() && ValidID(meta.parent()):
+		return Rollout{}, fmt.Errorf("codex: %s is %w, which streams with its parent session %s: entire stream codex:%s", id, ErrSubagent, meta.parent(), meta.parent())
 	case meta.subagent():
-		return Rollout{}, fmt.Errorf("codex: %w: %s is streamed with its parent session", ErrSubagent, id)
+		return Rollout{}, fmt.Errorf("codex: %s is %w, which streams with its parent session", id, ErrSubagent)
 	case !inCheckout(cfg.Repo, meta.CWD):
 		return Rollout{}, fmt.Errorf("codex: %w: session %s ran in %q, outside %q", ErrOutsideCheckout, id, meta.CWD, cfg.Repo)
 	}
