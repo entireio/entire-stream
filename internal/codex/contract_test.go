@@ -345,14 +345,16 @@ func (r subagentRollout) parentID() string {
 	return source.Subagent.ThreadSpawn.ParentThreadID
 }
 
-// spawned is what the follower's own parser (spawnedThreads) reads from
+// spawned is what the follower's own parser (spawnOf) reads from
 // r's lines: the threads they spawn, in order.
 func (r subagentRollout) spawned() []string {
-	var out []spawn
+	var out []string
 	for line := range bytes.SplitSeq(r.data, []byte("\n")) {
-		out = append(out, spawnedThreads(line)...)
+		if s, ok := spawnOf(line); ok {
+			out = append(out, s.thread)
+		}
 	}
-	return threadsOf(out)
+	return out
 }
 
 // checkFollowed checks the follower finds subagent child of launcher in

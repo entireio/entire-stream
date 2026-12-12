@@ -87,17 +87,16 @@ type spawn struct {
 // subagentActivity is the item type of Codex's spawn records.
 var subagentActivity = []byte(`"SubAgentActivity"`)
 
-// spawnedThreads are the subagents a rollout line names as spawned (one at
-// most). Codex (0.172 to 0.176, on the item and the response path alike)
+// spawnOf is the subagent a rollout line names as spawned, if any. Codex (0.172 to 0.176, on the item and the response path alike)
 // writes one record per spawn: an event_msg line whose payload is an
 // item_completed of a SubAgentActivity item, kind "started", whose
 // agent_thread_id is the subagent's thread. Its later "completed" record
 // names the same thread and is no spawn. Only the line's own fields are
 // read, so a line quoting a record in its text names nothing, and only a
 // valid thread ID is named.
-func spawnedThreads(line []byte) []spawn {
+func spawnOf(line []byte) (spawn, bool) {
 	if !bytes.Contains(line, subagentActivity) {
-		return nil
+		return spawn{}, false
 	}
 	var l struct {
 		Timestamp string `json:"timestamp"`
@@ -112,17 +111,17 @@ func spawnedThreads(line []byte) []spawn {
 		} `json:"payload"`
 	}
 	if json.Unmarshal(line, &l) != nil || l.Type != eventMsg || l.Payload.Type != "item_completed" {
-		return nil
+		return spawn{}, false
 	}
 	it := l.Payload.Item
 	if it.Type != "SubAgentActivity" || it.Kind != "started" || !ValidID(it.AgentThreadID) {
-		return nil
+		return spawn{}, false
 	}
 	at, err := time.Parse(time.RFC3339Nano, l.Timestamp)
 	if err != nil {
 		at = time.Time{}
 	}
-	return []spawn{{thread: it.AgentThreadID, at: at}}
+	return spawn{thread: it.AgentThreadID, at: at}, true
 }
 
 // printLen bounds the first bytes of a file headPrint keeps.
@@ -194,8 +193,8 @@ func (s *spawnScan) update(open func() (*os.File, error)) ([]spawn, error) {
 			line = append(line, part...)
 		}
 		if err == nil { // a complete line
-			if n <= maxSpawnLine {
-				found = append(found, spawnedThreads(line)...)
+			if sp, ok := spawnOf(line); ok && n <= maxSpawnLine {
+				found = append(found, sp)
 			}
 			s.off += n
 			line, n = line[:0], 0
@@ -216,7 +215,7 @@ func (s *spawnScan) update(open func() (*os.File, error)) ([]spawn, error) {
 // subagent's, or can't be read); never looked for again.
 var errChildRefused = errors.New("not streaming the Codex subagent")
 
-// locateChild finds the first rollout file of subagent thread, which
+// locateChildIn finds the first rollout file of subagent thread, which
 // thread launcher spawned (at spawned, the spawn line's time, zero when
 // unknown). It looks in the subagent's own day folder, from the time its
 // ID holds (a UUIDv7), else from spawned, and the days around it (Codex
@@ -225,17 +224,11 @@ var errChildRefused = errors.New("not streaming the Codex subagent")
 // later) and never through a link. The file's session_meta must name
 // thread, a subagent's, spawned by launcher. The first file by the name
 // found is the one: a link or another non-regular file by it is refused.
+// Day folders are listed with list.
 //
 // Every error wraps either ErrUnknownSession (look again later: the file
 // or its session_meta isn't written yet, or a day folder can't be listed
 // for now) or errChildRefused (never look again).
-func locateChild(cfg Config, thread string, spawned time.Time, launcher string) (Rollout, error) {
-	return locateChildIn(cfg, thread, spawned, launcher, func(day string) ([]fs.DirEntry, error) {
-		return readDayFolder(cfg.CodexHome, day)
-	})
-}
-
-// locateChildIn is locateChild, listing day folders with list.
 func locateChildIn(cfg Config, thread string, spawned time.Time, launcher string, list func(day string) ([]fs.DirEntry, error)) (Rollout, error) {
 	if !ValidID(thread) {
 		return Rollout{}, fmt.Errorf("codex: %w %q: %w", errChildRefused, thread, ErrInvalidID)
@@ -275,7 +268,7 @@ func transient(err error) bool {
 	return errors.As(err, &sys) && !errors.Is(err, errNotRollout) && !errors.Is(err, errHeaderTooLarge)
 }
 
-// otherParentError is locateChild's refusal of a subagent's rollout whose
+// otherParentError is locateChildIn's refusal of a subagent's rollout whose
 // session_meta names another parent than the launcher asked for.
 type otherParentError struct {
 	err    error  // wraps errChildRefused
@@ -285,7 +278,7 @@ type otherParentError struct {
 func (e *otherParentError) Error() string { return e.err.Error() }
 func (e *otherParentError) Unwrap() error { return e.err }
 
-// listError is locateChild's error for a day folder it can't list: a
+// listError is locateChildIn's error for a day folder it can't list: a
 // folder of more entries than it reads, or a link (localfs refuses one
 // with an error of its own, not the system's), is refused; the system's
 // errors (a folder unreadable for now, too many open files) are looked at
@@ -299,7 +292,7 @@ func listError(thread string, err error) error {
 }
 
 // checkChild verifies the rollout name in day folder day is subagent
-// thread's, spawned by launcher (see locateChild).
+// thread's, spawned by launcher (see locateChildIn).
 func checkChild(cfg Config, thread, launcher, day, name string) (Rollout, error) {
 	path := filepath.Join(cfg.CodexHome, rolloutsFolder, filepath.FromSlash(day), name)
 	meta, err := readRolloutMeta(cfg.CodexHome, day, name)
@@ -334,7 +327,6 @@ type child struct {
 	thread   string    // its thread ID
 	id       string    // its stream ID, childSessionID(root, thread)
 	launcher string    // the thread that spawned it: the root's or another subagent's
-	parent   string    // the launcher's stream ID
 	spawned  time.Time // the spawn line's time, zero when unknown
 
 	r         Rollout // its first file, once located and verified (r.Path "" until then)
@@ -351,7 +343,6 @@ type child struct {
 	head      headPrint                           // its first bytes as fed: a rewrite is decided again
 
 	sess      sessionsource.Session // nil until started
-	failed    bool                  // its stream couldn't start: started again at a later look
 	told      bool                  // that its start failed was said
 	dropped   bool                  // refused or stopped for good: never looked at again
 	dirty     bool                  // its file changed since the last look
@@ -379,19 +370,11 @@ func (c *child) stopped() string {
 	return "it is not streamed"
 }
 
-// later puts c's next look off: from (minRetry but in tests) after the
-// first failed one, then twice the last wait, at most maxRetry (or from).
-func (c *child) later(now time.Time, from time.Duration) {
-	c.wait = min(max(2*c.wait, from), max(maxRetry, from))
+// later puts c's next look off: lo after the first failed one, then twice
+// the last wait, at most hi.
+func (c *child) later(now time.Time, lo, hi time.Duration) {
+	c.wait = min(max(2*c.wait, lo), hi)
 	c.next = now.Add(c.wait)
-}
-
-// firstRetry is a subagent's first wait between looks.
-func (cfg Config) firstRetry() time.Duration {
-	if cfg.retryFrom > 0 {
-		return cfg.retryFrom
-	}
-	return minRetry
 }
 
 // due reports whether c is to be looked at on the follow's tick: it isn't
@@ -439,29 +422,29 @@ func (c *childThreads) has(name string) bool {
 	return c.ids[id]
 }
 
-// maxChildren is the most subagents a session streams.
-func (cfg Config) maxChildren() int {
-	if cfg.subagentLimit > 0 {
-		return cfg.subagentLimit
-	}
-	return maxSubagents
-}
-
 // refusal starts a report that the root's subagent thread isn't streamed.
 func (f *rolloutFollower) refusal(thread string) string {
 	return NotStreaming + " " + f.r.ID + "'s subagent " + thread
 }
 
-// track follows subagent s, spawned by thread launcher (stream parent),
-// unless it is followed already: a spawn restated, or read again from a
+// parentOf is subagent c's parent stream: its launcher's, the root's or
+// another subagent's.
+func (f *rolloutFollower) parentOf(c *child) string {
+	if c.launcher == f.r.ID {
+		return f.r.ID
+	}
+	return childSessionID(f.r.ID, c.launcher)
+}
+
+// track follows subagent s, spawned by thread launcher, unless it is followed already: a spawn restated, or read again from a
 // file rewritten, is the same subagent. Past the limit it is said once and
 // not followed.
-func (f *rolloutFollower) track(s spawn, launcher, parent string) {
+func (f *rolloutFollower) track(s spawn, launcher string) {
 	if _, ok := f.children[s.thread]; ok || s.thread == f.r.ID {
 		return
 	}
-	if len(f.children) >= f.cfg.maxChildren() {
-		f.reportOnce(fmt.Sprintf("Not streaming more Codex subagents of session %s: the limit is %d.", f.r.ID, f.cfg.maxChildren()))
+	if len(f.children) >= f.cfg.limits.children {
+		f.reportOnce(fmt.Sprintf("Not streaming more Codex subagents of session %s: the limit is %d.", f.r.ID, f.cfg.limits.children))
 		return
 	}
 	id := childSessionID(f.r.ID, s.thread)
@@ -472,7 +455,7 @@ func (f *rolloutFollower) track(s spawn, launcher, parent string) {
 	if f.children == nil {
 		f.children = map[string]*child{}
 	}
-	c := &child{thread: s.thread, id: id, launcher: launcher, parent: parent, spawned: s.at, decider: transcript.NewCodexItemRolloutDecider()}
+	c := &child{thread: s.thread, id: id, launcher: launcher, spawned: s.at, decider: transcript.NewCodexItemRolloutDecider()}
 	f.children[s.thread] = c
 	f.childOrder = append(f.childOrder, c)
 	f.threads.add(s.thread)
@@ -486,7 +469,7 @@ func (f *rolloutFollower) track(s spawn, launcher, parent string) {
 }
 
 // childDays are the day folders where subagent s's rollout is saved, as
-// locateChild looks for it: its ID's day (a UUIDv7's time), else its
+// locateChildIn looks for it: its ID's day (a UUIDv7's time), else its
 // spawn's, and the days before and after (a time zone apart, a rollout
 // named around midnight); nil when neither tells.
 func childDays(s spawn) []string {
@@ -551,7 +534,7 @@ func (f *rolloutFollower) followChildren(all bool) {
 		}
 		spawns, _ := scan.update(func() (*os.File, error) { return f.chain.open(cf) }) //nolint:errcheck // the chain's own read reports its files' errors
 		for _, s := range spawns {
-			f.track(s, f.r.ID, f.r.ID)
+			f.track(s, f.r.ID)
 		}
 	}
 	// Subagents tracked here (a subagent's own) are looked at in this pass.
@@ -562,7 +545,7 @@ func (f *rolloutFollower) followChildren(all bool) {
 		}
 		if c.r.Path == "" && !f.locate(c) {
 			c.dirty = false
-			c.later(now, f.cfg.firstRetry())
+			c.later(now, f.cfg.limits.minRetry, f.cfg.limits.maxRetry)
 			continue
 		}
 		if !f.reverified(c) {
@@ -574,7 +557,7 @@ func (f *rolloutFollower) followChildren(all bool) {
 		if c.sess == nil {
 			if !f.startChild(c) {
 				c.dirty = false
-				c.later(now, f.cfg.firstRetry())
+				c.later(now, f.cfg.limits.minRetry, f.cfg.limits.maxRetry)
 				continue
 			}
 		} else if !c.dirty && !c.unwatched && !all {
@@ -588,7 +571,7 @@ func (f *rolloutFollower) followChildren(all bool) {
 		home, day, name := f.cfg.CodexHome, c.day, c.name
 		spawns, _ := c.scan.update(func() (*os.File, error) { return openRollout(home, day, name) }) //nolint:errcheck // read again at its next change
 		for _, s := range spawns {
-			f.track(s, c.thread, c.id)
+			f.track(s, c.thread)
 		}
 	}
 }
@@ -604,12 +587,12 @@ func (f *rolloutFollower) locate(c *child) bool {
 		// Named first by another rollout than its launcher's (a sibling's
 		// spawn read first, a fork's copied lines): its launcher is the one
 		// its rollout names, when that is the root or a subagent verified.
-		switch launcher, parent, lerr := f.launcherOf(other.parent, c.thread); {
+		switch launcher, lerr := f.launcherOf(other.parent, c.thread); {
 		case errors.Is(lerr, ErrUnknownSession):
 			c.awaits = other.parent
 			return false
 		case lerr == nil:
-			c.launcher, c.parent = launcher, parent
+			c.launcher = launcher
 			r, err = locateChildIn(f.cfg, c.thread, c.spawned, c.launcher, f.listDay)
 		}
 	}
@@ -663,7 +646,7 @@ func (f *rolloutFollower) listDay(day string) ([]fs.DirEntry, error) {
 	return e, err
 }
 
-// launcherOf is the launcher thread and stream ID for a subagent (thread)
+// launcherOf is the launcher thread for a subagent (thread)
 // whose rollout names parent: the root, or a subagent followed and
 // verified (located: its own rollout names its launcher, back to the
 // root), other than itself. Any other parent, followed but not verified
@@ -671,18 +654,18 @@ func (f *rolloutFollower) listDay(day string) ([]fs.DirEntry, error) {
 // for (ErrUnknownSession): two rollouts naming each other, or one naming a
 // foreign session's subagent, never verify. A parent dropped, or the
 // subagent itself, is refused (errChildRefused).
-func (f *rolloutFollower) launcherOf(parent, thread string) (launcher, stream string, err error) {
+func (f *rolloutFollower) launcherOf(parent, thread string) (string, error) {
 	if parent == f.r.ID {
-		return f.r.ID, f.r.ID, nil
+		return f.r.ID, nil
 	}
 	p := f.children[parent]
 	switch {
 	case parent == thread || p != nil && p.dropped:
-		return "", "", fmt.Errorf("codex: %w %s: its parent %s isn't a subagent streamed", errChildRefused, thread, parent)
+		return "", fmt.Errorf("codex: %w %s: its parent %s isn't a subagent streamed", errChildRefused, thread, parent)
 	case p == nil || p.r.Path == "":
-		return "", "", fmt.Errorf("codex: %w %s: its parent %s isn't verified yet", ErrUnknownSession, thread, parent)
+		return "", fmt.Errorf("codex: %w %s: its parent %s isn't verified yet", ErrUnknownSession, thread, parent)
 	}
-	return p.thread, p.id, nil
+	return p.thread, nil
 }
 
 // reverified reports whether located subagent c's rollout is still its:
@@ -731,7 +714,7 @@ func (f *rolloutFollower) startChild(c *child) bool {
 	home, day, name, thread, launcher := f.cfg.CodexHome, c.day, c.name, c.thread, c.launcher
 	tr := sessionsource.Transcript{
 		SessionID:       c.id,
-		ParentSessionID: c.parent,
+		ParentSessionID: f.parentOf(c),
 		Agent:           AgentName,
 		CWD:             f.cfg.Repo,
 		NewAdapter:      subagentAdapter,
@@ -742,14 +725,13 @@ func (f *rolloutFollower) startChild(c *child) bool {
 	}
 	sess, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
-		c.failed = true
 		if f.ctx.Err() == nil && !c.told {
 			c.told = true
 			f.cfg.report(fmt.Sprintf("Cannot stream Codex subagent %s yet (tried again shortly): %v", c.thread, err))
 		}
 		return false
 	}
-	c.sess, c.failed, c.dirty = sess, false, true
+	c.sess, c.dirty = sess, true
 	f.cfg.report("Streaming Codex subagent " + c.thread + " of " + c.launcher)
 	return true
 }
@@ -882,7 +864,7 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 	// last follows, locates or drops one more subagent (a stream stops only
 	// as its subagent is dropped), so the looks are bounded.
 	last := f.childrenState()
-	for range 3*f.cfg.maxChildren() + 1 {
+	for range 3*f.cfg.limits.children + 1 {
 		f.followChildren(true)
 		now := f.childrenState()
 		if now == last {
@@ -967,8 +949,11 @@ func (f *rolloutFollower) childTurns() (running []string, read int64) {
 // streamed.
 func (f *rolloutFollower) unstarted(c *child) {
 	switch {
-	case c.failed:
+	case c.r.Path != "" && c.told: // located, its start failed (said)
 		f.cfg.report(f.refusal(c.thread) + ": it could not be started (see above).")
+		return
+	case c.r.Path != "": // located, its start failed as the follow was cancelled
+		f.cfg.report(f.refusal(c.thread) + ": it could not be started.")
 		return
 	case c.readErr != nil:
 		f.cfg.report(fmt.Sprintf("%s: it couldn't be read: %v.", f.refusal(c.thread), c.readErr))

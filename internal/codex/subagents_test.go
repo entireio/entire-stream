@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -117,27 +116,29 @@ func TestSubagentNaming(t *testing.T) {
 	}
 }
 
-func TestSpawnedThreadsFromTheFixture(t *testing.T) {
+func TestSpawnOfTheFixture(t *testing.T) {
 	t.Parallel()
 	var got []string
 	for _, l := range fixtureLines(t, "parent.jsonl") {
-		got = append(got, threadsOf(spawnedThreads(l))...)
+		if s, ok := spawnOf(l); ok {
+			got = append(got, s.thread)
+		}
 	}
 	if !slices.Equal(got, []string{fixtureChild}) {
 		t.Errorf("the parent's spawned threads = %v, want [%s]", got, fixtureChild)
 	}
 	for i, l := range fixtureLines(t, "child.jsonl") {
-		if s := spawnedThreads(l); s != nil {
+		if s, ok := spawnOf(l); ok {
 			t.Errorf("the child's line %d names %v", i+1, s)
 		}
 	}
-	s := spawnedThreads(fixtureSpawnLine(t))
-	if want := time.Date(2026, 12, 11, 2, 32, 30, 300e6, time.UTC); len(s) != 1 || !s[0].at.Equal(want) {
-		t.Errorf("spawn = %+v, want at %v", s, want)
+	s, ok := spawnOf(fixtureSpawnLine(t))
+	if want := time.Date(2026, 12, 11, 2, 32, 30, 300e6, time.UTC); !ok || !s.at.Equal(want) {
+		t.Errorf("spawn = %+v, %v; want at %v", s, ok, want)
 	}
 }
 
-func TestSpawnedThreadsNamesNothingElse(t *testing.T) {
+func TestSpawnOfNamesNothingElse(t *testing.T) {
 	t.Parallel()
 	line := string(fixtureSpawnLine(t))
 	quoted, err := json.Marshal(line)
@@ -157,13 +158,13 @@ func TestSpawnedThreadsNamesNothingElse(t *testing.T) {
 		{"nested in another field", `{"type":"event_msg","payload":{"type":"other","inner":` + line + `}}`},
 		{"truncated", line[:len(line)-1]},
 	} {
-		if s := spawnedThreads([]byte(c.line)); s != nil {
-			t.Errorf("%s: spawnedThreads = %v, want none", c.name, s)
+		if s, ok := spawnOf([]byte(c.line)); ok {
+			t.Errorf("%s: spawnOf = %v, want none", c.name, s)
 		}
 	}
 	// Without a timestamp the thread is still named, at an unknown time.
-	if s := spawnedThreads([]byte(strings.Replace(line, `"timestamp":"2026-12-11T02:32:30.300Z",`, "", 1))); len(s) != 1 || !s[0].at.IsZero() {
-		t.Errorf("no timestamp: spawnedThreads = %+v", s)
+	if s, ok := spawnOf([]byte(strings.Replace(line, `"timestamp":"2026-12-11T02:32:30.300Z",`, "", 1))); !ok || !s.at.IsZero() {
+		t.Errorf("no timestamp: spawnOf = %+v, %v", s, ok)
 	}
 }
 
@@ -500,18 +501,8 @@ func TestLocateChildRefusesANonRegularFile(t *testing.T) {
 func TestLocateChildRefusesABusyDayFolder(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
-	dir := filepath.Join(cfg.CodexHome, "sessions", filepath.FromSlash(childDay(t, threadB, 0)))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for i := range maxRolloutEntries + 1 {
-		f, err := os.Create(filepath.Join(dir, strconv.Itoa(i)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = f.Close()
-	}
-	_, err := locateChild(cfg, threadB, time.Time{}, threadA)
+	busy := func(string) ([]fs.DirEntry, error) { return nil, errTooManyEntries }
+	_, err := locateChildIn(cfg, threadB, time.Time{}, threadA, busy)
 	refused(t, "a busy day folder", err)
 }
 

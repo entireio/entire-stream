@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"runtime"
 	"slices"
@@ -187,6 +188,13 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// locateChild is locateChildIn, listing Codex's day folders.
+func locateChild(cfg Config, thread string, spawned time.Time, launcher string) (Rollout, error) {
+	return locateChildIn(cfg, thread, spawned, launcher, func(day string) ([]fs.DirEntry, error) {
+		return readDayFolder(cfg.CodexHome, day)
+	})
 }
 
 // skipUnreadable skips a test that makes a file unreadable with its mode

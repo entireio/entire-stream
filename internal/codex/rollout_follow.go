@@ -128,6 +128,7 @@ func follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	if cfg.TurnIdle <= 0 {
 		cfg.TurnIdle = defaultTurnIdle
 	}
+	cfg.limits = cfg.limits.withDefaults()
 	watch, err := trigger.NewFileWatch(trigger.Options{})
 	if err != nil {
 		return fmt.Errorf("codex: %w", err)
@@ -525,8 +526,8 @@ func (f *rolloutFollower) closeChain() {
 // Codex creates it, its nearest existing ancestor (trigger), for the files
 // that matter now (match).
 func (f *rolloutFollower) watch(day string) error {
-	if f.cfg.failWatch != nil {
-		if err := f.cfg.failWatch(day); err != nil {
+	if f.cfg.limits.failWatch != nil {
+		if err := f.cfg.limits.failWatch(day); err != nil {
 			return fmt.Errorf("codex: watch Codex's sessions folder %s: %w", day, err)
 		}
 	}

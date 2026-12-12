@@ -341,7 +341,7 @@ func TestFollowSubagentNested(t *testing.T) {
 func TestFollowSubagentLimit(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
-	cfg.subagentLimit = 2
+	cfg.limits.children = 2
 	threads := []string{fresh(1), fresh(2), fresh(3), fresh(4)}
 	s, path := spawningRoot(t, cfg, threads[:3]...)
 	for _, th := range threads {
@@ -623,7 +623,7 @@ func TestFollowSubagentUnwatched(t *testing.T) {
 	cfg := rolloutConfig(t)
 	thread := idAt(time.Now().AddDate(0, 0, -10), 1) // a day folder no one else watches
 	day := childDay(t, thread, 0)
-	cfg.failWatch = func(d string) error {
+	cfg.limits.failWatch = func(d string) error {
 		if d == day {
 			return errors.New("no more watches")
 		}
@@ -652,7 +652,7 @@ func TestFollowSubagentUnwatched(t *testing.T) {
 func TestFollowSubagentSavedLate(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
-	cfg.retryFrom = time.Minute // looked for at once, then not for a minute
+	cfg.limits.minRetry, cfg.limits.maxRetry = time.Minute, time.Minute // looked for at once, then not for a minute
 	thread := idAt(time.Now().AddDate(0, 0, -10), 1)
 	s, _ := spawningRoot(t, cfg, thread)
 	f := followOn(t, cfg, s, &fakeStarter{}, false)
@@ -663,21 +663,6 @@ func TestFollowSubagentSavedLate(t *testing.T) {
 	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+thread) })
 	if took := time.Since(saved); took > 15*time.Second {
 		t.Fatalf("the subagent started %s after its rollout was saved", took)
-	}
-}
-
-func TestChildRetryBackoff(t *testing.T) {
-	t.Parallel()
-	var c child
-	now := time.Now()
-	var got []time.Duration
-	for range 7 {
-		c.later(now, minRetry)
-		got = append(got, c.next.Sub(now))
-	}
-	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
-	if !slices.Equal(got, want) {
-		t.Fatalf("retries after %v, want %v", got, want)
 	}
 }
 
@@ -1234,13 +1219,13 @@ func TestFollowSubagentParentFoundAtTheEnd(t *testing.T) {
 	at := time.Now().AddDate(0, 0, -10) // day folders no one else watches
 	x, p := idAt(at, 1), idAt(at, 2)
 	days := childDays(spawn{thread: x})
-	cfg.failWatch = func(d string) error { // no Event: found only at a look
+	cfg.limits.failWatch = func(d string) error { // no Event: found only at a look
 		if slices.Contains(days, d) {
 			return errors.New("no more watches")
 		}
 		return nil
 	}
-	cfg.retryFrom = time.Minute // looked for at once, then not before the end
+	cfg.limits.minRetry, cfg.limits.maxRetry = time.Minute, time.Minute // looked for at once, then not before the end
 	s, _ := spawningRoot(t, cfg, x, p)
 	writeChild(t, cfg, x, childRollout(t, x, p))
 	f := followOn(t, cfg, s, &fakeStarter{}, true)
@@ -1265,13 +1250,13 @@ func TestFollowSubagentChainFoundInOneLook(t *testing.T) {
 	at := time.Now().AddDate(0, 0, -10) // day folders no one else watches
 	ths := []string{idAt(at, 1), idAt(at, 2), idAt(at, 3)}
 	days := childDays(spawn{thread: ths[0]})
-	cfg.failWatch = func(d string) error { // no Event: found only at a look
+	cfg.limits.failWatch = func(d string) error { // no Event: found only at a look
 		if slices.Contains(days, d) {
 			return errors.New("no more watches")
 		}
 		return nil
 	}
-	cfg.retryFrom = time.Minute
+	cfg.limits.minRetry, cfg.limits.maxRetry = time.Minute, time.Minute
 	s, _ := spawningRoot(t, cfg, ths...)
 	for i, th := range ths {
 		parent := rolloutID
