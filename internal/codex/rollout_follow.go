@@ -143,7 +143,8 @@ func follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	}
 	f := &rolloutFollower{ctx: ctx, cfg: cfg, starter: sessions, s: s, launched: end != nil, began: began.Truncate(time.Second), w: watch,
 		folders: map[string]*trigger.Folder{}, decider: transcript.NewCodexItemRolloutDecider(),
-		ignored: map[string]bool{}, pending: map[string]int{}, judged: map[string]bool{}, reported: map[string]bool{}, threads: &childThreads{}}
+		ignored: map[string]bool{}, pending: map[string]int{}, judged: map[string]bool{}, reported: map[string]bool{}, threads: &childThreads{},
+		rootDirty: true}
 	defer f.stopAll()
 	defer f.closeChain()
 	if s.rollout.Path != "" {
@@ -208,19 +209,21 @@ type rolloutFollower struct {
 	streamed bool                  // a stream of the session started (it may have stopped since: combine)
 
 	// The session's subagents (subagents.go), once it streams: found from
-	// the spawn records of its files (rootScans, by "y/m/d/name") and of
-	// theirs, by thread, in the order found; threads is the set the
+	// the spawn records of its files (rootScans, read again once rootDirty)
+	// and of theirs, by thread, in the order found; threads is the set the
 	// watch's matchers read.
 	children     map[string]*child
 	childOrder   []*child
+	childMoves   int  // subagents tracked, located, started or dropped: followChildren tells a change
 	childrenSaid bool // their end was said (endChildren, leaveChildren): never again
-	rootScans    map[string]*spawnScan
+	rootScans    fileScans
+	rootDirty    bool // a file of the session's may have changed since its last read for spawns
 	threads      *childThreads
 	listings     map[string][]fs.DirEntry // day folders listed in this look at the subagents (followChildren); nil between looks
 
 	// Once codex exited while a turn ran (Codex 0.167 keeps running it in
-	// the background), the follow drains: it goes on until the turn ends.
-	turns     turns
+	// the background), the follow drains: it goes on until the turn ends
+	// (rootScans' turn marks, and its subagents').
 	draining  bool
 	read      int64        // the session's bytes turns read
 	lastWrite time.Time    // when turns last found them grown, while draining
@@ -307,7 +310,7 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 				// A new day's folder is watched too, for a new session's
 				// rollout or a continuation; a file that couldn't be read
 				// is read again.
-				f.today, f.rescan = dayFolder(now), true
+				f.today, f.rescan, f.rootDirty = dayFolder(now), true, true
 				if f.fire() {
 					return f.err
 				}
@@ -337,7 +340,7 @@ func (f *rolloutFollower) turnRunning() bool {
 	var read int64
 	var err error
 	if f.chain != nil && f.sess != nil && len(f.chain.files) > 0 {
-		running, read, err = f.turns.update(f.chain.files, f.chain.open)
+		running, read, err = f.rootScans.update(f.chain.files, f.chain.open)
 	}
 	// Its subagents' turns and writes count too: the root may wait on one.
 	kids, childRead := f.childTurns()
@@ -417,6 +420,7 @@ func (f *rolloutFollower) note(ev trigger.Event) {
 			return
 		}
 	}
+	f.rootDirty = true // a subagent's change alone doesn't read the session's files for spawns
 	switch {
 	case ev.Folder == nil || ev.Name == "":
 		f.rescan = true
@@ -970,23 +974,40 @@ func (f *rolloutFollower) decide() (item, decided bool, err error) {
 		return false, false, err
 	}
 	defer file.Close()
+	item, decided, err = feedDecider(f.decider, file, &f.fed)
+	switch {
+	case errors.Is(err, errTooLargeToDecide):
+		return false, false, fmt.Errorf("%w (over %d MiB)", err, maxDecide>>20)
+	case err != nil:
+		return false, false, fmt.Errorf("read %s: %w", f.r.Path, err)
+	}
+	return item, decided, nil
+}
+
+// feedDecider feeds d file's bytes from *fed on, counting them in *fed,
+// until it decides whether the rollout takes the item path or the file's
+// end; past maxDecide in all, undecided, it returns errTooLargeToDecide.
+func feedDecider(d *transcript.CodexItemRolloutDecider, file *os.File, fed *int64) (item, decided bool, err error) {
+	if st, err := file.Stat(); err == nil && st.Size() <= *fed {
+		return false, false, nil // nothing new
+	}
 	buf := make([]byte, 256<<10)
 	for {
-		n, rerr := file.ReadAt(buf, f.fed)
+		n, rerr := file.ReadAt(buf, *fed)
 		if n > 0 {
-			f.fed += int64(n)
-			if item, decided = f.decider.Feed(buf[:n]); decided {
+			*fed += int64(n)
+			if item, decided = d.Feed(buf[:n]); decided {
 				return item, true, nil
 			}
 		}
-		if f.fed > maxDecide {
-			return false, false, fmt.Errorf("%w (over %d MiB)", errTooLargeToDecide, maxDecide>>20)
+		if *fed > maxDecide {
+			return false, false, errTooLargeToDecide
 		}
 		if errors.Is(rerr, io.EOF) {
 			return false, false, nil
 		}
 		if rerr != nil {
-			return false, false, fmt.Errorf("read %s: %w", f.r.Path, rerr)
+			return false, false, rerr //nolint:wrapcheck // the callers say what was read
 		}
 	}
 }

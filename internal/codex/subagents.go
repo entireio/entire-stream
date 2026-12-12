@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -26,7 +25,7 @@ const (
 	// childSep joins a root session's ID and a subagent's thread ID in the
 	// subagent's stream ID, as Claude's and OpenCode's subagents are named.
 	childSep = ":agent:"
-	// maxSpawnLine bounds a rollout line spawnScan reads, its newline
+	// maxSpawnLine bounds a rollout line read for a spawn (lineScan), its newline
 	// included: a spawn record is a few hundred bytes, while other lines
 	// (the tools on offer, a long output) can run to megabytes.
 	maxSpawnLine = 1 << 20
@@ -156,60 +155,6 @@ func (h *headPrint) note(f *os.File, read int64) {
 	h.b = buf[:n]
 }
 
-// spawnScan finds the subagents one rollout file spawns, reading each
-// complete line once as the file grows.
-type spawnScan struct {
-	off  int64 // bytes read, always up to a newline
-	head headPrint
-}
-
-// update reads the file's (opened with open) complete lines from where the
-// last update stopped and returns the subagents they spawn, in order (a
-// thread restated, or named again after a rewrite, is returned again: the
-// follower knows its children). A line longer than maxSpawnLine is skipped; a
-// partial last line is read again once complete; a file rewritten shorter
-// is read from its start.
-func (s *spawnScan) update(open func() (*os.File, error)) ([]spawn, error) {
-	f, err := open()
-	if err != nil {
-		return nil, fmt.Errorf("codex: read the session's subagents: %w", err)
-	}
-	defer f.Close()
-	if st, err := f.Stat(); err == nil && st.Size() < s.off || s.head.changed(f) { // rewritten: read it again
-		s.off, s.head = 0, headPrint{}
-	}
-	defer func() { s.head.note(f, s.off) }()
-	if _, err := f.Seek(s.off, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("codex: read the session's subagents: %w", err)
-	}
-	r := bufio.NewReaderSize(f, 64*1024)
-	var found []spawn
-	var line []byte // the line so far, unless it passed maxSpawnLine
-	var n int64     // the line's bytes so far
-	for {
-		part, err := r.ReadSlice('\n')
-		n += int64(len(part))
-		if n <= maxSpawnLine {
-			line = append(line, part...)
-		}
-		if err == nil { // a complete line
-			if sp, ok := spawnOf(line); ok && n <= maxSpawnLine {
-				found = append(found, sp)
-			}
-			s.off += n
-			line, n = line[:0], 0
-			continue
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		if errors.Is(err, io.EOF) { // a partial line is read again when complete
-			return found, nil
-		}
-		return found, fmt.Errorf("codex: read the session's subagents: %w", err)
-	}
-}
-
 // errChildRefused: a spawned subagent's rollout can't be streamed as the
 // launcher's child (it names another session or parent, isn't a
 // subagent's, or can't be read); never looked for again.
@@ -334,14 +279,15 @@ type child struct {
 	readErr   error   // the system's error reading its rollout or folder at the last look
 	readTold  bool    // that it couldn't be read was said
 	day, name string  // its day folder (y/m/d) and file name, once located
-	scan      spawnScan
-	turn      turnState                           // its turns: whether one runs, how much was read
-	live      bool                                // its file changed during this follow: a turn of it running holds the end
-	turnHead  headPrint                           // its first bytes as turn read them: a rewrite is read again
-	decider   *transcript.CodexItemRolloutDecider // fed until decided
-	fed       int64                               // bytes fed to decider
-	decided   bool                                // decider decided: fed no more
-	head      headPrint                           // its first bytes as fed: a rewrite is decided again
+	// Its file as the follower reads it: its lines (its turns, the
+	// subagents it spawns), the item-path decider fed it (nil once
+	// decided) and its first bytes as read, which tell a rewrite from its
+	// start (reverified): all are read again from it.
+	lines   lineScan
+	decider *transcript.CodexItemRolloutDecider
+	fed     int64 // bytes fed to decider
+	head    headPrint
+	live    bool // its file changed during this follow: a turn of it running holds the end
 
 	sess      sessionsource.Session // nil until started
 	told      bool                  // that its start failed was said
@@ -365,7 +311,7 @@ const (
 // running reports whether a turn of c runs: the last turn mark of its file
 // started one, and its file changed during this follow (an earlier run's
 // subagent left mid-turn never ends it).
-func (c *child) running() bool { return c.turn.running && c.live }
+func (c *child) running() bool { return c.lines.running && c.live }
 
 // stopped says what dropping c does to its stream: none started, or
 // stopped and left open.
@@ -464,6 +410,7 @@ func (f *rolloutFollower) track(s spawn, launcher string) {
 	c := &child{thread: s.thread, id: id, launcher: launcher, spawned: s.at, decider: transcript.NewCodexItemRolloutDecider()}
 	f.children[s.thread] = c
 	f.childOrder = append(f.childOrder, c)
+	f.childMoves++
 	f.threads.add(s.thread)
 	// Its rollout's creation is then an Event: it is found at once, not at
 	// its next look.
@@ -495,6 +442,7 @@ func childDays(s spawn) []string {
 // launcher that does. A started one's stream is stopped, left open.
 func (f *rolloutFollower) drop(c *child, msg string) {
 	c.dropped = true
+	f.childMoves++
 	if c.sess != nil {
 		c.sess.Stop()
 		c.sess = nil
@@ -516,32 +464,29 @@ func (f *rolloutFollower) drop(c *child, msg string) {
 // good when it isn't the launcher's subagent's), its stream started (a
 // start that fails is said once and tried again later) and told of its
 // changes. Until it is found and started it is looked at again at its
-// file's change or once its wait (later) is over. all looks at every
-// subagent's file, not only the ones whose change was noted or whose wait
-// is over (the end).
-func (f *rolloutFollower) followChildren(all bool) {
+// file's change or once its wait (later) is over. The session's own files
+// are read for spawns once they changed (rootDirty). all looks at every
+// file, not only the ones whose change was noted or whose wait is over
+// (the end). It reports whether a subagent was tracked, located, started
+// or dropped.
+func (f *rolloutFollower) followChildren(all bool) (changed bool) {
 	// Once the session streamed: while its own stream starts again (a
 	// continuation), its subagents stream on.
 	if f.chain == nil || !f.streamed {
-		return
+		return false
 	}
+	moves := f.childMoves
 	now := time.Now()
 	f.listings = map[string][]fs.DirEntry{}
 	defer func() { f.listings = nil }()
-	for _, cf := range f.chain.files {
-		key := cf.day + "/" + cf.name
-		scan := f.rootScans[key]
-		if scan == nil {
-			if f.rootScans == nil {
-				f.rootScans = map[string]*spawnScan{}
-			}
-			scan = &spawnScan{}
-			f.rootScans[key] = scan
+	if f.rootDirty || all {
+		f.rootDirty = false
+		if _, _, err := f.rootScans.update(f.chain.files, f.chain.open); err != nil {
+			f.rootDirty = true // read again at the next look (the chain's own read reports its files' errors)
 		}
-		spawns, _ := scan.update(func() (*os.File, error) { return f.chain.open(cf) }) //nolint:errcheck // the chain's own read reports its files' errors
-		for _, s := range spawns {
-			f.track(s, f.r.ID)
-		}
+	}
+	for _, s := range f.rootScans.take(f.chain.files) {
+		f.track(s, f.r.ID)
 	}
 	// Subagents tracked here (a subagent's own) are looked at in this pass.
 	for i := 0; i < len(f.childOrder); i++ { //nolint:intrange // it grows in the loop
@@ -554,29 +499,47 @@ func (f *rolloutFollower) followChildren(all bool) {
 			c.later(now, f.cfg.limits.minRetry, f.cfg.limits.maxRetry)
 			continue
 		}
-		if c.sess != nil && !c.dirty && !c.unwatched && !all {
+		if c.sess != nil && !c.dirty && !c.unwatched && !all && len(c.lines.spawns) == 0 {
 			continue // started, its file unchanged (a rewrite is a change too)
 		}
-		if !f.reverified(c) {
-			continue
+		file, err := f.openFile(c)
+		if err != nil {
+			file = nil // read at its next change; its stream opens it itself
 		}
-		if c.unwatched {
-			f.watchChild(c)
+		f.look(c, file, now)
+		if file != nil {
+			_ = file.Close()
 		}
-		if c.sess == nil && !f.startChild(c) {
-			c.dirty = false
-			c.later(now, f.cfg.limits.minRetry, f.cfg.limits.maxRetry)
-			continue
-		}
-		c.dirty = false
-		if f.itemPath(c, false) {
-			continue
-		}
-		c.sess.Changed()
-		spawns, _ := c.scan.update(func() (*os.File, error) { return f.openFile(c) }) //nolint:errcheck // read again at its next change
-		for _, s := range spawns {
-			f.track(s, c.thread)
-		}
+	}
+	return f.childMoves != moves
+}
+
+// look is a look at located subagent c, its file opened once for it (nil
+// when it can't be: read at its next change): its file verified again if
+// rewritten, decided, its stream started (or told of the change), and its
+// spawns tracked.
+func (f *rolloutFollower) look(c *child, file *os.File, now time.Time) {
+	if file != nil && !f.reverified(c, file) {
+		return
+	}
+	if c.unwatched {
+		f.watchChild(c)
+	}
+	c.dirty = false
+	if f.itemPath(c, file, false) {
+		return
+	}
+	if c.sess == nil && !f.startChild(c) {
+		c.later(now, f.cfg.limits.minRetry, f.cfg.limits.maxRetry)
+		return
+	}
+	c.sess.Changed()
+	if file != nil {
+		_ = c.lines.update(file) //nolint:errcheck // read again at its next change
+		c.head.note(file, c.lines.off)
+	}
+	for _, s := range c.lines.take() {
+		f.track(s, c.thread)
 	}
 }
 
@@ -621,6 +584,7 @@ func (f *rolloutFollower) locate(c *child) bool {
 		return false
 	}
 	c.r, c.day, c.name = r, day, filepath.Base(r.Path)
+	f.childMoves++
 	if f.folders[day] == nil {
 		f.watchChild(c)
 	}
@@ -672,21 +636,19 @@ func (f *rolloutFollower) launcherOf(parent, thread string) (string, error) {
 	return p.thread, nil
 }
 
-// reverified reports whether located subagent c's rollout is still its:
-// one rewritten from its start (its first bytes as read differ) is
-// verified again (checkChild), and c dropped, its subagents too, unless it
-// still is: the rewritten content is never streamed.
-func (f *rolloutFollower) reverified(c *child) bool {
-	file, err := f.openFile(c)
-	if err != nil {
-		return true // looked at again at its next change
-	}
-	changed := c.head.changed(file) || c.scan.head.changed(file)
-	_ = file.Close()
-	if !changed {
+// reverified reports whether located subagent c's rollout (file) is still
+// its: one rewritten from its start (its first bytes as read differ) is
+// read again from its start (its lines, its decision), verified again
+// (checkChild), and c dropped, its subagents too, unless it still is: the
+// rewritten content is never streamed.
+func (f *rolloutFollower) reverified(c *child, file *os.File) bool {
+	if !c.head.changed(file) {
 		return true
 	}
-	if _, err = checkChild(f.cfg, c.thread, c.launcher, c.day, c.name); err == nil {
+	c.lines, c.head, c.fed = lineScan{}, headPrint{}, 0
+	c.decider = transcript.NewCodexItemRolloutDecider()
+	_, err := checkChild(f.cfg, c.thread, c.launcher, c.day, c.name)
+	if err == nil {
 		return true
 	}
 	what := c.stopped()
@@ -721,9 +683,6 @@ func (f *rolloutFollower) watchChild(c *child) {
 // response_item adapter its rollout takes. A failure is said once, as a
 // retry, and the start tried again at the next look.
 func (f *rolloutFollower) startChild(c *child) bool {
-	if f.itemPath(c, false) {
-		return false
-	}
 	home, day, name, thread, launcher := f.cfg.CodexHome, c.day, c.name, c.thread, c.launcher
 	tr := sessionsource.Transcript{
 		SessionID:       c.id,
@@ -744,7 +703,8 @@ func (f *rolloutFollower) startChild(c *child) bool {
 		}
 		return false
 	}
-	c.sess, c.dirty = sess, true
+	c.sess = sess
+	f.childMoves++
 	f.cfg.report("Streaming Codex subagent " + c.thread + " of " + c.launcher)
 	return true
 }
@@ -803,56 +763,52 @@ func openChild(home, day, name, thread, launcher string) (*os.File, error) {
 	return f, nil
 }
 
-// itemPath feeds subagent c's decider what it hasn't read of c's file (up
-// to maxDecide) and reports whether the rollout takes the item path, which
-// the response_item adapter c streams with doesn't read: c is then
-// stopped for good, said once (a Codex that saves its subagents' turns as
-// items needs another adapter). final flushes the decider: the file is
-// complete.
-func (f *rolloutFollower) itemPath(c *child, final bool) bool {
-	file, err := f.openFile(c)
-	if err == nil && c.head.changed(file) { // rewritten: decided again from its start
-		c.fed, c.decided, c.head = 0, false, headPrint{}
-		c.decider = transcript.NewCodexItemRolloutDecider()
-	}
-	if c.decided {
-		if err == nil {
-			_ = file.Close()
-		}
-		return false
+// itemPath feeds subagent c's decider what it hasn't read of c's file
+// (file, nil when it can't be opened; up to maxDecide) and reports whether
+// the rollout takes the item path, which the response_item adapter c
+// streams with doesn't read: c is then stopped for good, said once (a
+// Codex that saves its subagents' turns as items needs another adapter).
+// final flushes the decider: the file is complete. Once decided, nothing
+// is read.
+func (f *rolloutFollower) itemPath(c *child, file *os.File, final bool) bool {
+	if c.decider == nil {
+		return false // decided: the response_item path
 	}
 	var item, decided bool
-	if err == nil {
-		buf := make([]byte, 256<<10)
-		for !decided && c.fed <= maxDecide {
-			n, rerr := file.ReadAt(buf, c.fed)
-			if n > 0 {
-				c.fed += int64(n)
-				item, decided = c.decider.Feed(buf[:n])
-			}
-			if rerr != nil {
-				break
-			}
+	if file != nil {
+		var err error
+		item, decided, err = feedDecider(c.decider, file, &c.fed)
+		if errors.Is(err, errTooLargeToDecide) {
+			decided = true // undecided past what is read to decide: the response_item path, as Convert takes
 		}
-		c.head.note(file, c.fed)
-		_ = file.Close()
 	}
 	if !decided && final {
 		item, decided = c.decider.Flush()
 	}
-	if !decided && c.fed > maxDecide {
-		decided = true // undecided past what is read to decide: the response_item path, as Convert takes
-	}
 	if !decided {
 		return false
 	}
-	c.decided = true
+	c.decider = nil
 	if !item {
 		return false
 	}
 	what := c.stopped()
 	f.drop(c, fmt.Sprintf("%s: its saved file takes the item path, which a Codex subagent's stream doesn't read (a newer Codex); %s.", f.refusal(c.thread), what))
 	return true
+}
+
+// finalItemPath is itemPath at the end (the file complete), its file
+// opened only while c is undecided.
+func (f *rolloutFollower) finalItemPath(c *child) bool {
+	if c.decider == nil {
+		return false
+	}
+	file, err := f.openFile(c)
+	if err != nil {
+		return f.itemPath(c, nil, true) // decided by what was read
+	}
+	defer file.Close()
+	return f.itemPath(c, file, true)
 }
 
 // childrenDue is whether a subagent is to be looked at on the follow's
@@ -876,14 +832,10 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 	// the subagent waiting for it start at the next). Each look but the
 	// last follows, locates or drops one more subagent (a stream stops only
 	// as its subagent is dropped), so the looks are bounded.
-	last := f.childrenState()
 	for range 3*f.cfg.limits.children + 1 {
-		f.followChildren(true)
-		now := f.childrenState()
-		if now == last {
+		if !f.followChildren(true) {
 			break
 		}
-		last = now
 	}
 	f.childTurns()
 	var named []sessionsource.Named
@@ -897,7 +849,7 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 			c.sess = nil
 			f.cfg.report(fmt.Sprintf("Codex subagent %s: its turn still runs; stopped streaming and left the stream open ('entire stream codex -- resume %s' streams the rest)", c.thread, f.r.ID))
 		case c.sess != nil:
-			if !f.itemPath(c, true) {
+			if !f.finalItemPath(c) {
 				named = append(named, sessionsource.Named{Name: "Codex subagent " + c.thread, Session: c.sess})
 			}
 		default:
@@ -907,56 +859,30 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 	return named
 }
 
-// childrenState counts the subagents followed, located, started and
-// dropped: a look that changes none of them changed nothing the end says.
-func (f *rolloutFollower) childrenState() [4]int {
-	var n [4]int
-	n[0] = len(f.childOrder)
-	for _, c := range f.childOrder {
-		if c.r.Path != "" {
-			n[1]++
-		}
-		if c.sess != nil {
-			n[2]++
-		}
-		if c.dropped {
-			n[3]++
-		}
-	}
-	return n
-}
-
-// childTurns reads the turns of the subagents found (turnState; a file
-// rewritten from its start, even longer, is read again from it) and
-// returns the threads of those whose turn still runs and how many bytes of
-// their files were read in all. A file that can't be read keeps what it
-// had. Only a subagent live in this run (child.running) has a turn
-// running: one whose file an earlier run left mid-turn (Codex killed
-// mid-subagent) and that hasn't changed since the follow began holds
-// nothing.
+// childTurns reads what the files of the subagents found gained
+// (lineScan; a file rewritten from its start is read again from it at its
+// next look, reverified) and returns the threads of those whose turn
+// still runs and how many bytes of their files were read in all. A file
+// that can't be read keeps what it had. Only a subagent live in this run
+// (child.running) has a turn running: one whose file an earlier run left
+// mid-turn (Codex killed mid-subagent) and that hasn't changed since the
+// follow began holds nothing.
 func (f *rolloutFollower) childTurns() (running []string, read int64) {
 	for _, c := range f.childOrder {
 		if c.dropped || c.r.Path == "" {
 			continue
 		}
-		_ = c.turn.update(chainFile{day: c.day, name: c.name}, func(chainFile) (*os.File, error) { //nolint:errcheck // read again at the next look
-			file, err := f.openFile(c)
-			if err != nil {
-				return nil, err
-			}
-			if c.turnHead.changed(file) { // rewritten, even longer: read from its start
-				c.turn, c.turnHead = turnState{}, headPrint{}
-			}
-			if st, err := file.Stat(); err == nil { // its first bytes as now: update reads on from them
-				c.turnHead.note(file, st.Size())
+		if file, err := f.openFile(c); err == nil {
+			if st, err := file.Stat(); err == nil {
 				c.live = c.live || !st.ModTime().Before(f.began)
 			}
-			return file, nil
-		})
+			_ = c.lines.update(file) //nolint:errcheck // read again at the next look
+			_ = file.Close()
+		}
 		if c.running() {
 			running = append(running, c.thread)
 		}
-		read += c.turn.off
+		read += c.lines.off
 	}
 	return running, read
 }

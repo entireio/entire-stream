@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/entireio/cli/transcript"
-
 	"github.com/entireio/entire-stream/internal/trigger"
 )
 
@@ -168,7 +166,7 @@ func TestSpawnOfNamesNothingElse(t *testing.T) {
 	}
 }
 
-// scanFile is a spawnScan's file in a temp folder.
+// scanFile is a fileScan's file in a temp folder.
 type scanFile struct {
 	t    *testing.T
 	path string
@@ -201,13 +199,12 @@ func (f scanFile) appendText(content string) {
 func (f scanFile) open() (*os.File, error) { return os.Open(f.path) }
 
 // scan runs s on f and returns the threads it found new.
-func (f scanFile) scan(s *spawnScan) []string {
+func (f scanFile) scan(s *fileScan) []string {
 	f.t.Helper()
-	got, err := s.update(f.open)
-	if err != nil {
+	if err := s.update(chainFile{name: filepath.Base(f.path)}, func(chainFile) (*os.File, error) { return f.open() }); err != nil {
 		f.t.Fatal(err)
 	}
-	return threadsOf(got)
+	return threadsOf(s.lines.take())
 }
 
 // spawnLineOf is the fixture's spawn line naming thread instead.
@@ -221,7 +218,7 @@ func TestSpawnScan(t *testing.T) {
 	f := newScanFile(t)
 	parent := fixtureLines(t, "parent.jsonl")
 	f.write(string(bytes.Join(parent[:10], []byte("\n"))) + "\n")
-	var s spawnScan
+	var s fileScan
 	if got := f.scan(&s); got != nil {
 		t.Fatalf("before the spawn: %v", got)
 	}
@@ -252,7 +249,7 @@ func TestSpawnScanSkipsALongLine(t *testing.T) {
 	// field), then an ordinary spawn line.
 	long := strings.Replace(spawnLineOf(t, threadA), `"ordinal":15,`, `"pad":"`+strings.Repeat("x", maxSpawnLine)+`",`, 1)
 	f.write(long + spawnLineOf(t, threadB))
-	var s spawnScan
+	var s fileScan
 	if got := f.scan(&s); !slices.Equal(got, []string{threadB}) {
 		t.Fatalf("got %v, want only [%s]", got, threadB)
 	}
@@ -268,28 +265,42 @@ func TestSpawnScanSkipsALongLine(t *testing.T) {
 	}
 }
 
-func TestSpawnScanRereadsARewrittenFile(t *testing.T) {
+// A file rewritten from its start, shorter or longer than what was read,
+// is read again from it: each spawn in it is named again (the follower
+// knows its children), none missed, and what is appended later is read
+// on from there.
+func TestFileScanReadsARewriteAgain(t *testing.T) {
 	t.Parallel()
-	f := newScanFile(t)
 	other := `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n"
-	f.write(strings.Repeat(other, 40) + spawnLineOf(t, threadA))
-	var s spawnScan
-	if got := f.scan(&s); !slices.Equal(got, []string{threadA}) {
-		t.Fatalf("got %v", got)
-	}
-	// Rewritten shorter: read from its start, every spawn named again
-	// (the follower knows its children).
-	f.write(spawnLineOf(t, threadA) + spawnLineOf(t, threadB))
-	if got := f.scan(&s); !slices.Equal(got, []string{threadA, threadB}) {
-		t.Fatalf("after the rewrite: %v, want [%s %s]", got, threadA, threadB)
+	for _, c := range []struct {
+		name, before, after string
+		want                []string
+	}{
+		{"shorter", strings.Repeat(other, 40) + spawnLineOf(t, threadA), spawnLineOf(t, threadA) + spawnLineOf(t, threadB), []string{threadA, threadB}},
+		{"longer", spawnLineOf(t, threadA), spawnLineOf(t, threadB) + strings.Repeat("x", 4096) + "\n", []string{threadB}},
+	} {
+		f := newScanFile(t)
+		var s fileScan
+		f.write(c.before)
+		if got := f.scan(&s); !slices.Equal(got, []string{threadA}) {
+			t.Fatalf("%s: first scan %v", c.name, got)
+		}
+		f.write(c.after)
+		if got := f.scan(&s); !slices.Equal(got, c.want) {
+			t.Fatalf("%s: rewritten: %v, want %v", c.name, got, c.want)
+		}
+		f.appendText(spawnLineOf(t, threadC))
+		if got := f.scan(&s); !slices.Equal(got, []string{threadC}) {
+			t.Fatalf("%s: appended: %v, want [%s]", c.name, got, threadC)
+		}
 	}
 }
 
 func TestSpawnScanOpenError(t *testing.T) {
 	t.Parallel()
 	f := newScanFile(t) // never written
-	var s spawnScan
-	if _, err := s.update(f.open); err == nil {
+	var s fileScan
+	if err := s.update(chainFile{name: "missing"}, func(chainFile) (*os.File, error) { return f.open() }); err == nil {
 		t.Fatal("no error for a missing file")
 	}
 }
@@ -560,76 +571,44 @@ func TestListErrorNamesCodex(t *testing.T) {
 	}
 }
 
-// A rollout rewritten (its first bytes changed), longer than what was
-// read, is read again from its start: a spawn in it isn't missed.
-func TestSpawnScanRewrittenLonger(t *testing.T) {
+// A subagent's rollout rewritten from its start (its first bytes changed),
+// still its own, is read again from it at the next look: its decision (one
+// now taking the item path is stopped, though decided before), its turns
+// (a turn started in the new content runs) and its spawns (one named in
+// it is tracked).
+func TestChildReadAgainWhenRewritten(t *testing.T) {
 	t.Parallel()
-	f := newScanFile(t)
-	var s spawnScan
-	f.write(spawnLineOf(t, threadA))
-	if got := f.scan(&s); !slices.Equal(got, []string{threadA}) {
-		t.Fatalf("first scan %v", got)
-	}
-	f.write(spawnLineOf(t, threadB) + strings.Repeat("x", 4096) + "\n")
-	if got := f.scan(&s); !slices.Equal(got, []string{threadB}) {
-		t.Fatalf("rewritten longer: %v, want [%s]", got, threadB)
-	}
-	f.appendText(spawnLineOf(t, threadC)) // read on from there, not again
-	if got := f.scan(&s); !slices.Equal(got, []string{threadC}) {
-		t.Fatalf("appended: %v, want [%s]", got, threadC)
-	}
-}
-
-// A subagent's rollout rewritten from its start (its first bytes changed)
-// is decided again from its start: one now taking the item path is
-// stopped, though it was decided before.
-func TestChildDecidedAgainWhenRewritten(t *testing.T) {
-	t.Parallel()
-	cfg := rolloutConfig(t)
-	thread := fresh(1)
-	day := childDay(t, thread, 0)
 	start := `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"c1"}}` + "\n"
 	user := `{"timestamp":"2026-12-10T23:10:13.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"work"}]}}` + "\n"
-	done := `{"timestamp":"2026-12-10T23:10:14.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"c1"}}` + "\n"
-	path := writeRollout(t, cfg, day, childRolloutName(thread), subagentMeta(thread, threadA)+start+user+done)
-	f := &rolloutFollower{cfg: cfg, r: Rollout{ID: threadA}, reported: map[string]bool{}, threads: &childThreads{}}
-	c := &child{thread: thread, day: day, name: childRolloutName(thread), decider: transcript.NewCodexItemRolloutDecider()}
-	if f.itemPath(c, false) || !c.decided {
-		t.Fatalf("a response_item rollout: item path, or undecided (%v)", c.decided)
-	}
 	item := `{"timestamp":"2026-12-10T23:10:13.200Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"c1","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"work"}]}}}` + "\n"
-	rewritten := strings.Replace(subagentMeta(thread, threadA), "2026-12-10T23:10:12.473Z", "2026-12-10T23:10:12.999Z", 1) + start + item
-	if err := os.WriteFile(path, []byte(rewritten), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !f.itemPath(c, false) || !c.dropped {
-		t.Fatal("rewritten to the item path: not stopped")
-	}
-}
-
-// A subagent's file rewritten from its start, longer than before, is read
-// for its turns again from its start: a turn that ran in the old content
-// runs no more when the new content has none running.
-func TestChildTurnsReadAgainWhenRewritten(t *testing.T) {
-	t.Parallel()
-	cfg := rolloutConfig(t)
-	thread := fresh(1)
-	day := childDay(t, thread, 0)
-	start := `{"timestamp":"2026-12-10T23:10:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"c1"}}` + "\n"
-	path := writeRollout(t, cfg, day, childRolloutName(thread), subagentMeta(thread, threadA)+start)
-	f := &rolloutFollower{cfg: cfg, r: Rollout{ID: threadA}, reported: map[string]bool{}, threads: &childThreads{}}
-	c := &child{thread: thread, day: day, name: childRolloutName(thread), r: Rollout{ID: thread, Path: path}}
-	f.childOrder = []*child{c}
-	if running, _ := f.childTurns(); len(running) != 1 {
-		t.Fatalf("a turn started: running %v", running)
-	}
-	user := `{"timestamp":"2026-12-10T23:10:13.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"` + strings.Repeat("x", 400) + `"}]}}` + "\n"
-	rewritten := strings.Replace(subagentMeta(thread, threadA), "2026-12-10T23:10:12.473Z", "2026-12-10T23:10:12.999Z", 1) + user
-	if err := os.WriteFile(path, []byte(rewritten), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if running, _ := f.childTurns(); len(running) != 0 {
-		t.Fatalf("rewritten longer, no turn started: running %v", running)
+	done := `{"timestamp":"2026-12-10T23:10:14.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"c1"}}` + "\n"
+	next := `{"timestamp":"2026-12-10T23:10:15.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"c2"}}` + "\n"
+	for _, itemPath := range []bool{false, true} {
+		thread, spawned := fresh(1), fresh(2)
+		f, _ := lookingFollower(t, thread)
+		c := f.children[thread]
+		if c.decider != nil || c.running() {
+			t.Fatalf("before the rewrite: decided %v, running %v", c.decider == nil, c.running())
+		}
+		rewritten := strings.Replace(subagentMeta(thread, rolloutID), "2026-12-10T23:10:12.473Z", "2026-12-10T23:10:12.999Z", 1) + start + user + done + next + spawnLineOf(t, spawned)
+		if itemPath {
+			rewritten = strings.Replace(rewritten, user, item, 1)
+		}
+		if err := os.WriteFile(c.r.Path, []byte(rewritten), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c.dirty = true
+		f.followChildren(false)
+		if itemPath {
+			if !c.dropped {
+				t.Fatal("rewritten to the item path: not stopped")
+			}
+			continue
+		}
+		f.childTurns()
+		if c.dropped || c.decider != nil || !c.running() || f.children[spawned] == nil {
+			t.Fatalf("rewritten: dropped %v, decided %v, running %v, its spawn tracked %v", c.dropped, c.decider == nil, c.running(), f.children[spawned] != nil)
+		}
 	}
 }
 
@@ -728,5 +707,25 @@ func TestFollowChildrenOpensOnlyWhatChanged(t *testing.T) {
 	f.followChildren(false)
 	if opened[childRolloutName(a)] == 0 || opened[childRolloutName(b)] != 0 {
 		t.Fatalf("a look after A's change opened %v", opened)
+	}
+}
+
+// A subagent's change alone doesn't read the session's own files for
+// spawns again; a change of the session's (rootDirty, from an Event) does.
+func TestFollowChildrenReadsTheRootOnlyWhenItChanged(t *testing.T) {
+	t.Parallel()
+	a, b := fresh(1), fresh(2)
+	f, _ := lookingFollower(t, a)
+	writeChild(t, f.cfg, b, childRollout(t, b, rolloutID))
+	appendFile(t, f.r.Path, spawnLineOf(t, b))
+	f.children[a].dirty = true
+	f.followChildren(false)
+	if f.children[b] != nil {
+		t.Fatal("a subagent's change read the session's files")
+	}
+	f.note(trigger.Event{Folder: &trigger.Folder{Home: f.cfg.CodexHome, Path: []string{rolloutsFolder, f.day}}, Name: f.name})
+	f.followChildren(false)
+	if c := f.children[b]; c == nil || c.sess == nil {
+		t.Fatal("the session's change didn't find its new subagent")
 	}
 }

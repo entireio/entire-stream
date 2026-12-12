@@ -16,7 +16,7 @@ func turnLine(kind, turn string) string {
 	return `{"timestamp":"2030-01-02T03:04:05.000Z","type":"event_msg","payload":{"type":"` + kind + `","turn_id":"` + turn + `"}}` + "\n"
 }
 
-// turnState follows task_started, task_complete and turn_aborted as the
+// lineScan follows task_started, task_complete and turn_aborted as the
 // file grows: a long task_complete counts, a line of another type quoting
 // one doesn't, a partial line waits for its newline, and a new file (a
 // continuation) or a rewritten one is read from its start.
@@ -35,7 +35,7 @@ func TestTurnState(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var ts turns
+	var ts fileScans
 	var files []chainFile
 	check := func(what, name string, want bool) {
 		t.Helper()
