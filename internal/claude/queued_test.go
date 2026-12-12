@@ -160,3 +160,24 @@ func TestQueuedArrayPromptKeepsOnlyTextAndImages(t *testing.T) {
 		t.Fatalf("a prompt of no text or image became %s", got)
 	}
 }
+
+func TestUnwrapEntireStreamPluginPrompt(t *testing.T) {
+	line := []byte(`{"parentUuid":"p1","isSidechain":false,"type":"user","uuid":"u1","timestamp":"2026-12-12T02:56:48.993Z","origin":{"kind":"plugin","name":"entire-stream"},"pluginPrompt":{"name":"entire-stream","text":"can you run a subagent"},"message":{"role":"user","content":"The entire-stream plugin sent a message:\ncan you run a subagent\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above."}}` + "\n")
+
+	got, err := transcript.Parse(fold(t, NewAdapter(), [][]byte{line}), convertOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Type != transcript.TypeUser || len(got[0].Blocks) != 1 || got[0].Blocks[0].Text != "can you run a subagent" {
+		t.Fatalf("parsed lines = %+v, want 1 user message with unwrapped prompt", got)
+	}
+	exported := Export(line)
+	if bytes.Contains(exported, []byte("The entire-stream plugin sent a message")) {
+		t.Fatalf("Export kept wrapper text: %s", exported)
+	}
+
+	otherPlugin := []byte(`{"type":"user","uuid":"u2","origin":{"kind":"plugin","name":"other-plugin"},"pluginPrompt":{"name":"other-plugin","text":"hi"},"message":{"role":"user","content":"The other-plugin plugin sent a message:\nhi"}}` + "\n")
+	if got := unwrapPluginPrompt(otherPlugin); !bytes.Equal(got, otherPlugin) {
+		t.Fatalf("other plugin prompt was modified: %s", got)
+	}
+}

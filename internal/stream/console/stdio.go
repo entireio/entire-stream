@@ -20,7 +20,11 @@ import (
 // (livestream.EventCommandExpired) and dropped.
 const maxCommandAgeMS int64 = 30_000
 
-const permModeBypass = "bypassPermissions"
+const (
+	permModeBypass = "bypassPermissions"
+	decisionAllow  = "allow"
+	decisionDeny   = "deny"
+)
 
 // StdioConfig configures RunStdio, the agent-neutral stdin/stdout NDJSON
 // console bridge used by `entire stream attach --console`.
@@ -55,6 +59,7 @@ type stdioInMsg struct {
 	Tool           string `json:"tool,omitempty"`
 	Summary        string `json:"summary,omitempty"`
 	State          string `json:"state,omitempty"`
+	Decision       string `json:"decision,omitempty"`
 	AnsweredVia    string `json:"answered_via,omitempty"`
 	Expired        string `json:"expired,omitempty"`
 	Seq            int64  `json:"seq,omitempty"`
@@ -480,7 +485,7 @@ func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand) bool {
 				Decision  string `json:"decision"`
 			}
 			if json.Unmarshal(cmd.Body, &body) == nil && body.RequestID != "" &&
-				(body.Decision == "allow" || body.Decision == "deny") {
+				(body.Decision == decisionAllow || body.Decision == decisionDeny) {
 				b.stateMu.Lock()
 				open := b.openPerms[body.RequestID]
 				if open {
@@ -661,14 +666,9 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 		b.stateMu.Lock()
 		delete(b.openPerms, reqID)
 		b.stateMu.Unlock()
-		res := livestream.PermissionResolve{
-			Decision: msg.State,
-			Via:      msg.AnsweredVia,
-			Reason:   msg.Reason,
-			Expired:  msg.Expired,
-		}
-		if res.Expired == "" && res.Via == "" {
-			res.Via = "web"
+		res, ok := normalizePermissionResolve(msg)
+		if !ok {
+			return
 		}
 		b.queue.add("permission "+reqID+" resolve", func(ctx context.Context) error {
 			if _, err := b.cfg.Client.ResolvePermission(ctx, b.cfg.SessionID, b.hostID, reqID, res); err != nil {
@@ -699,4 +699,35 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 	case "session.end":
 		b.cancel()
 	}
+}
+
+func normalizePermissionResolve(msg stdioInMsg) (livestream.PermissionResolve, bool) {
+	if msg.Expired != "" {
+		exp := msg.Expired
+		if exp != "turn_end" && exp != "session_end" {
+			exp = "turn_end"
+		}
+		return livestream.PermissionResolve{Expired: exp}, true
+	}
+	dec := msg.Decision
+	if dec == "" {
+		dec = msg.State
+	}
+	switch dec {
+	case decisionAllow, "allowed":
+		dec = decisionAllow
+	case decisionDeny, "denied":
+		dec = decisionDeny
+	default:
+		return livestream.PermissionResolve{}, false
+	}
+	via := msg.AnsweredVia
+	if via != "terminal" {
+		via = "web"
+	}
+	return livestream.PermissionResolve{
+		Decision: dec,
+		Via:      via,
+		Reason:   msg.Reason,
+	}, true
 }

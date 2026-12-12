@@ -382,10 +382,9 @@ func TestRunStdioEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected decision cmd: %+v", gotDec)
 	}
 
-	const permAllowed = "allowed"
-	sendIn(stdioInMsg{Kind: "permission.resolved", RequestID: testReqID, State: permAllowed, AnsweredVia: "web"})
+	sendIn(stdioInMsg{Kind: "permission.resolved", RequestID: testReqID, State: "allowed", AnsweredVia: "web"})
 	api.waitFor(t, "permission resolved", func() bool {
-		return api.resolved[testReqID] == permAllowed
+		return api.resolved[testReqID] == testDecAllow
 	})
 
 	sendIn(stdioInMsg{Kind: "turn.end", TurnID: "t1", Reason: "completed"})
