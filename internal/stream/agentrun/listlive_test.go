@@ -332,3 +332,37 @@ func TestListLiveFlagsAfterThePaths(t *testing.T) {
 		t.Fatalf("an unknown flag after the paths: %v", err)
 	}
 }
+
+// TASK shows a session's intent, what its agent says it is working on now,
+// and its first prompt only when it has none or its intent cleans to
+// nothing; --json passes intent through.
+func TestListLiveTaskShowsIntent(t *testing.T) {
+	_, api := newLiveList(t, `{"sessions":[`+
+		`{"sessionId":"s1","agent":"Codex","owner":{"login":"ann"},"lastEventAt":"2026-11-09T10:00:00.000Z","firstPrompt":"continue","intent":"Retry uploads with backoff"},`+
+		`{"sessionId":"s2","agent":"Claude Code","owner":{"login":"bob"},"lastEventAt":"2026-11-09T10:00:00.000Z","firstPrompt":"Add a dry-run flag"},`+
+		`{"sessionId":"s3","agent":"Codex","owner":{"login":"cy"},"lastEventAt":"2026-11-09T10:00:00.000Z","firstPrompt":"Fix the flaky test","intent":" \u202e "}]}`)
+	streamtest.LiveEnv(t, streamtest.Checkout(t), "", api, filepath.Join(t.TempDir(), "claude-home"))
+	out, err := listLive(t, liveFlag)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	rows := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n")[1:] {
+		if f := strings.Fields(line); len(f) > 0 {
+			rows[f[0]] = line
+		}
+	}
+	for id, want := range map[string]string{
+		"s1": "Retry uploads with backoff",
+		"s2": "Add a dry-run flag",
+		"s3": "Fix the flaky test",
+	} {
+		if !strings.HasSuffix(rows[id], want) {
+			t.Errorf("%s row is %q, want it to end %q", id, rows[id], want)
+		}
+	}
+	js, err := listLive(t, liveFlag, jsonFlag)
+	if err != nil || !strings.Contains(js, `"intent":"Retry uploads with backoff"`) {
+		t.Fatalf("--json: %v\n%s", err, js)
+	}
+}

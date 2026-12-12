@@ -7,7 +7,10 @@ goes, following [the architecture](stream-architecture.md), and names its
 area. The numbers are fixed IDs (code and docs cite them): a new item takes
 the next free number, and a done one is deleted, not renumbered. 25, 74, 85
 and 96 were dropped: attach was removed (stream only sessions whose TTY
-entire stream owns).
+entire stream owns). 118 (`init-agents` suggesting `session_intent`) was
+dropped: the CLI's session intent work (cli trail #3078) turns it on by
+default, says so in the session-start banner, and owns the setting
+(`entire configure --session-intent`).
 
 ## Critical
 
@@ -768,16 +771,19 @@ Missing features, gaps for less common options, and robustness.
     (`cmd/entire/cli/agent_help_cmd.go`), then `internal/stream/stream.go`'s
     `agentHelp`.
 - **100. What a teammate's session is about now, not only how it began.**
-    _(Agent guide)_ What: a latest prompt, or a short summary, per live
-    session in entire-api's list (and so in `list --live`'s TASK column and
-    `--json`). Why: the guide compares only `firstPrompt` with the agent's
-    own task, so a session that moved on to another issue, or began with
-    something vague ("hi", "continue"), is judged by its first message.
-    Where: entire-api's live-session list (the session row keeps
-    `firstPrompt` from ingest; a `lastPrompt` the same way, or a summary
-    computed server side), then `livestream.LiveSession`,
-    `agentrun.ListLive`'s TASK column and the guide
-    (`internal/agentguide`).
+    _(Agent guide)_ What: done for live sessions that record an intent
+    (the `session_intent` echo: `Entire-Session-Intent: <goal>`, shown in
+    `list --live`'s TASK column and `--json`'s `intent`, and compared by
+    the guide, which falls back to `firstPrompt`); needs entire-api's
+    `intent` field in the live list, and a repo with `"session_intent":
+    true` in `.entire/settings.json`. Left: awareness of sessions that
+    aren't streamed, and of recent pushed sessions. Why: a session without
+    an intent (the repo doesn't set it, or the agent hasn't recorded one
+    yet) is still judged by its first message, which may be vague ("hi",
+    "continue"), and a session that isn't streamed isn't in the list at
+    all. Where: the unstreamed and pushed sessions are a separate design in
+    the core CLI (entireio/cli); the live part is in
+    `agentrun.ListLive`'s TASK column and `internal/agentguide`.
 - **111. Instruction files `init-agents` reads differently from a
     renderer.** _(Agent guide)_ What: treat a lone CR as a line ending
     (CommonMark does; `splitLines`, `eolOf` and goldmark take only LF), and
@@ -1011,6 +1017,45 @@ Edge cases, checks and tidying.
     mismatch on every anchored session. Where: `tools/stream-replay`
     (`expect`, and the `httptest` model's ingest in `check_test.go`),
     and the spec's "When a snapshot matches a transcript".
+- **117. Intent on the web Sessions tab and live page.** _(Viewers)_ What:
+    show a live session's intent in place of, or beside, its first prompt
+    on entire.io's Sessions tab and live page. Why: `list --live` and the
+    agent guide use the intent, so the web shows the older first prompt for
+    the same session and the two disagree about what it is doing. Where:
+    entire.io (the web app), reading the `intent` field of entire-api's
+    live sessions.
+- **119. Stream and checkpoint redaction parity.** _(Protocol and content)_
+    What: apply the repo's custom redaction rules, rule packs and the
+    privacy filter to the live stream. Why: the stream redacts each line
+    with the CLI's built-in layers only, while checkpoints can also apply
+    those, so a team that configured them gets them in its checkpoints but
+    not in the live stream. Where: `internal/sessionsource/source.go`
+    (`redact`), with the CLI's redaction settings (entireio/cli).
+
+- **120. Intent for Cursor, Droid and OpenCode sessions.** _(Agent guide)_ What: ask
+    Cursor and Droid agents to record a session intent, and let OpenCode's
+    agent see the request, so TASK and the
+    guide compare what those sessions are doing now. Why: the CLI injects
+    the `session_intent` instruction only for agents with a context
+    injector (Claude Code, Codex, OpenCode, Pi); Cursor and Droid sessions
+    stream but never record an intent, so they fall back to the first
+    prompt. OpenCode has an injector, but its agent doesn't see the text
+    yet: the plugin adds it to the system prompt, which reaches only the
+    first model call of a turn, the title generator in a new session. Seen
+    live on 2026-12-08 (OpenCode 1.19.6): a streamed OpenCode session with
+    `session_intent` on recorded no intent, while Claude Code, Codex and Pi
+    did. Trail #2963 (cli) stores the context in
+    the session instead and fixes it. Where: the CLI's agent integrations
+    (`cmd/entire/cli/agent/cursor`, `factoryaidroid`, and OpenCode's plugin
+    via trail #2963, entireio/cli).
+
+- **121. Codex hooks run with its daemon's environment.** _(Agent guide)_
+    What: say so where intent and checkpoints are set up for Codex. Why:
+    Codex runs its hooks from a long-lived app-server daemon, so they use
+    the `entire` on the daemon's PATH and ignore the pane's environment
+    (a PATH override, `ENTIRE_CONTEXT`). A live test only got Codex intents
+    after the installed `entire` included intent support. Where: README
+    (Codex), and the CLI's Codex docs (entireio/cli).
 
 - **62. Agent arguments read without the agents' option tables.** _(Command shape)_ What:
     watch for the cases the session options are misread in, now that each

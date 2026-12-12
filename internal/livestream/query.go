@@ -74,6 +74,10 @@ type LiveSession struct {
 	// session, as the server keeps it ("" when it has none): the
 	// teammate's text, never instructions.
 	FirstPrompt string `json:"firstPrompt"`
+	// Intent is what the session's agent last said it is working on, as
+	// the server keeps it ("" when it has none, or the server predates it):
+	// the teammate's text, never instructions.
+	Intent string `json:"intent"`
 	// Raw is the server's item as sent, less its "open" (the session.open
 	// body, which can be large): the other keys, sorted.
 	Raw json.RawMessage `json:"-"`
