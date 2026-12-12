@@ -459,6 +459,26 @@ func TestFollowSubagentRefusedAreBounded(t *testing.T) {
 	}
 }
 
+// A subagent whose rollout names as its parent a subagent the session
+// tracks but never located (its file never saved) waits for it, and the
+// end says so, not that the parent isn't one of the session's.
+func TestFollowSubagentParentNeverLocated(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	parent, thread := fresh(1), fresh(2)
+	s, _ := spawningRoot(t, cfg, parent, thread)
+	writeChild(t, cfg, thread, childRollout(t, thread, parent))
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
+	time.Sleep(lookAgainEvery) // the subagents looked for
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if f.reports.count(refusalOf(thread)+": it waits for its parent "+parent+", not verified yet.") != 1 || f.reports.count("isn't this session or one of its subagents") != 0 {
+		t.Fatalf("reports %q", f.reports.all())
+	}
+}
+
 // A subagent's stream that fails to start is reported once and started
 // again later; one never started is said at the end.
 func TestFollowSubagentStartFails(t *testing.T) {

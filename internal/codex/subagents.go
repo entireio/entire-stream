@@ -967,6 +967,9 @@ func (f *rolloutFollower) unstarted(c *child) {
 	case c.readErr != nil:
 		f.cfg.report(fmt.Sprintf("%s: it couldn't be read: %v.", f.refusal(c.thread), c.readErr))
 		return
+	case c.awaits != "" && f.children[c.awaits] != nil: // a subagent tracked, never located
+		f.cfg.report(fmt.Sprintf("%s: it waits for its parent %s, not verified yet.", f.refusal(c.thread), c.awaits))
+		return
 	case c.awaits != "":
 		f.cfg.report(fmt.Sprintf("%s: its saved file names %s as its parent, which isn't this session or one of its subagents.", f.refusal(c.thread), c.awaits))
 		return
