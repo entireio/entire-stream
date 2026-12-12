@@ -542,7 +542,7 @@ session of the launch folder, which the command repeats in the summary.
   new first files; each reaction to its debounced Events reads the
   session's files and calls `Changed` when they grew, other files of a
   folder never read once the session is known. When codex exits, trigger's
-  settle; a turn still running then (`turns`: a file of the session whose last
+  settle; a turn still running then (`fileScans`: a file of the session whose last
   mark is `task_started`, not `task_complete` or `turn_aborted`, which
   Codex 0.167's daemon finishes after its TUI exits) is drained: each tick
   streams and reads the session's own files, until no turn runs and they
@@ -566,50 +566,76 @@ session of the launch folder, which the command repeats in the summary.
   no edits.
 - Subagents (`subagents.go`): `subagentNaming` sets `OnePerChild`, since
   Codex names a child again in each later call that interacts with it; its
-  card stays on the call that spawned it. Every file the follow streams
-  (the root's chain, each subagent's) has a `spawnScan`, which reads its
-  complete lines once (each at most 1 MiB) for spawn records: an
-  `item_completed` `SubAgentActivity` of `kind` `started` names the
-  subagent's thread. A thread not seen yet is tracked (at most 256 a root,
-  its subagents' own included, then said once) and located
-  (`locateChild`): the first file `rollout-*-<thread>.jsonl` of its own
-  day folder (from its UUIDv7's time, else from the spawn line's) or the
-  day before or after, never through a link, its `session_meta` naming
-  the thread, a subagent's, spawned by the launcher; spawned by another
-  parent (`otherParentError`) that is the root or a subagent followed,
-  that parent becomes its launcher (a sibling's spawn read first, a
-  fork's copied lines). Not written yet or not readable for now (a system
-  error) (`ErrUnknownSession`): looked for again when its day folders,
-  watched from the spawn, change, and on the tick, each wait twice the
-  last, 1 s to 30 s; refused (`errChildRefused`): said once, never
-  again. A `spawnScan` keeps its file's first bytes: a file rewritten
-  from its start is read again from it. Its stream
-  is a `Transcript` with `ParentSessionID` its launcher's stream ID, its
-  first file opened by `openRollout`, the CLI's
-  `transcript.NewCodexResponseRolloutAdapter` (a subagent's rollout takes
-  the response_item path), the root's `formatRollout`, `Edits` and
-  `subagentNaming(root)`; a start that fails is said once and tried again
-  on the same waits. A subagent streams with the response_item adapter
-  from its start, before its first turn decides its path; a
-  `CodexItemRolloutDecider` fed its file (afresh if rewritten from its
-  start) guards it: one that turns out to take the item path (a newer
-  Codex) is stopped there (what was sent so far used the response_item
-  adapter), its stream left open, and said once (follow-up 162). The
-  watch's matchers read a mutex-guarded set of the tracked threads, so a
-  subagent's file is its stream's change, never judged as another new
-  session. `combine` restarts the root's stream only (`stopRoot`), its
-  subagents streaming on meanwhile. Each subagent's turns are read
-  (`turnState`): after codex exits and the files settle, the drain goes
-  on while the root's or any subagent's turn runs, their writes all
-  counting toward `TurnIdle`; `finish` then ends the root and its
-  started subagents together through `sessionsource.End`, and says each
-  subagent never found or started. On a Ctrl-C a subagent whose turn
-  still runs is stopped instead, its stream open, and said once. A follow over before its end (the root's file
-  gone, its log torn, the watch failed, a drain given up) stops each
-  subagent's stream open and says so (`leaveChildren`); ctx's end says
-  nothing. A resume reads spawn records from line 1 of every file, so the
-  subagents are found again and their streams resume by ID. Only a
-  subagent's first file is streamed (follow-up 161).
+  card stays on the call that spawned it. Each file the follow streams is
+  read once as it grows by a `lineScan` (`turn.go`), one pass for its turn
+  marks and its spawn records (`spawnOf`: an `item_completed`
+  `SubAgentActivity` of `kind` `started` names the subagent's thread; a
+  line over 1 MiB names none), returning before reading when the file
+  hasn't grown. The root's chain files have theirs in `fileScans`, each
+  with a `headPrint` (its first bytes as read: a file rewritten from its
+  start, even longer, is read again from it), read by the spawn look only
+  once one of them changed (`rootDirty`, set by any Event but a
+  subagent's) and by the drain. A thread not seen yet is tracked (`track`:
+  at most `limits.children`, 256, followed at once, those dropped not
+  counted, then said once) and located (`locateChildIn`, its day folders
+  listed once a look: `listDay`): the first file `rollout-*-<thread>.jsonl`
+  of its own day folder (from its UUIDv7's time, else from the spawn
+  line's) or the day before or after (`childDays`, each watched from the
+  spawn), never through a link, its `session_meta` naming the thread, a
+  subagent's, spawned by the launcher; spawned by another parent
+  (`otherParentError`) that is the root or a subagent verified
+  (`launcherOf`), that parent becomes its launcher; another waits
+  (`awaits`), and a subagent located looks again at once for those
+  waiting for it. Not written yet or not readable for now (a system error)
+  (`ErrUnknownSession`): looked for again when its day folders change, and
+  on the tick once its wait is over (`later`: each wait twice the last,
+  from `limits.minRetry`, 1 s, to `limits.maxRetry`, 30 s); refused
+  (`errChildRefused`): said once, never again, and those it launched are
+  dropped too (`drop`). A subagent's parent stream (`parentOf`) is its
+  launcher's: the root's ID or `childSessionID(root, launcher)`.
+  `followChildren` looks at a subagent once its file changed (an Event
+  marks it `dirty`), its wait is over, its folder isn't watched, or at
+  the end (`all`), and skips a started one whose file didn't change: a
+  look (`look`) opens its file once and passes the handle on. Its one
+  `headPrint` is checked there (`reverified`): a file rewritten from its
+  start resets its `lineScan`, its decider and its print together, and is
+  verified again (`checkChild`), the subagent dropped unless still its
+  own. Its stream is a `Transcript` with `ParentSessionID` its parent
+  stream, its first file opened by `openChild`, which checks, through
+  the handle it returns, that the file's `session_meta` still names the
+  subagent and its launcher (a file that doesn't is never read, and the
+  stream stops once the open has failed for sessionsource's wait), the
+  CLI's `transcript.NewCodexResponseRolloutAdapter`, the root's
+  `formatRollout`, `Edits` and `subagentNaming(root)`; a start that
+  fails is said once and tried again on the same waits. A subagent streams
+  with the response_item adapter from its start, before its first turn
+  decides its path; a `CodexItemRolloutDecider` fed its file (`itemPath`,
+  through `feedDecider`, which the root's `decide` shares; nil once
+  decided, nothing read then) guards it: one that turns out to take the
+  item path (a newer Codex) is stopped there, its stream left open, and
+  said once (follow-up 162). The watch's matchers read a mutex-guarded set
+  of the tracked threads, so a subagent's file is its stream's change,
+  never judged as another new session. `combine` restarts the root's
+  stream only (`stopRoot`), its subagents streaming on meanwhile. After
+  codex exits and the files settle, `childTurns` reads each subagent's
+  turns: one whose last mark is `task_started` holds the end only when
+  `live`, its file's mtime not before the follow's start (or codex's
+  launch), to the second, so a subagent an earlier run left mid-turn
+  doesn't. The drain goes on while the root's or a live subagent's turn
+  runs, their writes all counting toward `TurnIdle`; `finish` then ends
+  the root and its started subagents together through `sessionsource.End`
+  (`endChildren` looks at every subagent until `followChildren` reports
+  no change), and says each subagent never found or started. On a Ctrl-C
+  a subagent whose turn still runs is stopped instead, its stream open;
+  the Ctrl-C's line, or a drain's given up, names those left open
+  (`saidKids`), not said again. A follow over before its end (the root's
+  file gone, its log torn, the watch failed) stops each subagent's stream
+  open and says so (`leaveChildren`); ctx's end says nothing. A resume
+  reads spawn records from line 1 of every file, so the subagents are
+  found again and their streams resume by ID (one closed before starts a
+  new stream: follow-up 168). Only a subagent's first file is streamed
+  (follow-up 161). `Config.limits` holds the bounds and the tests' hooks
+  (`failWatch`, `opened`), its defaults filled once in `follow`.
 - The stream format's tag, `codex-rollout/3`: a stream an earlier build
   recorded from Codex's app-server (`codex-daemon`), or from its rollouts
   before file changes were sent (`codex-rollout`) or before subagents were
@@ -804,8 +830,10 @@ passes down (one day to carry messages to the agent, follow-up 114).
   those of sessions being streamed, by their stream lock's record, are
   kept), never the terminal, and a summary ends it.
   Each run's part is its whole record (`agentrun.Status`): the build's version
-  and pid, then every line, the summary last. The terminal hears only of
-  problems, after the run (`Status.Summary`), with the log's path. A new Pi or
+  and pid, then every line, the summary last. The terminal hears, after
+  the run (`Status.Summary`), of problems, with the log's path, then, last,
+  each root session's closing line (`closeLine`; its subagents counted in
+  it, and a subagent's own problem never drops it). A new Pi or
   Droid session's log opens once its stream starts, its ID known (`toSessionLog`).
 - `entire stream pi`: the same launch loop for `pi`. It chooses the session
   file from pi's arguments and always runs `pi --session <absolute file>`,

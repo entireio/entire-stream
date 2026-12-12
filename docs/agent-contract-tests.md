@@ -72,7 +72,7 @@ input item since 0.172; skipped if none is offered), wait for it
 2. The subagent's session_meta is a subagent's and names the parent at
    `source.subagent.thread_spawn.parent_thread_id`.
 3. The follower finds the subagent as it would: its own parser
-   (`spawnedThreads`, an `event_msg` `item_completed` of a
+   (`spawnOf`, an `event_msg` `item_completed` of a
    `SubAgentActivity` with `kind` `started` and `agent_thread_id`) over
    the parent's lines names the subagent and nothing else; the
    subagent's `rolloutMeta.parent()` is the parent; and `locateChild`

@@ -1077,19 +1077,24 @@ streaming (best effort). Earlier builds' per-run logs
 alone: delete them by hand. After `claude` exits
 the command
 writes a summary to the log: each session streamed in this run, closed or
-open with its acked events (from the stream state). The terminal gets, per
-session that went well (its subagents counted in it), a closing line with
-what this run delivered (events acked since the run started, or all of a
-stream it started) and how long it streamed: `streamed claude:<id>: N events
-delivered in 5m12s; the stream is closed`, or `stopped streaming
-claude:<id>: N events delivered in 16s` (a stream left open); no session streamed prints none. Then the problems: the lines
+open with its acked events (from the stream state). The terminal gets the
+problems: the lines
 that mean streaming stopped (a stream stopped by the server, a login
 refused, a session that couldn't start, the watch failing), a session
-left unstreamed (Codex rollouts that couldn't be told apart, or another new
-Codex session in the launch folder), a session whose
+left unstreamed (Codex rollouts that couldn't be told apart, another new
+Codex session in the launch folder, a subagent never streamed), a session
+(a subagent's too) whose
 delivery is unknown, left open (the agent's exit should have closed it) or
 with events not acked, and a log that couldn't be written; then
-`details: <log>`. An error that stops the command is printed as it is.
+`details: <log>`. Last, per root session whose own stream went well
+(whatever its subagents' did), a closing line with
+what this run delivered (events acked since the run started, or all of a
+stream it started; its subagents' counted in it) and how long it streamed:
+`streamed claude:<id>: N events (including 2 subagents') delivered in
+5m12s; the stream is closed`, or `stopped streaming claude:<id>: N events
+delivered in 16s` (a stream left open). A session closed before and
+streamed again on a new stream (which a closed one gets, from seq 1) has
+its events counted as `N resent` too. No session streamed prints none. An error that stops the command is printed as it is.
 Nothing the command prints is prefixed (`entire stream` is plainly what
 printed it); `list`'s warnings neither. While `claude` runs, Ctrl-C is left to it (the terminal delivers
 it to `claude`; the command ignores it); the first SIGTERM or SIGHUP is
@@ -1225,81 +1230,59 @@ experimental_thread_store=…` (no local session files; one set in
 `config.toml` isn't seen, and its session is never found), `-C`/`--cd`,
 `--worktree`, `--help` and `--version`.
 
-Codex's subagents (`spawn_agent`'s `thread_spawn` children) stream too.
-Each file streamed, the session's and each subagent's, is read for spawn
-records as it grows: an `event_msg` `item_completed` whose item is a
-`SubAgentActivity` of `kind` `started`, its `agent_thread_id` the
-subagent's thread (Codex 0.172 to 0.176 write one per spawn, on the item
-and the response_item path alike; the later `completed` record is no
-spawn; a line over 1 MiB is skipped). The subagent's rollout is the first
-file `rollout-*-<thread>.jsonl` in its own day folder (from its thread
-ID's time, a UUIDv7, else from the spawn line's) or the day before or
-after (Codex names its folders in its own time zone), never one through a
-link, not a walk from the launcher's day (a resumed session can spawn
-weeks later); its `session_meta` must name the thread, be a subagent's,
-and name its parent (`source.subagent.thread_spawn.parent_thread_id`):
-the launcher, or, when the subagent was named first by another rollout
-(a sibling's spawn read first, a fork's copied lines), the root or
-another subagent verified (its own rollout located, its parent verified
-in turn, back to the root), which is then its launcher; one naming any
-other parent, followed but not verified yet or not followed at all (a
-file not read yet may name it), waits for it, on the waits below, never
-refused for it (two rollouts naming each other, or one naming another
-session's subagent, never verify: it never streams, and the end says
-which parent it waited for). A parent dropped, or the subagent itself,
-is refused, as is a rollout naming no parent, or two that differ. A located subagent's file rewritten from its start (its
-first bytes differ from those read; a read error is no change) is
-verified again; unless it still is, it is stopped, its stream left open,
-said once, the new content never streamed. Its stream checks it too:
-each open of the file the stream makes (its start, a reread, a new
-stream over a file rewritten) checks, through the handle it reads, that
-its `session_meta` still names the subagent and its launcher, and a file
-that doesn't is never read: the stream stops once the open has failed
-for sessionsource's wait, left open (follow-up 166: a file rewritten in
-place, longer, while the stream is mid-read). A subagent found looks
-again at once for the subagents waiting for it, and a look at the
-subagents lists each day folder once. A subagent stopped for good stops the subagents it
-launched, and theirs, their streams left open, each said once. One not written
-yet, or not readable for now (a system error, said at its first failure
-and, if it lasts, at the end), is looked for again when
-its day folders (watched from the spawn) change, and every 1 s, then
-2 s, up to every 30 s. Another ID, not a subagent's, a link, or past
-256 subagents a session (its subagents' own included):
-said once, never followed. Its stream starts as
-`<root>:agent:<thread>`, a child of the launcher's stream (a subagent's own
-subagents too: all flat under the root), read from its first file with the
-CLI's `transcript.NewCodexResponseRolloutAdapter` (a subagent's rollout
-takes the response_item path; its folded records equal `Convert`'s), its
-edits counted as the root's are; a start that fails is said once and
-tried again on the same waits. The launcher's `subagent.spawned` is one per
-subagent (`OnePerChild`: Codex names a subagent again in each later call
-that interacts with it), its `name` the spawn's `task_name`, else its
-agent path, else the tool's name, its `task` empty (the spawn's `message`
-is encrypted in the rollouts of Codex's own model provider, and a plain
-one can't be told from an encrypted one). A subagent streams with the
-response_item adapter from its start, before its first turn decides its
-path; its file is also read to decide it (and decided again if
-rewritten from its start): one that turns out to take the item path (a
-newer Codex) is stopped there, what was sent so far having used the
-response_item adapter, its stream left open, and said once (follow-up
-162). Subagents end with the root: once codex exits, the follow settles
-(its files and the subagents' quiet), then drains while a turn of the
-root or of any subagent still runs (Codex runs them on in the
-background), their writes all counting toward `TurnIdle`; once none
-runs, the subagents are looked at again until nothing changes (a parent
-found late lets the subagent waiting for it start), all close together,
-and the closing line counts them; each subagent never found, unreadable,
-waiting for its parent or never started is said then. A drain given up
+Codex's subagents (`spawn_agent`'s `thread_spawn` children) stream too,
+each as `<root>:agent:<thread>`, a child of its launcher's stream (a
+subagent's own subagents too: all flat under the root). What names one is
+a spawn record in a file streamed, the session's or a subagent's: an
+`event_msg` `item_completed` whose item is a `SubAgentActivity` of `kind`
+`started`, its `agent_thread_id` the subagent's thread (Codex 0.172 to
+0.176 write one per spawn, on the item and the response_item path alike).
+Its rollout is the first file `rollout-*-<thread>.jsonl` in its own day
+folder (from its thread ID's time, else the spawn line's) or the day
+before or after, never one through a link. It streams only once verified:
+its `session_meta` names the thread, is a subagent's, and names one parent
+(`source.subagent.thread_spawn.parent_thread_id`) that is its launcher, or
+the root or a subagent already verified, which then is its launcher (a
+subagent named first by another rollout: a sibling's, a fork's copied
+lines). One naming any other parent waits for it, and never streams if it
+never verifies (two naming each other, another session's subagent); one
+that isn't a subagent's, names no parent or two, or names a parent
+refused or itself, is refused, said once. A subagent's file rewritten from
+its start is verified again (each open its stream makes checks it too); one
+no longer its own is stopped, its stream left open, said once (follow-up
+166), and a subagent stopped for good stops those it launched. A session
+follows at most 256 subagents at once, its subagents' own included (those
+refused or stopped for good don't count; those waiting for their rollout or
+parent do); one past it is said once, not followed. A subagent streams from
+its first file only (follow-up 161) with the CLI's
+`transcript.NewCodexResponseRolloutAdapter` (its folded records equal
+`Convert`'s), its edits counted as the root's are; one whose file turns out
+to take the item path is stopped there, left open, said once (follow-up
+162). The launcher's `subagent.spawned` is one per subagent (`OnePerChild`:
+Codex names a subagent again in each later call that interacts with it),
+its `name` the spawn's `task_name`, else its agent path, else the tool's
+name, its `task` empty (follow-up 164). A subagent not found yet,
+unreadable for now, or whose stream can't start is looked at again, and
+said at the end if it never streams (its launcher's card still links to
+it: follow-up 167). Subagents end with the root: once
+codex exits, the drain waits while a turn of the root or of a subagent
+runs, their writes all counting toward `TurnIdle`. A subagent's turn
+counts only if its file changed during this run: one an earlier run left
+mid-turn (Codex killed mid-subagent) holds nothing and ends with the root.
+Then all close together and the closing line counts them. A drain given up
 (`TurnIdle`) stops every stream, open; a Ctrl-C closes the root and each
-subagent whose turn is over, but stops each one whose turn still runs,
-its stream left open, said once (the terminal's notice says so too). A follow that stops before its end (the root's file removed,
-its log torn, the watch failing, a drain given up) says of each started
-subagent that it stopped with its stream left open; an interrupted run
-says nothing more. A continuation of the root restarts the root's stream
-only. On a resume, spawn records are read from line 1 of every file, so
-the subagents are found again and their streams resume by ID, nothing sent
-twice. Only a subagent's first file streams (a resumed subagent's
-continuation isn't followed). `list` shows root sessions only.
+subagent whose turn is over, and stops each one whose turn still runs, left
+open. Either line names the subagents left open, once (the terminal's
+notice too), and the root's closing line still ends the summary. A follow
+that stops before its end (the root's file removed, its log torn, the
+watch failing) says of each started subagent that it stopped with its
+stream left open; an interrupted run says nothing more. A continuation of
+the root restarts the root's stream only. On a resume the spawn records
+are read from line 1 of every file, so the subagents are found again and
+their streams resume by ID, nothing sent twice; one closed before is sent
+again in full on a new stream (follow-up 168). `list` shows root sessions
+only. How the follower does this (its reads, waits and checks) is in the
+architecture.
 
 `entire stream opencode` does the same for `opencode`, 1.x or 2.x (it reads
 `opencode --version` first, and takes that version's arguments and
@@ -1690,7 +1673,10 @@ What a user meets (moved here from the README):
   subagents aren't linked or followed, nor are Droid's Workers (its
   subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't
   listed. Of a Codex subagent only its first file streams (follow-up 161),
-  and its spawn's card shows no task (follow-up 164).
+  and its spawn's card shows no task (follow-up 164). A subagent never
+  streamed (Codex's, Claude's or OpenCode's) still gets its launcher's
+  card, linking to no session (follow-up 167); a Codex subagent closed
+  before is streamed again in full on a resume (follow-up 168).
 - Codex: `/new`, `/resume` and `/fork` inside a running Codex start
   another session, which is not followed (a new one in the folder is
   reported). Each step streams once Codex saves it, complete: no word by

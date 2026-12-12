@@ -872,7 +872,7 @@ Missing features, gaps for less common options, and robustness.
     session, `resume <id>` and `attach` MATCHed; `/quit` mid-turn left the
     turn running in the daemon, which the stream then closed early on
     (26 of 29 messages), so a turn running at exit is now drained
-    (`turnState`). Left: a session started
+    (`lineScan`). Left: a session started
     before midnight and first prompted after; `/new` (0.166 asks where the
     new conversation should run first) creating a new first file; a session
     resumed with a continuation file under `entire stream codex`; and the
@@ -1041,7 +1041,7 @@ Missing features, gaps for less common options, and robustness.
     earlier run (the resumed root sends it a message): its
     spawn record is old, its first file is found and streamed again from
     its stream's last ack, but its new turns, saved to a continuation,
-    are not. Where: `codex` (`subagents.go`: `locateChild`, `startChild`;
+    are not. Where: `codex` (`subagents.go`: `locateChildIn`, `startChild`;
     a `rolloutChain` per subagent, as `rollout_follow.go` keeps the
     root's), with a contract test that resumes a subagent, and one that
     resumes a root whose subagent is then messaged again, to see where
@@ -1086,6 +1086,36 @@ Missing features, gaps for less common options, and robustness.
     before each read of a held file, or `checkTail` at every read as
     `RewritesInPlace` does, without its replay), then `codex`
     (`subagents.go`, `startChild`).
+
+- **167. A subagent never streamed still gets its launcher's card.**
+    _(Codex, Claude, OpenCode, sessionsource)_ What: send no
+    `subagent.spawned`, or one marked not streamed, for a subagent the
+    follower won't stream. Why: the CLI's adapter makes the cards from the
+    launcher's transcript (the spawn call), before and apart from what the
+    follower decides, so a Codex subagent refused for its parent, written
+    only after codex exited, or named by a fork's copied spawn records
+    gets a card whose `childSessionId` never has a stream; the viewer
+    links to a session that never exists. The same holds for Claude and
+    OpenCode subagents (120 is OpenCode's refusals). Where:
+    `sessionsource` (a `SubagentNaming` hook the follower answers, to
+    withhold or mark a card for a child it won't stream, the card held
+    until it decides), then `codex` (`subagents.go`), `claude` and
+    `opencode`; or entire-api and the viewer, showing a card whose child
+    never streamed as "not streamed".
+
+- **168. A resume streams a Codex subagent closed before again in full.**
+    _(Codex)_ What: skip a subagent whose stream is already closed on the
+    server when a resumed root finds it again. Why: on a resume the spawn
+    records are read from line 1, so every subagent of the earlier runs is
+    tracked and started again; a closed stream isn't resumed
+    (`livestream` starts a new one from seq 1), so its events are sent
+    again in full and it is closed again. The stored result is right, but
+    the viewer shows the subagent live again for a moment, and the
+    closing line counts its events as delivered (as "N resent" since this
+    change). Where: `codex` (`subagents.go`, `startChild`: ask the stream
+    state, through `Config`, whether the child's stream is closed, and
+    leave it unstarted, said once, unless its file grew since), with
+    `livestream` telling a closed saved stream (`ReadSaved` has it).
 
 ## Low
 
@@ -1489,8 +1519,9 @@ Edge cases, checks and tidying.
     subagents.** _(Codex)_ What: nothing, unless it costs. Why: a
     subagent's day folders come from its thread ID's time, so a session
     resumed weeks after a subagent ran watches that subagent's old day
-    folders (two a subagent, at most 256 subagents) for as long as it
-    streams; with kqueue each watched folder holds a descriptor per entry.
+    folders (three a subagent: its day and the days either side, so at
+    most 768 for 256 subagents, fewer as they share days) for as long as
+    it streams; with kqueue each watched folder holds a descriptor per entry.
     Bounded and harmless so far. Where: `codex` (`subagents.go`,
     `childDays` and `watchChild`: stop watching a located subagent's
     other day folder, or a finished subagent's).
