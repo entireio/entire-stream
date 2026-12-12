@@ -782,17 +782,18 @@ func (f *following) awaitDone(t *testing.T) error {
 	}
 }
 
-// codex exits while the root's turn is over but its subagent's still runs
-// (Codex runs it on in the background): the follow drains until the
-// subagent's turn ends, then ends both; nothing the subagent writes before
-// is cut off.
+// codex exits while the root's turn is over but its subagent's, written
+// during this run, still runs (Codex runs it on in the background): the
+// follow drains until the subagent's turn ends, then ends both; nothing the
+// subagent writes before is cut off.
 func TestFollowSubagentTurnRunsAtTheEnd(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
 	thread := fresh(1)
 	s, _ := spawningRoot(t, cfg, thread)
-	childPath := writeChild(t, cfg, thread, childMidTurn(thread))
 	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
+	childPath := writeChild(t, cfg, thread, childMidTurn(thread))
 	id := rolloutID + ":agent:" + thread
 	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
 	close(f.end)
@@ -816,6 +817,36 @@ func TestFollowSubagentTurnRunsAtTheEnd(t *testing.T) {
 	}
 }
 
+// A subagent whose rollout ends mid-turn, left so by an earlier run (Codex
+// killed mid-subagent) and unchanged during this one, holds nothing: once
+// codex exits the session ends, its subagent's stream with it, with no
+// drain. (One written during the run is drained:
+// TestFollowSubagentTurnRunsAtTheEnd.)
+func TestFollowSubagentStaleTurnHoldsNothing(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	cfg.TurnIdle = 2 * time.Second
+	thread := fresh(1)
+	s, _ := spawningRoot(t, cfg, thread)
+	path := writeChild(t, cfg, thread, childMidTurn(thread))
+	earlier := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, earlier, earlier); err != nil {
+		t.Fatal(err)
+	}
+	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	id := rolloutID + ":agent:" + thread
+	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, id) })
+	close(f.end)
+	if err := f.awaitDone(t); err != nil {
+		t.Fatal(err)
+	}
+	_, root := started(t, f.starter, rolloutID)
+	_, sess := started(t, f.starter, id)
+	if root.log() != callsEnded || sess.log() != callsEnded || f.reports.count("still running") != 0 || f.reports.count("its turn still runs") != 0 {
+		t.Fatalf("calls: root %q, subagent %q; reports %q", root.log(), sess.log(), f.reports.all())
+	}
+}
+
 // Draining, the subagents' writes count: while the root waits on a subagent
 // that writes on, the drain doesn't give up saying the turn wrote nothing.
 func TestFollowSubagentDrainCountsItsWrites(t *testing.T) {
@@ -824,8 +855,9 @@ func TestFollowSubagentDrainCountsItsWrites(t *testing.T) {
 	cfg.TurnIdle = 1500 * time.Millisecond
 	thread := fresh(1)
 	s, _ := spawningRoot(t, cfg, thread)
-	childPath := writeChild(t, cfg, thread, childMidTurn(thread))
 	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
+	childPath := writeChild(t, cfg, thread, childMidTurn(thread)) // written during this run
 	waitFor(t, "the subagent's stream", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+thread) })
 	close(f.end)
 	waitFor(t, "the drain", func() bool { return f.reports.count("still running") == 1 })
@@ -861,9 +893,10 @@ func TestFollowSubagentQuitWhileItsTurnRuns(t *testing.T) {
 	cfg.Notice = n.notice
 	running, done := fresh(1), fresh(2)
 	s, _ := spawningRoot(t, cfg, running, done)
-	writeChild(t, cfg, running, childMidTurn(running))
-	writeChild(t, cfg, done, childMidTurn(done)+childTurnDone)
 	f := followOn(t, cfg, s, &fakeStarter{}, true)
+	waitFor(t, "the root's stream", func() bool { return startedOnce(f.starter, rolloutID) })
+	writeChild(t, cfg, running, childMidTurn(running)) // written during this run
+	writeChild(t, cfg, done, childMidTurn(done)+childTurnDone)
 	waitFor(t, "both subagents", func() bool { return f.starter.count() == 3 })
 	close(f.end)
 	waitFor(t, "the drain", func() bool { return f.reports.count("still running") == 1 })

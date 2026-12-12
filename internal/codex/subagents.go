@@ -336,6 +336,7 @@ type child struct {
 	day, name string  // its day folder (y/m/d) and file name, once located
 	scan      spawnScan
 	turn      turnState                           // its turns: whether one runs, how much was read
+	live      bool                                // its file changed during this follow: a turn of it running holds the end
 	turnHead  headPrint                           // its first bytes as turn read them: a rewrite is read again
 	decider   *transcript.CodexItemRolloutDecider // fed until decided
 	fed       int64                               // bytes fed to decider
@@ -360,6 +361,11 @@ const (
 	minRetry = time.Second
 	maxRetry = 30 * time.Second
 )
+
+// running reports whether a turn of c runs: the last turn mark of its file
+// started one, and its file changed during this follow (an earlier run's
+// subagent left mid-turn never ends it).
+func (c *child) running() bool { return c.turn.running && c.live }
 
 // stopped says what dropping c does to its stream: none started, or
 // stopped and left open.
@@ -877,7 +883,7 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 	for _, c := range f.childOrder {
 		switch {
 		case c.dropped:
-		case c.sess != nil && c.turn.running:
+		case c.sess != nil && c.running():
 			// Only after a Ctrl-C (the drain waits for every turn): the rest
 			// of its turn isn't streamed, its stream isn't closed mid-turn.
 			c.sess.Stop()
@@ -917,7 +923,10 @@ func (f *rolloutFollower) childrenState() [4]int {
 // rewritten from its start, even longer, is read again from it) and
 // returns the threads of those whose turn still runs and how many bytes of
 // their files were read in all. A file that can't be read keeps what it
-// had.
+// had. Only a subagent live in this run (child.running) has a turn
+// running: one whose file an earlier run left mid-turn (Codex killed
+// mid-subagent) and that hasn't changed since the follow began holds
+// nothing.
 func (f *rolloutFollower) childTurns() (running []string, read int64) {
 	home := f.cfg.CodexHome
 	for _, c := range f.childOrder {
@@ -934,10 +943,11 @@ func (f *rolloutFollower) childTurns() (running []string, read int64) {
 			}
 			if st, err := file.Stat(); err == nil { // its first bytes as now: update reads on from them
 				c.turnHead.note(file, st.Size())
+				c.live = c.live || !st.ModTime().Before(f.began)
 			}
 			return file, nil
 		})
-		if c.turn.running {
+		if c.running() {
 			running = append(running, c.thread)
 		}
 		read += c.turn.off

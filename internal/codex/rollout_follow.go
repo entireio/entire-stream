@@ -134,7 +134,14 @@ func follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 		return fmt.Errorf("codex: %w", err)
 	}
 	defer func() { _ = watch.Close() }()
-	f := &rolloutFollower{ctx: ctx, cfg: cfg, starter: sessions, s: s, launched: end != nil, w: watch,
+	// The follow's start, or codex's launch when earlier, to the second (a
+	// file system may keep times to the second): a subagent's file changed
+	// since was written by this run.
+	began := time.Now()
+	if !s.launched.IsZero() && s.launched.Before(began) {
+		began = s.launched
+	}
+	f := &rolloutFollower{ctx: ctx, cfg: cfg, starter: sessions, s: s, launched: end != nil, began: began.Truncate(time.Second), w: watch,
 		folders: map[string]*trigger.Folder{}, decider: transcript.NewCodexItemRolloutDecider(),
 		ignored: map[string]bool{}, pending: map[string]int{}, judged: map[string]bool{}, reported: map[string]bool{}, threads: &childThreads{}}
 	defer f.stopAll()
@@ -168,7 +175,8 @@ type rolloutFollower struct {
 	cfg      Config
 	starter  Starter
 	s        Session
-	launched bool // codex runs: end closes, and other new sessions of the folder are reported
+	launched bool      // codex runs: end closes, and other new sessions of the folder are reported
+	began    time.Time // when the follow (or codex) started, to the second: subagent.live
 	w        *trigger.FileWatch
 	folders  map[string]*trigger.Folder // the day folders watched, by y/m/d
 	today    string                     // the day folder when last looked
