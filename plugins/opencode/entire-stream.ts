@@ -336,7 +336,7 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 						}) => Promise<void>;
 					},
 				) => {
-					const act = String(args?.action || "").trim().toLowerCase();
+					const act = typeof args?.action === "string" ? args.action.trim().toLowerCase() : "";
 					const mapped = act === "start" ? "stream" : act === "stop" ? "stream off" : act === "status" ? "stream status" : "";
 					if (!mapped) {
 						return 'Expected action to be "start", "stop", or "status".';
