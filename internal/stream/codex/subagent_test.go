@@ -141,7 +141,7 @@ exit 0
 	if strings.Contains(log, agent.NotStreaming) || strings.Contains(term.String(), agent.NotStreaming) {
 		t.Errorf("something wasn't streamed:\n%s\n%s", term.String(), log)
 	}
-	if !strings.Contains(term.String(), "(1 subagent's included)") {
+	if !strings.Contains(term.String(), "(including 1 subagent's)") {
 		t.Errorf("the closing line doesn't count the subagent:\n%s", term.String())
 	}
 }

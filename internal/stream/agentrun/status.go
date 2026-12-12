@@ -245,13 +245,14 @@ func (s *Status) baseline(repo string) {
 
 // Summary writes to the log, once streaming stopped, each streamed
 // session's delivery from the checkout's stream state; then it ends the log.
-// The terminal gets a closing line per session (its subagents counted in
-// their session's), what this run delivered and how long it streamed
-// (closeLine), then the problems, and where the log is when there are any
-// : the lines that meant streaming stopped, a session whose delivery is
+// The terminal gets the problems, and where the log is when there are any
+// (the lines that meant streaming stopped, a session whose delivery is
 // unknown, or left open when the agent's exit should have closed it, or with
 // events not acked (the next run resumes it), and a log that couldn't be
-// written.
+// written), then, last, a closing line per root session whose own stream
+// went well (its subagents counted in it, whatever theirs did: theirs are
+// among the problems), what this run delivered and how long it streamed
+// (closeLine).
 func (s *Status) Summary(ids []string, repo string) {
 	if len(ids) == 0 {
 		s.Printf("no %s session was streamed", s.agent)
@@ -261,8 +262,8 @@ func (s *Status) Summary(ids []string, repo string) {
 	s.mu.Unlock()
 	var problems []string
 	type tally struct {
-		events, subagents int64
-		closed, problem   bool
+		events, resent, subagents int64
+		closed, problem           bool // the root's own
 	}
 	tallies := map[string]*tally{}
 	var roots []string
@@ -283,21 +284,21 @@ func (s *Status) Summary(ids []string, repo string) {
 		switch {
 		case !ok:
 			msg = fmt.Sprintf("session %s: delivery unknown", id)
-			problems = append(problems, msg)
-			t.problem = true
 		case e.Closed:
-			msg = fmt.Sprintf("session %s: closed, %d events acked", id, e.LastAck)
+			msg = fmt.Sprintf("session %s: closed, %s acked", id, eventCount(e.LastAck))
 		case e.LastAck < e.LastSeq:
 			msg = fmt.Sprintf("session %s: open, %d of %d events acked (the next run sends the rest)", id, e.LastAck, e.LastSeq)
-			problems = append(problems, msg)
-			t.problem = true
 		default:
-			msg = fmt.Sprintf("session %s: open (the next run resumes it), %d events acked", id, e.LastAck)
+			msg = fmt.Sprintf("session %s: open (the next run resumes it), %s acked", id, eventCount(e.LastAck))
+		}
+		if !ok || !e.Closed {
 			problems = append(problems, msg)
-			t.problem = true
+			t.problem = t.problem || !sub
 		}
 		if ok {
-			t.events += delivered(e, before[id])
+			events, resent := delivered(e, before[id])
+			t.events += events
+			t.resent += resent
 			if !sub {
 				t.closed = e.Closed
 			}
@@ -307,7 +308,7 @@ func (s *Status) Summary(ids []string, repo string) {
 	var closing []string
 	for _, root := range roots {
 		if t := tallies[root]; !t.problem {
-			closing = append(closing, closeLine(s.program, root, t.events, t.subagents, time.Since(began), t.closed))
+			closing = append(closing, closeLine(s.program, root, t.events, t.resent, t.subagents, time.Since(began), t.closed))
 		}
 	}
 	s.mu.Lock()
@@ -321,45 +322,60 @@ func (s *Status) Summary(ids []string, repo string) {
 	if logErr != nil {
 		problems = append(problems, fmt.Sprintf("the status log %s could not be written: %v", logPath, logErr))
 	}
-	for _, msg := range closing {
-		fmt.Fprintln(s.w, msg)
-	}
-	if len(problems) == 0 {
-		return
-	}
 	for _, msg := range problems {
 		fmt.Fprintln(s.w, msg)
 	}
-	if logPath != "" && logErr == nil {
+	if len(problems) > 0 && logPath != "" && logErr == nil {
 		fmt.Fprintln(s.w, "details: "+logPath)
+	}
+	for _, msg := range closing {
+		fmt.Fprintln(s.w, msg)
 	}
 }
 
 // delivered is how many of now's events this run delivered: those acked
 // since before, the same stream's state when the run started, or all of
-// them on a stream the run started.
-func delivered(now, before livestream.Saved) int64 {
-	if before.StreamID == now.StreamID {
-		return max(0, now.LastAck-before.LastAck)
+// them on a stream the run started; resent is how many of those a session
+// closed before had sent already (its new stream, which a closed one gets,
+// sends it again from seq 1).
+func delivered(now, before livestream.Saved) (events, resent int64) {
+	switch {
+	case before.StreamID == now.StreamID:
+		return max(0, now.LastAck-before.LastAck), 0
+	case before.Closed:
+		return now.LastAck, min(now.LastAck, before.LastAck)
 	}
-	return now.LastAck
+	return now.LastAck, 0
+}
+
+// eventCount is "1 event" or "<n> events".
+func eventCount(n int64) string {
+	if n == 1 {
+		return "1 event"
+	}
+	return fmt.Sprintf("%d events", n)
 }
 
 // closeLine is the terminal's closing line for program's session id, which
-// went well: what this run delivered (its subagents' included), in how long,
-// and, when it is, that the stream is closed (one left open, for the next
-// run, is not said: that only confused).
-func closeLine(program, id string, events, subagents int64, took time.Duration, closed bool) string {
-	what := fmt.Sprintf("%d events", events)
-	if events == 1 {
-		what = "1 event"
-	}
+// went well: what this run delivered (its subagents' included, and those
+// sent again of a session closed before), in how long, and, when it is,
+// that the stream is closed (one left open, for the next run, is not said:
+// that only confused).
+func closeLine(program, id string, events, resent, subagents int64, took time.Duration, closed bool) string {
+	what := eventCount(events)
+	var including []string
 	switch subagents {
 	case 0:
 	case 1:
-		what += " (1 subagent's included)"
+		including = append(including, "1 subagent's")
 	default:
-		what += fmt.Sprintf(" (%d subagents' included)", subagents)
+		including = append(including, fmt.Sprintf("%d subagents'", subagents))
+	}
+	if resent > 0 {
+		including = append(including, fmt.Sprintf("%d resent", resent))
+	}
+	if len(including) > 0 {
+		what += " (including " + strings.Join(including, " and ") + ")"
 	}
 	took = max(took.Round(time.Second), 0)
 	if closed {
