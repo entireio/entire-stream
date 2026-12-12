@@ -103,8 +103,7 @@ func TestFollowSubagentRewrittenWhileSending(t *testing.T) {
 	go func() { done <- follow(ctx, cfg, s, sessionsource.NewStarter(client, sessionsource.Options{}), nil) }()
 	t.Cleanup(func() { cancel(); <-done }) //nolint:errcheck // the follow's end isn't checked
 	id := rolloutID + ":agent:" + c
-	waitFor(t, "the subagent's stream", func() bool { return in.has(id, "session.open") })
-	time.Sleep(time.Second) // its file read to its end
+	waitFor(t, "the subagent's file sent to its end", func() bool { return in.has(id, "child done") })
 	appendFile(t, path, userLine("APPENDMARK"))
 	select {
 	case <-in.held:
