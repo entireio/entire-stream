@@ -95,6 +95,10 @@ func LocateRollout(cfg Config, id string) (Rollout, error) {
 	switch {
 	case meta.ID != id:
 		return Rollout{}, fmt.Errorf("codex: %s names session %q, not %s", path, meta.ID, id)
+	case meta.subagent() && ValidID(meta.SessionID) && meta.SessionID != id && meta.SessionID != meta.parent():
+		// A nested subagent: it streams with the root its session_id
+		// names, not with the subagent that spawned it.
+		return Rollout{}, fmt.Errorf("codex: %s is %w, which streams with its root session %s: entire stream codex:%s", id, ErrSubagent, meta.SessionID, meta.SessionID)
 	case meta.subagent() && ValidID(meta.parent()):
 		return Rollout{}, fmt.Errorf("codex: %s is %w, which streams with its parent session %s: entire stream codex:%s", id, ErrSubagent, meta.parent(), meta.parent())
 	case meta.subagent():
@@ -295,6 +299,9 @@ type rolloutMeta struct {
 	// ParentThreadID is a subagent's parent thread (Codex 0.176 writes it
 	// here as well as in its source).
 	ParentThreadID string `json:"parent_thread_id"`
+	// SessionID is a subagent's root session, its spawn tree's (Codex
+	// 0.176 writes it; a session's own ID otherwise).
+	SessionID string `json:"session_id"`
 }
 
 // parent is the thread that spawned a subagent's: its source's

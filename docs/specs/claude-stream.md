@@ -1389,7 +1389,8 @@ terminal it passes down. To stream it, quit it and resume it under
 For Codex, a session Codex hasn't saved yet (it saves one at
 its first prompt), one Codex compressed (`.jsonl.zst`; resuming it in
 Codex restores it) or archived (`codex unarchive` restores it), a
-sub-agent's, one in a format the stream can't follow (an older Codex's,
+sub-agent's (the refusal names the session it streams with: its root, by
+its `session_id`, else its parent), one in a format the stream can't follow (an older Codex's,
 which saves prompts only as `response_item`s; under `entire stream codex`
 a session still undecided when codex exits is that one) and a
 `$CODEX_HOME/sessions` (or a folder below it) that is a symbolic link are

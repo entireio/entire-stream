@@ -586,6 +586,13 @@ func TestContractSubagentNested(t *testing.T) {
 	if child.id == "" || grandchild.parentID() != child.id {
 		t.Fatalf("%s: sources %s and %s, want one naming the parent %s and the other naming it", version, rollouts[1].meta.Source, rollouts[2].meta.Source, parent.id)
 	}
+	// Both name the root as their session_id: LocateRollout's hint for a
+	// subagent's ID names the root from it.
+	for _, r := range []subagentRollout{child, grandchild} {
+		if r.meta.SessionID != parent.id {
+			t.Errorf("%s: subagent %s's session_id is %q, want the root %s", version, r.id, r.meta.SessionID, parent.id)
+		}
+	}
 	home := filepath.Join(userHome, ".codex")
 	checkFollowed(t, version, home, parent, child, false) // the grandchild may be named too (below)
 	checkFollowed(t, version, home, child, grandchild, true)
