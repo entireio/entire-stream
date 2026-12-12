@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.13.8-nightly.202612110619.1cbf12a83",
+  "checkpoint_id": "01M9M44WPE01DVFV52TK19V8VD",
+  "session_id": "b2b2cd1b-2531-4595-81b4-2e4795ac055f",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-12T03:18:35.194823Z",
+  "branch": "peyton/claude-code-console",
+  "checkpoints_count": 18,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Antigravity",
+  "model": "",
+  "turn_id": "2b103cd526d7",
+  "token_usage": {
+    "input_tokens": 18095,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1047346,
+    "output_tokens": 1807,
+    "api_call_count": 7
+  },
+  "session_token_usage": {
+    "input_tokens": 9406807,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 265596007,
+    "output_tokens": 568626,
+    "api_call_count": 1047
+  },
+  "redaction": {
+    "replacements": 104,
+    "layers": {
+      "betterleaks": 41,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 16,
+      "credentialed_uri": 2,
+      "entropy": 61,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 78
+  }
+}
