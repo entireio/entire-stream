@@ -364,6 +364,31 @@ func TestFollowSubagentLimit(t *testing.T) {
 	}
 }
 
+// A subagent refused (its rollout not a subagent's) doesn't count toward
+// the limit: once it is dropped, the limit's subagents still stream.
+// Those waiting (for their rollout or their parent) count, as they are
+// followed.
+func TestFollowSubagentLimitCountsOnlyFollowed(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	cfg.limits.children = 2
+	refused, a, b := fresh(1), fresh(2), fresh(3)
+	s, path := spawningRoot(t, cfg, refused)
+	writeChild(t, cfg, refused, strings.Replace(metaLine(cfg.Repo, ""), rolloutID, refused, 1))
+	for _, th := range []string{a, b} {
+		writeChild(t, cfg, th, childRollout(t, th, rolloutID))
+	}
+	f := followOn(t, cfg, s, &fakeStarter{}, false)
+	waitFor(t, "the refusal", func() bool { return f.reports.count(refusalOf(refused)) == 1 })
+	appendFile(t, path, spawnLineOf(t, a)+spawnLineOf(t, b))
+	for _, th := range []string{a, b} {
+		waitFor(t, th+"'s stream", func() bool { return startedOnce(f.starter, rolloutID+":agent:"+th) })
+	}
+	if f.reports.count("the limit is") != 0 {
+		t.Fatalf("reports %q", f.reports.all())
+	}
+}
+
 // A subagent's stream that fails to start is reported once and started
 // again later; one never started is said at the end.
 func TestFollowSubagentStartFails(t *testing.T) {

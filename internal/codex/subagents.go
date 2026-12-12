@@ -262,8 +262,10 @@ func checkChild(cfg Config, thread, launcher, day, name string) (Rollout, error)
 	return Rollout{ID: thread, Path: path, CWD: meta.CWD}, nil
 }
 
-// maxSubagents bounds the subagents a root session streams, its
-// subagents' own included: Codex's own bound on a session's agents.
+// maxSubagents bounds the subagents a root session follows at once, its
+// subagents' own included (those refused or stopped for good don't
+// count; those waiting for their rollout or parent do): Codex's own bound
+// on a session's agents.
 const maxSubagents = 256
 
 // child is a subagent the followed session (or one of its subagents)
@@ -388,14 +390,15 @@ func (f *rolloutFollower) parentOf(c *child) string {
 	return childSessionID(f.r.ID, c.launcher)
 }
 
-// track follows subagent s, spawned by thread launcher, unless it is followed already: a spawn restated, or read again from a
-// file rewritten, is the same subagent. Past the limit it is said once and
-// not followed.
+// track follows subagent s, spawned by thread launcher, unless it was
+// tracked already: a spawn restated, or read again from a file rewritten,
+// is the same subagent. Past the limit (followed) it is said once and not
+// followed.
 func (f *rolloutFollower) track(s spawn, launcher string) {
 	if _, ok := f.children[s.thread]; ok || s.thread == f.r.ID {
 		return
 	}
-	if len(f.children) >= f.cfg.limits.children {
+	if f.followed() >= f.cfg.limits.children {
 		f.reportOnce(fmt.Sprintf("Not streaming more Codex subagents of session %s: the limit is %d.", f.r.ID, f.cfg.limits.children))
 		return
 	}
@@ -419,6 +422,19 @@ func (f *rolloutFollower) track(s spawn, launcher string) {
 			_ = f.watch(day) //nolint:errcheck // looked for at its looks all the same
 		}
 	}
+}
+
+// followed counts the subagents followed: not dropped (refused or stopped
+// for good), those waiting for their rollout or their parent included.
+// Codex's own bound on a session's agents bounds them as well.
+func (f *rolloutFollower) followed() int {
+	n := 0
+	for _, c := range f.childOrder {
+		if !c.dropped {
+			n++
+		}
+	}
+	return n
 }
 
 // childDays are the day folders where subagent s's rollout is saved, as
@@ -830,9 +846,10 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 	f.childrenSaid = true
 	// Looked at until nothing changes (a parent found late in a look lets
 	// the subagent waiting for it start at the next). Each look but the
-	// last follows, locates or drops one more subagent (a stream stops only
-	// as its subagent is dropped), so the looks are bounded.
-	for range 3*f.cfg.limits.children + 1 {
+	// last tracks, locates, starts or drops one more subagent, at most four
+	// changes each (a stream stops only as its subagent is dropped), and the
+	// files, final now, name finitely many: the looks are bounded.
+	for i := 0; i <= 4*len(f.childOrder); i++ {
 		if !f.followChildren(true) {
 			break
 		}
