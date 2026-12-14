@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -147,7 +148,7 @@ func (s *Stream) Stop() {
 func (s *Stream) Done() <-chan struct{} { return s.done }
 
 func (s *Stream) run() {
-	err := s.loop()
+	err := s.safeLoop()
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrStopped), errors.Is(err, ErrUnauthorized):
@@ -165,6 +166,20 @@ func (s *Stream) run() {
 	s.c.forget(s)
 	s.cancel()
 	close(s.done)
+}
+
+// safeLoop is loop with a panic in it turned into the stream's error, its
+// stack reported. The likeliest place is the source's Next, where an agent's
+// transcript is parsed. The stream stops, still open, and the next run
+// resumes it from the last ack; the process, and the agent it runs, go on.
+func (s *Stream) safeLoop() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.c.report("live stream %s: panic: %v\n%s", s.sessionID, r, debug.Stack())
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return s.loop()
 }
 
 // loop takes events from the source and sends them until the stream ends.
