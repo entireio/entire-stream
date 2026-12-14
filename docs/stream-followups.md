@@ -984,7 +984,7 @@ Missing features, gaps for less common options, and robustness.
     each agent's command package (a process check like Codex's
     `otherCodex`), before launch.
 
-- **118. `list` leaves out a root's subagents.** _(OpenCode)_ What: count
+- **169. `list` leaves out a root's subagents.** _(OpenCode)_ What: count
     a root's subagents' unacked events in `list`'s counts, and show a
     subagent's failed export in its root's transcript status. Why: `list`
     shows root sessions only and reads only the root's stream state and
@@ -1530,3 +1530,37 @@ Edge cases, checks and tidying.
     instead. Harmless so far. Where: `codex` (`subagents.go`,
     `childDays` and `watchChild`: stop watching a located subagent's
     other day folder, or a finished subagent's).
+
+- **118. The agent outlives a killed `entire stream`.** _(Client robustness)_
+    What: end the agent's process tree when `entire stream` dies with the
+    agent running. On Windows: a job object with
+    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (and `JOB_OBJECT_LIMIT_BREAKAWAY_OK`,
+    never silent breakaway), either the CLI's around each plugin
+    (`TerminateJobObject` on its force-quit and cancel timeout, the kill
+    cleared when the plugin exits by itself) or this plugin's around the
+    agent (cleared when the agent exits). On Linux, `Pdeathsig`; macOS has
+    no equivalent. Why: nothing ties the agent's life to this process's.
+    When `entire` kills it (a second Ctrl-C, then up to 5 s; on Windows one
+    Ctrl-C, then 30 s), when it is ended alone (Task Manager, `taskkill /F`
+    without `/T`) or crashes where no panic is recovered, the agent runs on
+    unobserved and its session stays open (shown live until an hour idle).
+    On Windows it shares the console with the shell. Rare: a raw-mode TUI
+    reads Ctrl-C as a key, so the console sends no Ctrl-C event; the
+    triggers are headless runs (`claude -p`, `pi -p`) whose agent ignores
+    Ctrl-C, scripts sending console control events, and kills of this
+    process alone. A panic in the follow or in a stream's loop (the
+    transcript's parsing) no longer triggers it: `Launch` and `livestream`
+    recover them. Recovery: close the console or end the agent, then
+    resume the session (stop the agent first: nothing keeps a resume from
+    running a second agent on the session). Side effects to check before
+    either job object: OpenCode 2's shared background service (killed, or
+    refused a breakaway), `internal/selfupdate`'s background upgrade and
+    the CLI's detached hook workers (`execx.SpawnDetached`), killed on a
+    force-quit. Where: the CLI's `cmd/entire/cli/plugin.go`
+    (`runTrackedPlugin`, `ForceQuitPlugins`, `configurePluginCancel`), or
+    here `stream/agentrun` (`Launch`, `launch_windows.go`).
+    Decision (2026-12-14): reactive. No job object until a real report
+    needs one. In place: panics in the follow and in a stream's loop are
+    recovered, so the agent keeps its parent, and crashes are written to
+    the session's status log. Kills (force-quit, cancel timeout, Task
+    Manager) still orphan the agent and leave no trace in the log.
