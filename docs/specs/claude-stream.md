@@ -1667,8 +1667,10 @@ What a user meets (moved here from the README):
   counted (Claude's own `.claude/worktrees/<name>/` are).
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
-  subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't
-  listed. Codex's subagents aren't followed either.
+  subagents), whose sessions `list` leaves out; Cursor IDE sessions
+  (transcripts in the checkout root's projects folder without a CLI chat) are
+  listed and attachable via `entire stream attach cursor:<id>`, while
+  `entire stream cursor -- --resume` stays CLI-only. Codex's subagents aren't followed either.
 - Codex: `/new`, `/resume` and `/fork` inside a running Codex start
   another session, which is not followed (a new one in the folder is
   reported). Each step streams once Codex saves it, complete: no word by

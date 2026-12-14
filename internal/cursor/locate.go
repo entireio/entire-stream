@@ -108,17 +108,29 @@ func (c chat) cwd(repo checkout) string {
 	return ""
 }
 
-// Locate finds session id of the checkout: the chat folder of that ID in
+// Locate finds CLI session id of the checkout: the chat folder of that ID in
 // Cursor's session list, which says where it ran (its meta.json's cwd, or
-// the checkout root for a chat without one in the root's bucket), or, when
-// no chat exists for it, a Cursor IDE transcript directly in the checkout
-// root's projects folder (projects/<folder>/agent-transcripts/<id>/<id>.jsonl).
-// That folder must be the checkout root or inside it. Subagents are left out;
+// the checkout root for a chat without one in the root's bucket). That
+// folder must be the checkout root or inside it. Subagents and Cursor IDE
+// sessions (which have no chat for cursor-agent --resume) are left out;
 // an ID in upper case is taken in lower case, as Cursor makes and names
 // them.
 // It refuses an invalid ID, an unknown session and one outside the
 // checkout, each with its own error.
 func Locate(cfg Config, id string) (Session, error) {
+	return locate(cfg, id, false)
+}
+
+// LocateAttach finds session id of the checkout for passive attach: any CLI
+// session Locate finds, or, when no chat exists for it, a Cursor IDE
+// transcript directly in the checkout root's projects folder
+// (projects/<folder>/agent-transcripts/<id>/<id>.jsonl). CLI subagents and
+// out-of-checkout CLI sessions are still refused.
+func LocateAttach(cfg Config, id string) (Session, error) {
+	return locate(cfg, id, true)
+}
+
+func locate(cfg Config, id string, allowIDE bool) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
 	}
@@ -155,7 +167,7 @@ func Locate(cfg Config, id string) (Session, error) {
 		if outside != "" {
 			return Session{}, fmt.Errorf("cursor: %w: session %s ran in %s, outside %q", ErrOutsideCheckout, id, outside, cfg.Repo)
 		}
-		if !subagent {
+		if allowIDE && !subagent {
 			if s, ok, err := locateIDE(cfg, repo, id); err != nil {
 				return Session{}, err
 			} else if ok {

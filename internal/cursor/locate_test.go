@@ -104,8 +104,19 @@ func TestLocate(t *testing.T) {
 	if s, err := Locate(e.cfg, id3); err != nil || s.Dir != e.repo {
 		t.Errorf("a chat without meta.json in the root's bucket: %+v, %v; want it in the root", s, err)
 	}
-	if s, err := Locate(e.cfg, ideID); err != nil || s.ID != ideID || s.Dir != e.repo || s.File != ideFile {
-		t.Errorf("Cursor IDE session (transcript only): %+v, %v; want %s in %s at %s", s, err, ideID, e.repo, ideFile)
+	// Locate stays CLI-only (cursor-agent --resume requires a chat in chats/),
+	// while LocateAttach also finds Cursor IDE transcripts.
+	if _, err := Locate(e.cfg, ideID); !errors.Is(err, ErrUnknownSession) {
+		t.Errorf("Locate(IDE session) = %v, want %v", err, ErrUnknownSession)
+	}
+	if s, err := LocateAttach(e.cfg, ideID); err != nil || s.ID != ideID || s.Dir != e.repo || s.File != ideFile {
+		t.Errorf("LocateAttach(IDE session) = %+v, %v; want %s in %s at %s", s, err, ideID, e.repo, ideFile)
+	}
+	if _, err := LocateAttach(e.cfg, id4); !errors.Is(err, ErrUnknownSession) {
+		t.Errorf("LocateAttach(CLI subagent) = %v, want %v", err, ErrUnknownSession)
+	}
+	if _, err := LocateAttach(e.cfg, id2); !errors.Is(err, ErrOutsideCheckout) {
+		t.Errorf("LocateAttach(outside checkout) = %v, want %v", err, ErrOutsideCheckout)
 	}
 	for _, tt := range []struct {
 		id   string

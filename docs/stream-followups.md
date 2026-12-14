@@ -1185,16 +1185,20 @@ Edge cases, checks and tidying.
     a turn with tool calls), then `sessionsource` if replays are frequent
     (hold back a trailing `turn_ended` line instead of replaying).
 
-- **52. Cursor IDE sessions and chats without a meta.json.** _(Cursor)_ What: list and
-    resume sessions that have a transcript but no chat in the CLI's
-    session list (the Cursor IDE's agent writes to the same projects
-    folder), and chats whose `meta.json` is missing outside the checkout
-    root's bucket. Why: the session's folder comes from its chat's
-    `meta.json`, since the transcript has no header; without it the
-    folder can't be told from the lossy projects folder name, so `list`
-    leaves them out and a resume refuses them (Cursor rebuilds a missing
-    `meta.json` from `store.db`, which this package doesn't read). Where:
-    `cursor` (`List`, `Locate`), with the IDE's own session store.
+- **52. Cursor IDE sessions and chats without a meta.json.** _(Cursor)_ What:
+    verify a Cursor IDE session's exact checkout folder from the IDE's own
+    session store (rather than the lossy `folderName` of the projects folder),
+    and handle CLI chats whose `meta.json` is missing outside the checkout
+    root's bucket. Done: `List` and `LocateAttach` (`entire stream attach
+    cursor:<id>`) now discover Cursor IDE transcripts directly in the checkout
+    root's projects folder (`projects/<folder>/agent-transcripts/<id>/<id>.jsonl`),
+    while `Locate` (`entire stream cursor -- --resume`) stays CLI-only since
+    `cursor-agent` requires a `chats/` `store.db`. Why: the transcript itself
+    has no folder header, so two paths that collide under `folderName` (non-ASCII
+    or punctuation mapped to `-`) cannot be told apart without the IDE's own
+    session store, and Cursor rebuilds a missing CLI `meta.json` from
+    `store.db`, which this package doesn't read. Where: `cursor` (`List`,
+    `Locate`, `LocateAttach`), with the IDE's own session store.
 
 - **56. Verify the rest of the design against a real Cursor.** _(Cursor)_ What: check
     that `--add-dir` doesn't change the projects folder, and `--resume <id>`
