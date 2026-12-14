@@ -1,0 +1,137 @@
+what did you do to the drift?
+
+---
+
+what did you do so the drift is so high?
+
+---
+
+okay, well the drift means the feature is not doing what we first started to build, adn these lowered the confidence so is this the correct approach?
+
+---
+
+okay we can test the owner opening the link, approving, and landing in the correct live session with zero events uploaded beforehand
+
+---
+
+can't we test the api locally?
+
+---
+
+okay lets do browser test
+
+---
+
+i clicked approve, then takes me to 4040
+
+---
+
+okay and it doesn't look like im logged in as me
+
+---
+
+this server 18345 won't let me log out, so im not sure you started the right one for the part of the test that's missing
+
+---
+
+i logged in
+
+---
+
+This approval request is unavailable or expired. can you send another
+
+---
+
+still says expired
+
+---
+
+i approved then went to 404 again
+
+---
+
+i opened the live session, assuming this was the same one after verification. can also verify again to make sure
+
+---
+
+okay do you need to do codex test now?
+
+---
+
+yes lets do for codex now on 83
+
+---
+
+This approval request is unavailable or expired.
+
+---
+
+This approval request is unavailable or expired.
+
+---
+
+i clicked Request fresh approval link - idk why this is in the format its in, but then both are stalling
+
+---
+
+okay so then is this as expected for pass?
+
+---
+
+why don't we verify that then
+
+---
+
+done
+
+---
+
+yes
+
+---
+
+okay so now what
+
+---
+
+okay then do opencode next
+
+---
+
+okay it worked. But just fyi most people aren't going to ask "Use your bash tool to run PATH=/tmp/opencode83.R7MXTJ/bin:$PATH /tmp/opencode83.R7MXTJ/bin/entire stream opencode in this checkou" to their agent, usually just "stream this session" probably
+
+---
+
+you can also use agent help or how we configured hte init agents in stream to help with the natural language
+
+---
+
+okay good, now what snext
+
+---
+
+sure you can test until you think it's ready for human review (even though 82 is horrible evals)
+
+---
+
+can you send the full list of trails for this?
+
+---
+
+can you find the correct web trail, adn then api has many findings
+
+---
+
+can you address api findings please
+
+---
+
+https://entire.com/et/entirehq/-/trails/5019/changes/entire-api/1382 is failing eval
+
+---
+
+yes do this, and you can push hte fixes
+
+---
+
+hold on for now
