@@ -82,7 +82,7 @@ func TestOutputFileStaysInTheCheckout(t *testing.T) {
 func TestRemoveStaleOutputs(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	dir, err := openLogDir(repo)
+	dir, err := openLogDir(repo, "")
 	if err != nil {
 		t.Fatal(err)
 	}
