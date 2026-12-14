@@ -1,0 +1,37 @@
+{
+  "cli_version": "0.13.8-nightly.202612110619.1cbf12a83",
+  "checkpoint_id": "01M9V1JCSWAK2307487HN6GJG9",
+  "strategy": "manual-commit",
+  "branch": "peyton/claude-code-console",
+  "checkpoints_count": 5,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 472952,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 18040921,
+    "output_tokens": 28182,
+    "api_call_count": 80
+  },
+  "redaction": {
+    "replacements": 107,
+    "layers": {
+      "betterleaks": 43,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 16,
+      "credentialed_uri": 2,
+      "entropy": 64,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
