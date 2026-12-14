@@ -212,21 +212,26 @@ export default function (pi: ExtensionAPI) {
 			return { msg: "Could not determine a valid Pi session ID.", level: "error" };
 		}
 
-		if (active && active.sessionId === id) {
-			return {
-				msg: active.live
-					? active.link
-						? `Already streaming this session: ${active.link}`
-						: `Already streaming session ${id} to Entire.`
-					: `Already starting stream for session ${id}…`,
-				level: "info",
-			};
-		}
-		if (active) {
-			await stopStream(ctx);
-		}
-		if (stopping) {
-			await stopping;
+		while (true) {
+			if (active && active.sessionId === id) {
+				return {
+					msg: active.live
+						? active.link
+							? `Already streaming this session: ${active.link}`
+							: `Already streaming session ${id} to Entire.`
+						: `Already starting stream for session ${id}…`,
+					level: "info",
+				};
+			}
+			if (active) {
+				await stopStream(ctx);
+				continue;
+			}
+			if (stopping) {
+				await stopping;
+				continue;
+			}
+			break;
 		}
 
 		const child = spawn("entire", ["stream", "attach", `pi:${id}`], {
