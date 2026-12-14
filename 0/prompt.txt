@@ -1,0 +1,101 @@
+Someone opened this issue, check if it real, measure the real impact. How easy is it to happen? and possible solutions if there are any.
+
+
+<pasted_content id="0816">
+Force-quitting the Live feature can leave the coding agent running
+Status: Reproduced on Windows through the actual CLI and stream plugin, using genuine Windows console Ctrl-C events and a harmless agent stub. CLI commit: 97adffd41532bc72c0e40c10e4bd8073a1fce2dd; stream commit: 4661b37943ec3f0e92ccd29239a090c9cd89d261.
+
+What happens
+During entire stream, if the launched agent survives both Ctrl-C interrupts and the plugin remains running, the CLI kills the plugin after the force-quit grace period (normally up to five seconds). Its child agent can survive. A long-running task alone does not establish this trigger; the agent must also survive the interrupts.
+
+Cause
+ForceQuitPlugins kills only the tracked plugin PID, without terminating its descendants. The stream plugin launches the agent with context cancellation disabled and leaves Ctrl-C handling to the agent. Killing the plugin bypasses its cleanup.
+
+Realistic impact
+The surviving agent can continue editing files and consuming API budget after the user believes it stopped.
+Starting another session can cause overlapping or conflicting edits.
+In CI or scripted use, a surviving agent can keep inherited output pipes open, causing log collection or job completion to hang after the CLI exits.
+Teammates may continue seeing the session marked as live with its last streamed content, even though streaming has stopped. The local recorder confirmed that no session.close was sent; production viewer behavior was not independently tested. Further edits by the orphan agent are not streamed by the killed plugin.
+Confirmed evidence
+The actual CLI ran the actual stream plugin in a fresh isolated Git repository, with a harmless claude stub and a localhost recording server. Windows GenerateConsoleCtrlEvent delivered real Ctrl-C events to the dedicated console; no CLI handlers were called directly.
+
+Normal-exit control: The stub received one interrupt and exited. The CLI and plugin exited, and the recorder received session.close.
+Failure case: The stub recorded both interrupts and kept running. About five seconds after the second, the CLI exited with code 130 and the plugin was gone. The same agent PID remained alive and wrote a marker after CLI exit. No session.close was recorded.
+Selected fields from the failure run's recorded result.json (test-harness output):
+
+{
+  "cli_exit": 130,
+  "plugin_alive_after_cli_exit": false,
+  "agent_alive_after_cli_exit": true,
+  "agent_received_interrupts": { "count": 2, "pid": 22432 },
+  "agent_wrote_after_cli_exit": true,
+  "event_kinds": ["session.open", "records"]
+}
+The surviving agent's actual marker log, written only after CLI exit:
+
+{"at":"2026-12-10T17:18:48.8067991Z","interrupts_received":2,"pid":22432}
+The normal-exit control recorded "cli_exit": 0, "agent_alive_after_cli_exit": false, and "event_kinds": ["session.open", "records", "session.close"].
+
+Relevant code: cmd/entire/cli/plugin.go (runTrackedPlugin, ForceQuitPlugins) and entire-stream/internal/stream/agentrun/launch.go (Launch).
+
+Recommendation
+Make force-quit terminate the owned agent process tree and add a regression test that verifies child processes stop.
+
+If it's okay, I'm happy to pick up this issue, implement a fix, and open a PR.
+</pasted_content id="0816">
+
+---
+
+so, what really needs to happen so this bug hits on Windows? give me real scenarios
+
+---
+
+does the plugin work with headless sessions?
+
+---
+
+what is the fix for this very edgy case?
+
+---
+
+would it be better to be fixed on cli? as the way to run plugins? instead of each plugin that spawns an process in wondows?
+
+---
+
+can you give me the task definition if someone else wants to do the fix on the cli?
+
+---
+
+would we have any undesired sideeffect if the implement it
+
+---
+
+i mean, unexpected issues on our plugins
+
+---
+
+and what happens if we do nothing about it. what would happen?
+
+---
+
+lets say, we don't fix it. What the user should do, in case of as example using stream plugin to do? or what can happen if we do like 2 or 1?
+
+---
+
+lets say, stream panics. what happens next?
+
+---
+
+how easly is this to happen and how easy is to recover from this if that happens?
+
+---
+
+what would you say to the reporter about how worthy is to control this scenario or not?
+
+---
+
+I want to have just the report has part of the PR we are going to create in stream-plugin. I want you to do If you'd like to help, a PR for the plugin-side hardening in entire-stream would be welcome: a recover around Follow in agentrun.Launch, plus debug.SetCrashOutput to the session's log, with a test using a follow that panics. Thanks again. This was a careful piece of work, and it led us to a few real improvements.
+
+---
+
+do it under victor
