@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01376NcwSbK3hAFsAE9m1QQM",
+  "agent_id": "aee06e4212cb3852c",
+  "subagent_type": "general-purpose",
+  "task_description": "CLI large-transcript handling",
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 116182,
+    "cache_read_tokens": 1228560,
+    "output_tokens": 7137,
+    "api_call_count": 14
+  },
+  "started_at": "2026-12-14T12:44:59.084366-08:00",
+  "completed_at": "2026-12-14T12:46:09.427161-08:00"
+}

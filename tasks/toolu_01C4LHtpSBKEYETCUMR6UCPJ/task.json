@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01C4LHtpSBKEYETCUMR6UCPJ",
+  "agent_id": "a137206706f2570ef",
+  "subagent_type": "general-purpose",
+  "task_description": "entire-api live stream compaction",
+  "token_usage": {
+    "input_tokens": 116,
+    "cache_creation_tokens": 251557,
+    "cache_read_tokens": 10293834,
+    "output_tokens": 62347,
+    "api_call_count": 57
+  },
+  "started_at": "2026-12-14T12:56:18.681129-08:00",
+  "completed_at": "2026-12-14T13:07:01.858383-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01WLTWc6s7kHf2GFtVR8MNZk",
+  "agent_id": "af30a2e1c395d3e58",
+  "subagent_type": "general-purpose",
+  "task_description": "entire-api live session size cap",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 110735,
+    "cache_read_tokens": 1868365,
+    "output_tokens": 8652,
+    "api_call_count": 21
+  },
+  "started_at": "2026-12-14T12:44:59.178-08:00",
+  "completed_at": "2026-12-14T12:46:31.551516-08:00"
+}
