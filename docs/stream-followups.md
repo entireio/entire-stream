@@ -1309,14 +1309,15 @@ Edge cases, checks and tidying.
     no equivalent. Why: nothing ties the agent's life to this process's.
     When `entire` kills it (a second Ctrl-C, then up to 5 s; on Windows one
     Ctrl-C, then 30 s), when it is ended alone (Task Manager, `taskkill /F`
-    without `/T`) or crashes outside the follow, the agent runs on
+    without `/T`) or crashes where no panic is recovered, the agent runs on
     unobserved and its session stays open (shown live until an hour idle).
     On Windows it shares the console with the shell. Rare: a raw-mode TUI
     reads Ctrl-C as a key, so the console sends no Ctrl-C event; the
     triggers are headless runs (`claude -p`, `pi -p`) whose agent ignores
     Ctrl-C, scripts sending console control events, and kills of this
-    process alone. A follow's panic no longer triggers it (`Launch`
-    recovers it). Recovery: close the console or end the agent, then
+    process alone. A panic in the follow or in a stream's loop (the
+    transcript's parsing) no longer triggers it: `Launch` and `livestream`
+    recover them. Recovery: close the console or end the agent, then
     resume the session (stop the agent first: nothing keeps a resume from
     running a second agent on the session). Side effects to check before
     either job object: OpenCode 2's shared background service (killed, or
@@ -1325,3 +1326,8 @@ Edge cases, checks and tidying.
     force-quit. Where: the CLI's `cmd/entire/cli/plugin.go`
     (`runTrackedPlugin`, `ForceQuitPlugins`, `configurePluginCancel`), or
     here `stream/agentrun` (`Launch`, `launch_windows.go`).
+    Decision (2026-12-14): reactive. No job object until a real report
+    needs one. In place: panics in the follow and in a stream's loop are
+    recovered, so the agent keeps its parent, and crashes are written to
+    the session's status log. Kills (force-quit, cancel timeout, Task
+    Manager) still orphan the agent and leave no trace in the log.
