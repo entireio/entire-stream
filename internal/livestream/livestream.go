@@ -73,6 +73,28 @@ type Source interface {
 	Format() string
 }
 
+// Windower is a Source that can start a stream with only the latest part of
+// its history, for a session too large to stream whole: the server refuses
+// a stream past its session size limit (413 session_too_large). The client
+// starts every new stream of a Windower with Window (a history over the
+// budget is windowed at once, so it never meets the limit), and on a
+// session_too_large starts a new stream with a window again, instead of
+// stopping. It resumes a saved stream with SetWindow, then ResetTo.
+type Windower interface {
+	Source
+	// Window positions the source at seq 1 of a new stream that carries the
+	// latest history whose event bodies fit in budget bytes, and returns
+	// where that window starts in the source's input: 0 when the whole
+	// history fits, and nothing is left out. From then on the events the
+	// source produces (ResetTo, Next) are a function of its input and that
+	// start, as without a window they are of its input alone.
+	Window(budget int64) (start int64, err error)
+	// SetWindow sets the window start (Window's result, saved with the
+	// stream) of the stream the next ResetTo positions the source in: a
+	// saved stream's, when it resumes.
+	SetWindow(start int64)
+}
+
 // Credentials provides the bearer token and the repo's API target. Every
 // stream of a Client calls it, so it must be safe for concurrent use.
 type Credentials interface {
@@ -126,6 +148,11 @@ type Config struct {
 	MinBackoff time.Duration
 	// MaxBackoff caps the retry delay; see MinBackoff.
 	MaxBackoff time.Duration
+	// WindowBudget is the event body bytes a new stream of a Windower
+	// carries at most from the session's history (Windower.Window); a
+	// window refused for size is halved, at most maxHalvings times. Zero
+	// means defaultWindowBudget, half the server's 32 MiB per session.
+	WindowBudget int64
 }
 
 // Defaults and the server's limits (with headroom: its body limit is 4 MiB).
@@ -140,6 +167,14 @@ const (
 	maxResponseBytes = 64 << 10
 	requestTimeout   = time.Minute
 	maxRetryAfter    = time.Minute // the longest Retry-After honoured
+
+	// defaultWindowBudget is a new stream's history at most (Windower),
+	// half the server's 32 MiB per session: the session streams on live
+	// for as much again before it meets the limit.
+	defaultWindowBudget = 16 << 20
+	// maxHalvings bounds how often a window refused for size is halved
+	// and tried again before the stream stops.
+	maxHalvings = 3
 )
 
 // ErrStopped is a stream's error after Stop.
@@ -228,6 +263,9 @@ func NewClient(cfg Config) *Client {
 		cfg.MaxBackoff = defaultMaxBackoff
 	}
 	cfg.MaxBackoff = max(cfg.MaxBackoff, cfg.MinBackoff)
+	if cfg.WindowBudget <= 0 {
+		cfg.WindowBudget = defaultWindowBudget
+	}
 	hc := cfg.HTTPClient
 	if hc == nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone() //nolint:errcheck,forcetypeassert // the standard library's DefaultTransport is an *http.Transport
@@ -378,6 +416,8 @@ type streamState struct {
 	lastAck  int64
 	version  string // the build that started the stream (Config.Version then)
 	pos      int64  // the source's position after event lastAck (Event.Pos)
+	window   int64  // the window's start (Windower), 0 for none
+	budget   int64  // the budget the window was made with; 0 when not known (resumed)
 }
 
 // begin decides how the stream of session id starts and positions src
@@ -394,31 +434,42 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 	case e.Target != "" && target != "" && e.Target != target:
 		c.report("live stream %s: its saved stream went to another API or repo; starting a new stream", id)
 	default:
+		if w, ok := src.(Windower); ok {
+			w.SetWindow(e.Window)
+		}
 		err := src.ResetTo(e.LastAck + 1)
 		if err == nil {
-			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version, pos: position(src)}, nil
+			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version, pos: position(src), window: e.Window}, nil
 		}
 		if !errors.Is(err, ErrSourceChanged) {
 			return streamState{}, fmt.Errorf("read events again from %d: %w", e.LastAck+1, err)
 		}
 		c.report("live stream %s: %v; starting a new stream", id, err)
 	}
-	return c.startNew(id, format, target, e.StreamID, src)
+	return c.startNew(id, format, target, e.StreamID, src, c.cfg.WindowBudget)
 }
 
 // startNew starts a new stream of session id, replacing stream prev (or
-// ""): a fresh ULID that sorts after prev, src at seq 1, and the state
-// entry replaced.
-func (c *Client) startNew(id, format, target, prev string, src Source) (streamState, error) {
+// ""): a fresh ULID that sorts after prev, src at seq 1 (a Windower's
+// history windowed to budget bytes), and the state entry replaced.
+func (c *Client) startNew(id, format, target, prev string, src Source, budget int64) (streamState, error) {
 	streamID, err := ulids.nextAfter(time.Now(), prev)
 	if err != nil {
 		return streamState{}, err
 	}
-	if err := src.ResetTo(1); err != nil {
-		return streamState{}, fmt.Errorf("read events from the start: %w", err)
+	var window int64
+	if w, ok := src.(Windower); ok {
+		if window, err = w.Window(budget); err != nil {
+			return streamState{}, fmt.Errorf("read events from the start: %w", err)
+		}
+	} else {
+		budget = 0
+		if err := src.ResetTo(1); err != nil {
+			return streamState{}, fmt.Errorf("read events from the start: %w", err)
+		}
 	}
-	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version, SourcePos: new(int64)}, true, 0, c.report)
-	return streamState{streamID: streamID, version: c.cfg.Version}, nil
+	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version, SourcePos: new(int64), Window: window}, true, 0, c.report)
+	return streamState{streamID: streamID, version: c.cfg.Version, window: window, budget: budget}, nil
 }
 
 // forget removes an ended stream from the open sessions.

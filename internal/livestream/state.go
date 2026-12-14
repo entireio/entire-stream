@@ -153,6 +153,10 @@ type stateEntry struct {
 	// no acked event covers any (none acked yet) or the source doesn't
 	// tell; absent in files written before it existed.
 	SourcePos *int64 `json:"sourcePos,omitempty"`
+	// Window is where the stream's window starts in the source's input
+	// (Windower.Window): its events leave out the history before it. 0,
+	// or absent, for a stream that carries the whole session.
+	Window int64 `json:"window,omitempty"`
 }
 
 // stateStore is a client's stream state directory: one file per session,
@@ -243,7 +247,7 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 		return fmt.Errorf("the stream state %s: %w", path, err)
 	case err != nil:
 		warn("live stream: cannot read the stream state %s, starting a new stream: %v", path, err)
-	case e.SessionID != id || !validStreamID(e.StreamID) || e.LastAck < 0 || e.LastSeq < e.LastAck:
+	case e.SessionID != id || !validStreamID(e.StreamID) || e.LastAck < 0 || e.LastSeq < e.LastAck || e.Window < 0:
 		warn("live stream: dropping the invalid saved stream of session %s from %s", id, path)
 	default:
 		st.entries[id] = e

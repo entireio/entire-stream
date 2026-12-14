@@ -65,6 +65,12 @@ type Stream struct {
 	authRetried bool      // the last response was a 401 and the token was refreshed
 	lastErr     error     // the last retry error; once done is closed, the stream's end
 	reported    string    // the last retry error reported, to report each one once
+	window      int64     // the stream's window start (Windower), saved with it
+	budget      int64     // the budget its window was made with; 0 when not known (resumed)
+	// historyEnd is the last seq taken when the source first had nothing
+	// more since the stream started: the end of the history it began
+	// with; 0 until then.
+	historyEnd int64
 }
 
 // pending is one encoded event in the send buffer.
@@ -110,6 +116,7 @@ func newStream(c *Client, sessionID, format, target string, src Source, st strea
 		flushReq: make(chan *flushWaiter),
 		done:     make(chan struct{}),
 		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck, pos: st.pos,
+		window: st.window, budget: st.budget,
 	}
 	return s
 }
@@ -254,6 +261,9 @@ func (s *Stream) take() error {
 			return fmt.Errorf("read events: %w", err)
 		}
 		if !ok {
+			if s.historyEnd == 0 {
+				s.historyEnd = s.lastSeq
+			}
 			s.setTargets(s.lastSeq)
 			s.idled()
 			return nil
@@ -431,6 +441,17 @@ func (s *Stream) send() error {
 		s.lastAck = ack
 		s.save(true, true, 0)
 		return errClosedByServer
+	case res.status == http.StatusRequestEntityTooLarge && res.code == codeSessionTooLarge:
+		refused := &ServerError{StatusCode: res.status, Code: res.code, Message: res.message}
+		budget, ok := s.nextWindow()
+		if !ok {
+			if s.budget > 0 {
+				return fmt.Errorf("%w (refused with only its latest %s too)", refused, sizeText(s.budget))
+			}
+			return refused
+		}
+		// The source reports the window, if it leaves history out.
+		return s.renew(budget)
 	case res.status == http.StatusTooManyRequests || res.status >= http.StatusInternalServerError:
 		s.retryAfter(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message}, res.retryAfter)
 	default:
@@ -550,11 +571,38 @@ func (s *Stream) resync(ack int64) error {
 // the old stream has, so the server replaces them with the new stream's.
 func (s *Stream) restart(cause error) error {
 	s.c.report("live stream %s: %v; starting a new stream", s.sessionID, cause)
-	st, err := s.c.startNew(s.sessionID, s.format, s.target, s.streamID, s.src)
+	return s.renew(s.c.cfg.WindowBudget)
+}
+
+// nextWindow is the budget of the window a stream refused for size
+// (session_too_large) starts again with: the full budget, unless the
+// refused stream's own window didn't fit (refused before the history it
+// began with was all acked), which is halved, maxHalvings times at most.
+// ok is false when the stream stops instead: its source can't window, or
+// the last halving was refused too.
+func (s *Stream) nextWindow() (budget int64, ok bool) {
+	if _, ok := s.src.(Windower); !ok {
+		return 0, false
+	}
+	full := s.c.cfg.WindowBudget
+	if s.budget == 0 || (s.historyEnd > 0 && s.lastAck >= s.historyEnd) {
+		return full, true
+	}
+	if s.budget <= full>>maxHalvings {
+		return 0, false
+	}
+	return s.budget / 2, true
+}
+
+// renew replaces the stream with a new one from seq 1, its history windowed
+// to budget bytes when the source is a Windower.
+func (s *Stream) renew(budget int64) error {
+	st, err := s.c.startNew(s.sessionID, s.format, s.target, s.streamID, s.src, budget)
 	if err != nil {
 		return err
 	}
 	s.streamID, s.version = st.streamID, st.version
+	s.window, s.budget, s.historyEnd = st.window, st.budget, 0
 	s.buf, s.bufBytes = nil, 0
 	s.lastSeq, s.lastAck, s.sent, s.closeSeq = 0, 0, 0, 0
 	s.pos, s.idleSeq, s.idlePos = 0, 0, 0
@@ -574,7 +622,7 @@ func (s *Stream) save(closed, now bool, acked int64) {
 	pos := s.pos // a copy: the entry may be written later (put)
 	s.c.state.put(s.sessionID, stateEntry{
 		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
-		SourcePos: &pos,
+		SourcePos: &pos, Window: s.window,
 	}, now, acked, s.c.report)
 }
 
@@ -662,6 +710,14 @@ func parseResponse(status int, data []byte) response {
 	}
 	r.message = cutText(r.message, maxMessageBytes)
 	return r
+}
+
+// sizeText is n bytes in MiB when it is a whole number of them.
+func sizeText(n int64) string {
+	if n >= 1<<20 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // maxMessageBytes bounds the server's message kept in a refusal.

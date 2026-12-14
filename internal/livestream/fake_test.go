@@ -84,6 +84,26 @@ type fakeServer struct {
 	posts       []post
 	maxInFlight int
 	hung        chan struct{} // signalled when a hang fault starts
+	// maxBytes, when set, caps a stream's stored event bodies as the
+	// server's session limit does: a POST whose new events would take the
+	// stream past it is refused whole, 413 session_too_large.
+	maxBytes int
+}
+
+// setMaxBytes sets the session size limit (fakeServer.maxBytes).
+func (fs *fakeServer) setMaxBytes(n int) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.maxBytes = n
+}
+
+// bodyBytes is the size of events' bodies, as the server counts a session.
+func bodyBytes(events []storedEvent) int {
+	n := 0
+	for _, e := range events {
+		n += len(e.Body)
+	}
+	return n
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -309,6 +329,9 @@ func (fs *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	case ack == 0 && fresh[0].Kind != "session.open":
 		refuse(w, http.StatusBadRequest, "invalid_event", nil)
+		return
+	case fs.maxBytes > 0 && bodyBytes(s.events)+bodyBytes(fresh) > fs.maxBytes:
+		refuse(w, http.StatusRequestEntityTooLarge, "session_too_large", nil)
 		return
 	}
 	for _, e := range fresh {
