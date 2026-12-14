@@ -3,6 +3,7 @@ package sessionsource
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -164,6 +165,15 @@ func requireNotice(t *testing.T, e livestream.Event) {
 	}
 }
 
+// records is a records event's records, none for another kind.
+func records(t *testing.T, e livestream.Event) []transcript.Record {
+	t.Helper()
+	if e.Kind != kindRecords {
+		return nil
+	}
+	return decodeRecords(t, e)
+}
+
 // windowed returns a source of tr windowed to budget, with every event it
 // has, and the window's start.
 func windowed(t *testing.T, tr Transcript, budget int64) (*source, []livestream.Event, int64) {
@@ -215,8 +225,8 @@ func TestWindowStartsAtATurn(t *testing.T) {
 			before += int64(len(e.Body))
 		}
 	}
-	if bodies(events)+before <= budget {
-		t.Fatalf("the window (%d bytes) leaves out a turn of %d bytes that fits a budget of %d", bodies(events), before, budget)
+	if share := budget - keptLimit(budget); bodies(events)+before <= share {
+		t.Fatalf("the window (%d bytes) leaves out a turn of %d bytes that fits its lines' share %d", bodies(events), before, share)
 	}
 }
 
@@ -254,30 +264,33 @@ func TestPreWindowUpdatesReappearWhole(t *testing.T) {
 	usage := []transcript.Record{{Op: transcript.OpUsage, ID: "a0", OutputTokens: 42}}
 	lines := [][]transcript.Record{
 		user("u1"),
+		assistant("x1", 10000, ""),  // never updated, the oldest kept: forgotten
 		assistant("a1", 2000, "t1"), // its result comes in the window
 		assistant("a0", 2000, ""),   // its usage comes in the window
 		assistant("g1", 2000, ""),   // restated whole in the window
-		assistant("x1", 2000, ""),   // never updated
 		user("u2"),                  // the window starts here
 		assistant("a2", 50, ""),
+		assistant("f1", 19000, ""), // the window's lines' share, with the rest
 		result("a1", "t1", "late"),
 		usage,
 		grown,
 		{{Op: transcript.OpDrop, ID: "a2"}},
 	}
 	tr, _, _ := scriptTranscript(t, "w3", lines...)
-	_, events, start := windowed(t, tr, 1500)
+	// A budget whose quarter keeps a1, a0 and g1.
+	_, events, start := windowed(t, tr, 28000)
 	if start != 6 {
 		t.Fatalf("window starts at line %d, want 6 (u2)", start)
 	}
-	var late []transcript.Record
-	for _, e := range events {
-		if e.Kind == kindRecords && e.Pos == 8*lineSize {
-			late = decodeRecords(t, e)
+	// The late result's event, and a1's resent message in the event before.
+	var resent, late []transcript.Record
+	for i, e := range events {
+		if r := records(t, e); len(r) == 1 && r[0].Op == transcript.OpResult && r[0].ID == "a1" {
+			late, resent = r, records(t, events[i-1])
 		}
 	}
-	if len(late) != 2 || late[0].Op != transcript.OpMessage || late[0].ID != "a1" || late[1].Op != transcript.OpResult {
-		t.Fatalf("the late result's records %+v, want a1's message, then its result", late)
+	if len(late) != 1 || len(resent) != 1 || resent[0].Op != transcript.OpMessage || resent[0].ID != "a1" {
+		t.Fatalf("a1's late result %+v after %+v, want it after a1's message, resent", late, resent)
 	}
 	f, ids := foldEvents(t, events)
 	full, _ := foldEvents(t, drain(t, newTestSource(t, tr)))
@@ -292,8 +305,9 @@ func TestPreWindowUpdatesReappearWhole(t *testing.T) {
 	}
 }
 
-// A pre-window message forgotten for the bound on what is kept (the oldest
-// first) is not brought back: a record for it is not sent.
+// A pre-window message forgotten for the bound on what is kept (a quarter
+// of the budget, the oldest first) is not brought back: a record for it is
+// not sent.
 func TestForgottenPreWindowMessageStaysOut(t *testing.T) {
 	t.Parallel()
 	lines := [][]transcript.Record{
@@ -301,16 +315,17 @@ func TestForgottenPreWindowMessageStaysOut(t *testing.T) {
 		assistant("a1", 2000, "t1"),
 		assistant("a2", 2000, "t2"),
 		user("u2"),
-		result("a1", "t1", "late"),
-		result("a2", "t2", "late"),
 	}
+	for i := range 4 {
+		lines = append(lines, assistant(fmt.Sprintf("f%d", i), 1900, ""))
+	}
+	lines = append(lines, result("a1", "t1", "late"), result("a2", "t2", "late"))
 	tr, _, _ := scriptTranscript(t, "w4", lines...)
-	s := newTestSource(t, tr)
-	s.maxKept = 3000 // a2 is kept; a1 is forgotten
-	if _, err := s.Window(1000); err != nil {
-		t.Fatal(err)
+	const budget = 12000 // keeps 3000 bytes: a2, not a1 too
+	_, events, start := windowed(t, tr, budget)
+	if start != 4 {
+		t.Fatalf("window starts at line %d, want 4 (u2)", start)
 	}
-	events := drain(t, s)
 	_, ids := foldEvents(t, events)
 	if slices.Contains(ids, "a1") || !slices.Contains(ids, "a2") {
 		t.Fatalf("messages %v, want a2 brought back and a1 not", ids)
@@ -324,7 +339,7 @@ func TestWindowCarriesTheModel(t *testing.T) {
 	a := assistant("a1", 2000, "")
 	a[0].Usage = &transcript.CallUsage{Model: "m1", OutputTokens: 1}
 	tr, _, _ := scriptTranscript(t, "w5", user("u1"), a, user("u2"), assistant("a2", 20, ""))
-	_, events, start := windowed(t, tr, 600)
+	_, events, start := windowed(t, tr, 1200)
 	if start == 0 {
 		t.Fatal("no window")
 	}
@@ -370,7 +385,7 @@ func TestWindowResetToEverySeqEqualsStraightRead(t *testing.T) {
 			full, _ := foldEvents(t, whole)
 			requireSameMessages(t, f, full, ids)
 			again := newTestSource(t, tr)
-			again.SetWindow(start)
+			again.SetWindow(start, 4000)
 			for n := int64(1); n <= int64(len(straight))+1; n++ {
 				for _, src := range []*source{s, again} {
 					if err := src.ResetTo(n); err != nil {
@@ -620,12 +635,12 @@ func countOf(lines []string, s string) int {
 func TestCloseReleasesWhatWasRead(t *testing.T) {
 	t.Parallel()
 	var lines [][]transcript.Record
-	for i := range 6 {
+	for i := range 12 {
 		lines = append(lines, turn(i, 2000)...)
 	}
 	tr, _, _ := scriptTranscript(t, "w7", lines...)
 	s := newTestSource(t, tr)
-	if _, err := s.Window(5000); err != nil {
+	if _, err := s.Window(20000); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := s.Next(); !ok || err != nil {
@@ -679,7 +694,7 @@ func TestWindowResumesAfterTheHeaderIsRewritten(t *testing.T) {
 		}
 		for _, lastAck := range []int64{1, 2, 4, int64(len(straight)) - 1} {
 			again := newTestSource(t, tr)
-			again.SetWindow(start)
+			again.SetWindow(start, 4000)
 			if err := again.ResetTo(lastAck + 1); err != nil {
 				t.Fatalf("ResetTo(%d): %v", lastAck+1, err)
 			}
@@ -688,4 +703,198 @@ func TestWindowResumesAfterTheHeaderIsRewritten(t *testing.T) {
 			foldEvents(t, append(slices.Clone(straight[:lastAck]), got...))
 		}
 	}
+}
+
+// bigBlocks is message content of four 200 KiB text blocks (each under the
+// string cap), with a tool call toolUse unless it is empty: about 800 KB.
+func bigBlocks(toolUse string) json.RawMessage {
+	var bs []block
+	for range 4 {
+		bs = append(bs, block{Type: transcript.ContentTypeText, Text: strings.Repeat("z", 200<<10)})
+	}
+	if toolUse != "" {
+		bs = append(bs, block{Type: transcript.ContentTypeToolUse, ID: toolUse, Name: "Tool", Input: json.RawMessage(`{}`)})
+	}
+	return mustMarshal(bs, nil)
+}
+
+// grownMessage is the lines of an assistant message of bigBlocks content,
+// created then appended to, n records in all, its last with a tool call
+// toolUse unless it is empty.
+func grownMessage(id string, n int, toolUse string) [][]transcript.Record {
+	lines := [][]transcript.Record{{{Op: transcript.OpMessage, ID: id, Role: transcript.TypeAssistant, Content: bigBlocks("")}}}
+	for i := 1; i < n; i++ {
+		call := ""
+		if i == n-1 {
+			call = toolUse
+		}
+		lines = append(lines, []transcript.Record{{Op: transcript.OpAppend, ID: id, Content: bigBlocks(call)}})
+	}
+	return lines
+}
+
+// A message before the window brought back by a late record is resent in
+// records events of its own, within the event cap: its records are capped
+// as they were in the whole stream (here not at all), not replaced by a
+// placeholder for sharing one event, which would drop its tool call and
+// orphan the result.
+func TestPreWindowMessageResentWithinTheEventCap(t *testing.T) {
+	t.Parallel()
+	const big = "big"
+	lines := [][]transcript.Record{user("u0")}
+	// An older message, too large to keep with big: forgotten first.
+	lines = append(lines, grownMessage("old", 5, "")...)
+	lines = append(lines, grownMessage(big, 3, "tl")...) // its tool call in its last record
+	for i := 1; i <= 8; i++ {
+		lines = append(lines, user(fmt.Sprintf("u%d", i)),
+			[]transcript.Record{{Op: transcript.OpMessage, ID: fmt.Sprintf("a%d", i), Role: transcript.TypeAssistant, Content: bigBlocks("")}})
+	}
+	lines = append(lines, result(big, "tl", "late"))
+	tr, _, _ := scriptTranscript(t, "k1", lines...)
+	const budget = 10 << 20
+	_, events, start := windowed(t, tr, budget)
+	if start != 10 {
+		t.Fatalf("window starts at line %d, want 10 (u1, after big)", start)
+	}
+	for i, e := range events {
+		if len(e.Body) > maxBody {
+			t.Fatalf("event %d holds %d bytes, over the event cap", i, len(e.Body))
+		}
+	}
+	f, ids := foldEvents(t, events)
+	if !slices.Contains(ids, big) {
+		t.Fatal("big did not reappear")
+	}
+	full, _ := foldEvents(t, drain(t, newTestSource(t, tr)))
+	requireSameMessages(t, f, full, ids)
+	if n := bodies(events); n > budget {
+		t.Fatalf("the window's events hold %d bytes, want at most %d", n, budget)
+	}
+}
+
+// The records resent for messages before the window count in its budget:
+// a window whose late records bring back many messages still fits it.
+func TestWindowWithWhatItResendsFitsTheBudget(t *testing.T) {
+	t.Parallel()
+	var lines [][]transcript.Record
+	lines = append(lines, user("u0"))
+	for i := range 10 {
+		lines = append(lines, assistant(fmt.Sprintf("a%d", i), 2000, fmt.Sprintf("t%d", i)))
+	}
+	lines = append(lines, user("u1"))
+	for i := range 10 {
+		lines = append(lines, result(fmt.Sprintf("a%d", i), fmt.Sprintf("t%d", i), "late"))
+	}
+	for i := 2; i < 6; i++ {
+		lines = append(lines, turn(i, 1000)...)
+	}
+	tr, _, _ := scriptTranscript(t, "k2", lines...)
+	const budget = 8000
+	_, events, start := windowed(t, tr, budget)
+	if start == 0 {
+		t.Fatal("no window")
+	}
+	if n := bodies(events); n > budget {
+		t.Fatalf("the window's events hold %d bytes, want at most %d", n, budget)
+	}
+	foldEvents(t, events)
+}
+
+// Choosing a window remembers a bounded number of candidate starts, however
+// many lines the transcript has; the start it finds is still the earliest
+// that fits, to within budget/maxCandidates bytes.
+func TestWindowCandidatesAreBounded(t *testing.T) {
+	t.Parallel()
+	const budget = 1 << 20
+	var c candidates
+	c.gap = max(budget/maxCandidates, 1)
+	var total int64
+	for line := int64(1); line <= 200000; line++ {
+		c.add(line, total)
+		total += 37
+		c.trim(total - budget)
+		if len(c.list) > maxCandidates+1 {
+			t.Fatalf("%d candidates after %d lines, want at most %d", len(c.list), line, maxCandidates+1)
+		}
+	}
+	first := c.list[0]
+	if total-first.before > budget || total-first.before < budget-c.gap-37 {
+		t.Fatalf("earliest candidate leaves %d bytes, want within %d of the budget %d", total-first.before, c.gap+37, budget)
+	}
+}
+
+// A session stopping gives up choosing a window promptly, instead of
+// reading the transcript to its end.
+func TestWindowGivesUpWhenTheSessionStops(t *testing.T) {
+	t.Parallel()
+	var lines [][]transcript.Record
+	for i := range 2000 {
+		lines = append(lines, turn(i, 100)...)
+	}
+	tr, _, path := scriptTranscript(t, "k3", lines...)
+	s := newTestSource(t, tr)
+	s.abort()
+	if _, err := s.Window(1000); !errors.Is(err, errStopped) {
+		t.Fatalf("Window after abort: %v, want it stopped", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.bytesRead >= info.Size() {
+		t.Fatalf("read %d bytes of %d, want it to give up before the end", s.bytesRead, info.Size())
+	}
+}
+
+// A transcript the agent rewrites while the window is chosen (Droid's
+// header) is scanned again: the window is chosen, not given up for none,
+// and it is the one a scan of the rewritten transcript gives.
+func TestWindowScansAgainAfterARewrite(t *testing.T) {
+	t.Parallel()
+	var lines [][]transcript.Record
+	lines = append(lines, nil) // the header
+	for i := range 100 {
+		lines = append(lines, turn(i, 1000)...)
+	}
+	pad := `{"p":"` + strings.Repeat("p", 1000) + `"}` + "\n" // past a read's 64 KiB
+	body := strings.Repeat(pad, len(lines)-1)
+	path := writeTemp(t, []byte(`{"title":"a"}`+"\n"+body))
+	s := &script{lines: lines}
+	var once sync.Once
+	tr := fileTranscript(path)
+	tr.SessionID = "k4"
+	tr.RewritesInPlace = true
+	feeds := 0
+	tr.NewAdapter = func() Adapter {
+		return feedHook{a: &scriptAdapter{s: s}, hook: func() {
+			feeds++
+			if feeds == 20 { // in the first scan
+				once.Do(func() {
+					if err := os.WriteFile(path, []byte(`{"title":"a generated title"}`+"\n"+body), 0o600); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+		}}
+	}
+	src := newTestSource(t, tr)
+	start, err := src.Window(20000)
+	if err != nil {
+		t.Fatalf("Window: %v", err)
+	}
+	_, _, want := windowed(t, tr, 20000)
+	if start == 0 || start != want {
+		t.Fatalf("window at line %d, want %d", start, want)
+	}
+}
+
+// feedHook calls hook before each Feed of its adapter.
+type feedHook struct {
+	a    Adapter
+	hook func()
+}
+
+func (f feedHook) Feed(chunk []byte) []transcript.Record {
+	f.hook()
+	return f.a.Feed(chunk)
 }

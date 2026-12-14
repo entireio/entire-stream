@@ -188,11 +188,10 @@ type source struct {
 	// SetWindow); win is its reading state, nil without one. lineSeq,
 	// lineNo, lineTurn and lineMsg describe the last line that gave events,
 	// for Window's choice.
-	winFrom           int64
-	win               *window
-	maxKept           int64 // maxKept; tests lower it
-	lineSeq, lineNo   int64
-	lineTurn, lineMsg bool
+	winFrom, winBudget int64
+	win                *window
+	lineSeq, lineNo    int64
+	lineTurn, lineMsg  bool
 
 	maxLine int           // maxLine; tests lower it
 	wait    time.Duration // rewriteWait; tests change it
@@ -202,6 +201,7 @@ type source struct {
 var (
 	_ livestream.Source     = (*source)(nil)
 	_ livestream.Positioner = (*source)(nil)
+	_ livestream.Windower   = (*source)(nil)
 )
 
 // openFields is session.open's body.
@@ -233,7 +233,6 @@ func newSource(t Transcript, opts Options) (*source, error) {
 		now:      time.Now,
 		next:     1,
 		maxLine:  maxLine,
-		maxKept:  maxKept,
 		wait:     rewriteWait,
 		sum:      sha256.New(),
 		report:   opts.Report,
@@ -443,7 +442,7 @@ func (s *source) openFile() error {
 	s.tail, s.mark, s.markEnd = s.tail[:0], s.mark[:0], 0
 	s.win = nil
 	if s.winFrom > 0 {
-		s.win = newWindow(s.maxKept)
+		s.win = newWindow(keptLimit(s.winBudget))
 	}
 	return nil
 }
@@ -668,8 +667,9 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 
 // lineEvents produces the events of the line at start whose records the
 // adapter returned: the window's start first, when it is the window's
-// first line (the notice, the model), then its records event (the
-// window's rewrite of them), a subagent.spawned event per launch in them,
+// first line (the notice, the model), then, in a window, records events
+// sending again the messages before it that its records update, then its
+// records event (the window's rewrite of them), a subagent.spawned event per launch in them,
 // a config event when they report a new model, and files.edited events for
 // their successful edits. It returns the first and keeps the others
 // pending; ok is false when the line gives none. Without build, the
@@ -686,7 +686,9 @@ func (s *source) lineEvents(start int64, records []transcript.Record, build bool
 		if !s.win.noticed {
 			events = s.win.start(model)
 		}
-		sent = s.win.rewrite(records)
+		var resend [][]byte
+		resend, sent = s.win.rewrite(records)
+		events = append(events, resendEvents(resend)...)
 	}
 	at := -1 // the records event's index
 	if len(sent) > 0 {

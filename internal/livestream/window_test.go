@@ -67,7 +67,7 @@ func (w *windowSource) Window(budget int64) (int64, error) {
 	return int64(w.start), nil
 }
 
-func (w *windowSource) SetWindow(start int64) {
+func (w *windowSource) SetWindow(start, _ int64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.sets = append(w.sets, start)

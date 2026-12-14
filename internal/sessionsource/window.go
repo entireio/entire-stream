@@ -2,6 +2,7 @@ package sessionsource
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/entireio/cli/transcript"
@@ -42,21 +43,27 @@ func textBlock(text string) json.RawMessage {
 	return mustMarshal([]block{{Type: transcript.ContentTypeText, Text: text}}, nil)
 }
 
-// maxKept bounds the records kept of the messages before the window
-// (window.keep), in encoded bytes. It is a constant, not a share of the
-// budget: the events of a resumed stream depend on it, and a resume knows
-// only the window's start.
-const maxKept = 8 << 20
+// keptLimit bounds the records kept of the messages before the window
+// (window.keep), to be sent again when a later record brings one back: a
+// quarter of the window's budget, which the window's lines leave for them
+// (chooseWindow), so that a window with what it resends fits its budget.
+func keptLimit(budget int64) int64 { return budget / 4 }
+
+// keptOverhead is what a kept message costs beyond its records' bytes and
+// a comma each: the records event it may be resent in alone.
+const keptOverhead = int64(bodyOverhead)
 
 // window is what reading a windowed transcript keeps, rebuilt from line 1
 // with the rest of the reading state (openFile).
 type window struct {
 	// kept holds, for each message before the window not yet sent, its
-	// records since it was last created (an OpMessage or OpAnchor), encoded:
-	// sent before a record that updates it, they make it reappear whole.
+	// records since it was last created (an OpMessage or OpAnchor), encoded
+	// as the whole stream's records event of their line has them (capped
+	// with that line's other records): sent before a record that updates
+	// it, they make it reappear whole, as it is in the whole stream.
 	kept      map[string][][]byte
 	order     []string // kept's IDs, oldest first, for its bound
-	keptBytes int64
+	keptBytes int64    // kept's cost (cost), within maxKept
 	maxKept   int64
 	// created is the IDs of the messages the stream created: records for
 	// them are sent as they are.
@@ -68,85 +75,109 @@ func newWindow(limit int64) *window {
 	return &window{kept: map[string][][]byte{}, created: map[string]bool{}, maxKept: limit}
 }
 
+// cost is what a kept message's records count in the window's budget: their
+// bytes and commas, and the records event they may be resent in alone.
+func cost(records [][]byte) int64 {
+	n := keptOverhead
+	for _, b := range records {
+		n += int64(len(b)) + 1
+	}
+	return n
+}
+
 // keep remembers the records of a line before the window. A message's
 // records since it was last created are kept; when they come to more than
-// maxKept bytes, the oldest messages are forgotten: a later record for one
-// is not sent, and the message stays out of the window.
+// maxKept, the oldest messages are forgotten: a later record for one is not
+// sent, and the message stays out of the window.
 func (w *window) keep(records []transcript.Record) {
-	for _, r := range records {
-		b, err := json.Marshal(r)
-		if err != nil {
-			continue // a Record always encodes
-		}
+	encoded, err := capRecords(records)
+	if err != nil {
+		return // a Record always encodes
+	}
+	for i, r := range records {
+		b := encoded[i]
 		kept, ok := w.kept[r.ID]
 		switch r.Op {
 		case transcript.OpMessage, transcript.OpAnchor:
-			if !ok {
+			if ok {
+				w.keptBytes -= cost(kept)
+			} else {
 				w.order = append(w.order, r.ID)
 			}
-			w.keptBytes -= size(kept)
 			w.kept[r.ID] = [][]byte{b}
+			w.keptBytes += cost(w.kept[r.ID])
 		case transcript.OpAppend, transcript.OpResult, transcript.OpUsage, transcript.OpDrop:
 			if !ok {
 				continue // a message forgotten, or never created
 			}
 			w.kept[r.ID] = append(kept, b)
+			w.keptBytes += int64(len(b)) + 1
 		}
-		w.keptBytes += int64(len(b))
 	}
 	for w.keptBytes > w.maxKept && len(w.order) > 0 {
 		id := w.order[0]
 		w.order = w.order[1:]
-		w.keptBytes -= size(w.kept[id])
-		delete(w.kept, id)
+		if kept, ok := w.kept[id]; ok {
+			w.keptBytes -= cost(kept)
+			delete(w.kept, id)
+		}
 	}
-}
-
-func size(records [][]byte) int64 {
-	var n int64
-	for _, b := range records {
-		n += int64(len(b))
-	}
-	return n
 }
 
 // rewrite returns the records of a line in the window as the stream sends
-// them: a record for a message the stream created as it is; one that
-// updates a message before the window after that message's kept records,
-// so the message reappears whole (its latest content, at the end); one that
-// creates it as it is. A record for a message left out and not kept (or a
-// drop of one not shown) is not sent: the server refuses a record for a
-// message the stream didn't create.
-func (w *window) rewrite(records []transcript.Record) []transcript.Record {
-	out := make([]transcript.Record, 0, len(records))
+// them: resend, the kept records of the messages before the window it
+// updates, to be sent first so each message reappears whole (its latest
+// content, at the end); then sent, the line's records: a record for a
+// message the stream created as it is, one that creates a message as it
+// is. A record for a message left out and not kept (or a drop of one not
+// shown, kept for when it is brought back) is not sent: the server refuses
+// a record for a message the stream didn't create.
+func (w *window) rewrite(records []transcript.Record) (resend [][]byte, sent []transcript.Record) {
+	sent = make([]transcript.Record, 0, len(records))
 	for _, r := range records {
 		if w.created[r.ID] {
-			out = append(out, r)
+			sent = append(sent, r)
 			continue
 		}
 		kept, ok := w.kept[r.ID]
 		switch {
 		case ok && r.Op == transcript.OpDrop:
 			// Hidden, it stays out; brought back later, hidden still.
-			if b, err := json.Marshal(r); err == nil {
+			if b, err := encodeRecord(r); err == nil {
 				w.kept[r.ID] = append(kept, b)
 			}
 		case ok:
-			for _, b := range kept {
-				var k transcript.Record // a zero Record each: see transcript.Record
-				if json.Unmarshal(b, &k) == nil {
-					out = append(out, k)
-				}
-			}
+			resend = append(resend, kept...)
 			delete(w.kept, r.ID)
 			w.created[r.ID] = true
-			out = append(out, r)
+			sent = append(sent, r)
 		case r.Op == transcript.OpMessage || r.Op == transcript.OpAnchor:
 			w.created[r.ID] = true
-			out = append(out, r)
+			sent = append(sent, r)
 		}
 	}
-	return out
+	return resend, sent
+}
+
+// resendEvents is the records events of resend, as many records in each as
+// fit maxBody: each record keeps the caps of the whole stream's event,
+// none is capped again for sharing one.
+func resendEvents(resend [][]byte) []livestream.Event {
+	var events []livestream.Event
+	var batch [][]byte
+	size := bodyOverhead
+	for _, b := range resend {
+		if len(batch) > 0 && size+1+len(b) > maxBody {
+			events = append(events, livestream.Event{Kind: kindRecords, Body: joinRecords(batch)})
+			batch, size = nil, bodyOverhead
+		}
+		batch = append(batch, b)
+		size += 1 + len(b)
+	}
+	if len(batch) > 0 {
+		events = append(events, livestream.Event{Kind: kindRecords, Body: joinRecords(batch)})
+	}
+	return events
 }
 
 // start returns the events the window begins with, before its first line's:
@@ -161,30 +192,33 @@ func (w *window) start(model string) []livestream.Event {
 	return events
 }
 
+// maxScans bounds the scans of one Window that a change to the transcript
+// (an agent's rewrite in place, a replacement) cuts short.
+const maxScans = 3
+
 // Window implements livestream.Windower: it reads the transcript from line
 // 1 to choose the window's start, then positions the source at seq 1 of
-// the windowed stream. The window holds the latest lines whose events fit
-// in budget bytes of bodies with session.open, the notice and
-// session.close: from the earliest turn's start (a line whose first record
-// is a user message) that fits, else the earliest line that starts a
-// message that fits, else the last line. 0 when the whole history fits:
-// no window; also when reading it fails, which the stream's read then
-// meets. A window that leaves history out is reported.
+// the windowed stream. The window's lines are the latest whose events fit
+// in three quarters of budget bytes of bodies with session.open, the
+// notice, the model and session.close, the last quarter left for the
+// records it sends again of messages before it (keptLimit): from the
+// earliest turn's start (a line whose first record is a user message) that
+// fits, else the earliest line that starts a message that fits, else the
+// last line. 0 when the whole history fits budget: no window. A scan a
+// change to the transcript cuts short (ErrSourceChanged) is tried again,
+// maxScans times; an error leaves the source's window as it was and its
+// position to be set again (ResetTo). A window that leaves history out is
+// reported.
 func (s *source) Window(budget int64) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.winFrom = 0
-	if err := s.rewind(); err != nil {
+	was, wasBudget := s.winFrom, s.winBudget
+	from, err := s.scanWindow(budget)
+	if err != nil {
+		s.winFrom, s.winBudget = was, wasBudget
 		return 0, err
 	}
-	from, err := s.chooseWindow(budget)
-	if err != nil {
-		// No window: the stream's own read of the history meets the same
-		// error (a line redaction refuses, the transcript gone), which
-		// stops it as it would without windows, or, transient, has passed.
-		from = 0
-	}
-	s.winFrom = from
+	s.winFrom, s.winBudget = from, budget
 	if err := s.rewind(); err != nil {
 		return 0, err
 	}
@@ -195,12 +229,31 @@ func (s *source) Window(budget int64) (int64, error) {
 	return from, nil
 }
 
+// scanWindow is Window's choice of the window's start, scanning the
+// transcript again when a change to it cuts a scan short.
+func (s *source) scanWindow(budget int64) (int64, error) {
+	var err error
+	for range maxScans {
+		s.winFrom = 0
+		if err = s.rewind(); err != nil {
+			return 0, err
+		}
+		var from int64
+		from, err = s.chooseWindow(budget)
+		if err == nil || !errors.Is(err, livestream.ErrSourceChanged) {
+			return from, err
+		}
+	}
+	return 0, err
+}
+
 // SetWindow implements livestream.Windower: the next ResetTo reads the
-// stream whose window starts at from.
-func (s *source) SetWindow(from int64) {
+// stream whose window starts at line from, made for budget (which bounds
+// what it keeps, keptLimit); from 0 for a whole one.
+func (s *source) SetWindow(from, budget int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.winFrom = from
+	s.winFrom, s.winBudget = from, budget
 }
 
 // rewind positions the source at seq 1, as ResetTo(1) does.
@@ -213,22 +266,57 @@ func (s *source) rewind() error {
 	return s.openWaiting()
 }
 
-// windowLine is what chooseWindow knows of one transcript line that produced
-// events: its number, its events' body bytes, and whether its first
-// record starts a turn or a message.
-type windowLine struct {
-	from      int64
-	size      int64
-	turn, msg bool
+// maxCandidates bounds the window starts chooseWindow remembers, so its
+// memory doesn't grow with the transcript.
+const maxCandidates = 1024
+
+// candidate is a line the window could start at: its number, and the body
+// bytes of the events of the lines before it.
+type candidate struct{ line, before int64 }
+
+// candidates is a list of window starts, oldest first, at most one per gap
+// bytes of events (the latest of those within it), from the earliest one
+// that still fits: about budget/gap of them, however long the transcript.
+// The start chosen from it is the earliest that fits to within gap bytes.
+type candidates struct {
+	gap  int64
+	list []candidate
+}
+
+// add adds the line numbered line, with before bytes of events before it.
+func (c *candidates) add(line, before int64) {
+	if n := len(c.list); n > 0 && c.list[n-1].before/c.gap == before/c.gap {
+		c.list[n-1] = candidate{line, before} // the latest within the gap
+		return
+	}
+	c.list = append(c.list, candidate{line, before})
+}
+
+// trim drops the candidates with fewer than least bytes of events before
+// them: the window from them no longer fits.
+func (c *candidates) trim(least int64) {
+	i := 0
+	for i < len(c.list) && c.list[i].before < least {
+		i++
+	}
+	if i > 0 {
+		c.list = append(c.list[:0], c.list[i:]...)
+	}
 }
 
 // chooseWindow reads every event of the transcript, from seq 1 without a
-// window, and returns the window's start for budget (see Window).
+// window, and returns the window's start for budget (see Window). It gives
+// up when the session stops.
 func (s *source) chooseWindow(budget int64) (int64, error) {
-	var lines []windowLine
-	fixed := int64(len(noticeBody)) // session.open, session.close and the notice
+	lines := budget - keptLimit(budget) // the window's lines' share
+	gap := max(lines/maxCandidates, 1)
+	turns, msgs := candidates{gap: gap}, candidates{gap: gap}
+	var total, last, model int64 // events' bytes; the last line; the longest config event
 	seen := s.lineSeq
 	for {
+		if s.aborted() {
+			return 0, fmt.Errorf("%w while choosing a window", errStopped)
+		}
 		e, ok, err := s.produce(true)
 		if err != nil {
 			return 0, err
@@ -236,43 +324,38 @@ func (s *source) chooseWindow(budget int64) (int64, error) {
 		if !ok {
 			break
 		}
-		n := int64(len(e.Body))
 		if e.Kind == kindOpen || e.Kind == kindClose {
-			fixed += n
-			continue
+			continue // counted below, as fixed
 		}
 		if s.lineSeq != seen {
 			seen = s.lineSeq
-			lines = append(lines, windowLine{from: s.lineNo, turn: s.lineTurn, msg: s.lineMsg})
+			last = s.lineNo
+			if s.lineTurn {
+				turns.add(s.lineNo, total)
+			}
+			if s.lineMsg {
+				msgs.add(s.lineNo, total)
+			}
 		}
-		lines[len(lines)-1].size += n
+		total += int64(len(e.Body))
+		if s.model != "" {
+			model = max(model, int64(len(configBody(s.model))))
+		}
+		// session.open, session.close, the notice and the model.
+		least := total + int64(len(s.openBody)+len(closeBody)+len(noticeBody)) + model - lines
+		turns.trim(least)
+		msgs.trim(least)
 	}
-	total := fixed - int64(len(noticeBody))
-	for _, l := range lines {
-		total += l.size
-	}
-	if total <= budget || len(lines) == 0 {
+	if total+int64(len(s.openBody)+len(closeBody)) <= budget || last == 0 {
 		return 0, nil
 	}
-	turn, msg, size := -1, -1, fixed
-	for i := len(lines) - 1; i >= 0; i-- {
-		if size += lines[i].size; size > budget {
-			break
-		}
-		if lines[i].turn {
-			turn = i
-		}
-		if lines[i].msg {
-			msg = i
-		}
-	}
 	switch {
-	case turn >= 0:
-		return lines[turn].from, nil
-	case msg >= 0:
-		return lines[msg].from, nil
+	case len(turns.list) > 0:
+		return turns.list[0].line, nil
+	case len(msgs.list) > 0:
+		return msgs.list[0].line, nil
 	default:
-		return lines[len(lines)-1].from, nil
+		return last, nil
 	}
 }
 

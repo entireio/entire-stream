@@ -66,7 +66,7 @@ type Stream struct {
 	lastErr     error     // the last retry error; once done is closed, the stream's end
 	reported    string    // the last retry error reported, to report each one once
 	window      int64     // the stream's window start (Windower), saved with it
-	budget      int64     // the budget its window was made with; 0 when not known (resumed)
+	budget      int64     // the budget its window was made with, saved with it; 0 for a whole stream
 	// historyEnd is the last seq taken when the source first had nothing
 	// more since the stream started: the end of the history it began
 	// with; 0 until then.
@@ -623,7 +623,7 @@ func (s *Stream) save(closed, now bool, acked int64) {
 	pos := s.pos // a copy: the entry may be written later (put)
 	s.c.state.put(s.sessionID, stateEntry{
 		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
-		SourcePos: &pos, Window: s.window,
+		SourcePos: &pos, Window: s.window, Budget: s.budget,
 	}, now, acked, s.c.report)
 }
 

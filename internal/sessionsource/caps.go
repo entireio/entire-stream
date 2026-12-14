@@ -29,6 +29,17 @@ const (
 // encoded as they are, so folding them gives exactly what transcript.Convert
 // gives; only a record a cap applies to is changed.
 func encodeRecords(records []transcript.Record) (json.RawMessage, error) {
+	encoded, err := capRecords(records)
+	if err != nil {
+		return nil, err
+	}
+	return joinRecords(encoded), nil
+}
+
+// capRecords returns records encoded as one records event body holds them
+// (encodeRecords): each capped (encodeRecord), then the largest ones' images,
+// then their content, replaced until the body fits maxBody.
+func capRecords(records []transcript.Record) ([][]byte, error) {
 	encoded := make([][]byte, len(records))
 	for i, r := range records {
 		b, err := encodeRecord(r)
@@ -40,15 +51,11 @@ func encodeRecords(records []transcript.Record) (json.RawMessage, error) {
 	records = slices.Clone(records) // images are dropped in place
 	replaced := make([]bool, len(records))
 	imagesDropped := make([]bool, len(records))
-	for {
-		body := joinRecords(encoded)
-		if len(body) <= maxBody {
-			return body, nil
-		}
+	for bodySize(encoded) > maxBody {
 		i := largest(encoded, replaced)
 		if i < 0 {
 			// Every record is a placeholder already; nothing is left to cut.
-			return body, nil
+			break
 		}
 		r := records[i]
 		if !imagesDropped[i] {
@@ -71,6 +78,22 @@ func encodeRecords(records []transcript.Record) (json.RawMessage, error) {
 		}
 		encoded[i], replaced[i] = b, true
 	}
+	return encoded, nil
+}
+
+// bodyOverhead is the bytes of a records event body around its records.
+const bodyOverhead = len(`{"records":[]}`)
+
+// bodySize is the size of the body joinRecords makes of encoded.
+func bodySize(encoded [][]byte) int {
+	n := bodyOverhead
+	for i, b := range encoded {
+		if i > 0 {
+			n++
+		}
+		n += len(b)
+	}
+	return n
 }
 
 func joinRecords(encoded [][]byte) json.RawMessage {

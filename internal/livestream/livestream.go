@@ -91,10 +91,11 @@ type Windower interface {
 	// source produces (ResetTo, Next) are a function of its input and that
 	// start, as without a window they are of its input alone.
 	Window(budget int64) (start int64, err error)
-	// SetWindow sets the window start (Window's result, saved with the
-	// stream) of the stream the next ResetTo positions the source in: a
-	// saved stream's, when it resumes.
-	SetWindow(start int64)
+	// SetWindow sets the window (Window's start and the budget it was
+	// made with, both saved with the stream; 0, 0 for none) of the stream
+	// the next ResetTo positions the source in: a saved stream's, when it
+	// resumes, or a whole one's.
+	SetWindow(start, budget int64)
 }
 
 // Credentials provides the bearer token and the repo's API target. Every
@@ -419,7 +420,7 @@ type streamState struct {
 	version  string // the build that started the stream (Config.Version then)
 	pos      int64  // the source's position after event lastAck (Event.Pos)
 	window   int64  // the window's start (Windower), 0 for none
-	budget   int64  // the budget the window was made with; 0 when not known (resumed)
+	budget   int64  // the budget the window was made with, 0 for a whole stream
 }
 
 // begin decides how the stream of session id starts and positions src
@@ -437,11 +438,11 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 		c.report("live stream %s: its saved stream went to another API or repo; starting a new stream", id)
 	default:
 		if w, ok := src.(Windower); ok {
-			w.SetWindow(e.Window)
+			w.SetWindow(e.Window, e.Budget)
 		}
 		err := src.ResetTo(e.LastAck + 1)
 		if err == nil {
-			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version, pos: position(src), window: e.Window}, nil
+			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version, pos: position(src), window: e.Window, budget: e.Budget}, nil
 		}
 		if !errors.Is(err, ErrSourceChanged) {
 			return streamState{}, fmt.Errorf("read events again from %d: %w", e.LastAck+1, err)
@@ -471,13 +472,13 @@ func (c *Client) startNew(id, format, target, prev string, src Source, budget in
 	default:
 		budget = 0
 		if ok {
-			w.SetWindow(0) // whole, whatever window the stream it replaces had
+			w.SetWindow(0, 0) // whole, whatever window the stream it replaces had
 		}
 		if err := src.ResetTo(1); err != nil {
 			return streamState{}, fmt.Errorf("read events from the start: %w", err)
 		}
 	}
-	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version, SourcePos: new(int64), Window: window}, true, 0, c.report)
+	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version, SourcePos: new(int64), Window: window, Budget: budget}, true, 0, c.report)
 	return streamState{streamID: streamID, version: c.cfg.Version, window: window, budget: budget}, nil
 }
 

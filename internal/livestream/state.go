@@ -157,6 +157,10 @@ type stateEntry struct {
 	// (Windower.Window: for sessionsource, a transcript line number): its events leave out the history before it. 0,
 	// or absent, for a stream that carries the whole session.
 	Window int64 `json:"window,omitempty"`
+	// Budget is the window budget the stream was made with
+	// (Windower.Window), given back with Window on resume; 0, or absent,
+	// for a stream that carries the whole session.
+	Budget int64 `json:"budget,omitempty"`
 }
 
 // stateStore is a client's stream state directory: one file per session,
@@ -247,7 +251,7 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 		return fmt.Errorf("the stream state %s: %w", path, err)
 	case err != nil:
 		warn("live stream: cannot read the stream state %s, starting a new stream: %v", path, err)
-	case e.SessionID != id || !validStreamID(e.StreamID) || e.LastAck < 0 || e.LastSeq < e.LastAck || e.Window < 0:
+	case e.SessionID != id || !validStreamID(e.StreamID) || e.LastAck < 0 || e.LastSeq < e.LastAck || e.Window < 0 || e.Budget < 0 || (e.Window > 0 && e.Budget == 0):
 		warn("live stream: dropping the invalid saved stream of session %s from %s", id, path)
 	default:
 		st.entries[id] = e
