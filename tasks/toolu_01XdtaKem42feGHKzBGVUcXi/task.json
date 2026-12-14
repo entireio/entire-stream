@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XdtaKem42feGHKzBGVUcXi",
+  "agent_id": "a768ad445d53aaa62",
+  "subagent_type": "general-purpose",
+  "task_description": "entire-stream windowed restart",
+  "token_usage": {
+    "input_tokens": 230,
+    "cache_creation_tokens": 343395,
+    "cache_read_tokens": 28665974,
+    "output_tokens": 129662,
+    "api_call_count": 115
+  },
+  "started_at": "2026-12-14T12:56:18.765641-08:00",
+  "completed_at": "2026-12-14T13:56:22.856748-08:00"
+}
