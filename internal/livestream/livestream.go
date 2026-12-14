@@ -421,6 +421,7 @@ type streamState struct {
 	pos      int64  // the source's position after event lastAck (Event.Pos)
 	window   int64  // the window's start (Windower), 0 for none
 	budget   int64  // the budget the window was made with, 0 for a whole stream
+	sizeEnd  int64  // where the source ended when the stream gave up for size, else 0
 }
 
 // begin decides how the stream of session id starts and positions src
@@ -442,7 +443,7 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 		}
 		err := src.ResetTo(e.LastAck + 1)
 		if err == nil {
-			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version, pos: position(src), window: e.Window, budget: e.Budget}, nil
+			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version, pos: position(src), window: e.Window, budget: e.Budget, sizeEnd: e.SizeEnd}, nil
 		}
 		if !errors.Is(err, ErrSourceChanged) {
 			return streamState{}, fmt.Errorf("read events again from %d: %w", e.LastAck+1, err)

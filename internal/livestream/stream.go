@@ -69,8 +69,19 @@ type Stream struct {
 	budget      int64     // the budget its window was made with, saved with it; 0 for a whole stream
 	// historyEnd is the last seq taken when the source first had nothing
 	// more since the stream started: the end of the history it began
-	// with; 0 until then.
+	// with; 0 until then. A stream resumed after it gave up for size
+	// (sizeEnd) begins with the history it had then.
 	historyEnd int64
+	// grown is the body bytes of the events taken past historyEnd (each
+	// once: grownSeq is the last counted), how far the stream went live
+	// past the history it began with.
+	grown, grownSeq int64
+	sizeFails       int // halvings in a row (nextWindow), for their backoff
+	// sizeEnd is, once the stream gave up for size, the last seq its
+	// source had then, saved with it: a later run counts what it grew
+	// past it (historyEnd), so it doesn't halve its way down again unless
+	// the session grew.
+	sizeEnd int64
 }
 
 // pending is one encoded event in the send buffer.
@@ -116,7 +127,7 @@ func newStream(c *Client, sessionID, format, target string, src Source, st strea
 		flushReq: make(chan *flushWaiter),
 		done:     make(chan struct{}),
 		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck, pos: st.pos,
-		window: st.window, budget: st.budget,
+		window: st.window, budget: st.budget, historyEnd: st.sizeEnd, sizeEnd: st.sizeEnd,
 	}
 	return s
 }
@@ -269,6 +280,10 @@ func (s *Stream) take() error {
 			return nil
 		}
 		seq := s.lastSeq + 1
+		if s.historyEnd > 0 && seq > max(s.historyEnd, s.grownSeq) {
+			s.grown += int64(len(e.Body))
+			s.grownSeq = seq
+		}
 		now := time.Now()
 		ts := e.TS
 		if ts.IsZero() {
@@ -442,16 +457,7 @@ func (s *Stream) send() error {
 		s.save(true, true, 0)
 		return errClosedByServer
 	case res.status == http.StatusRequestEntityTooLarge && res.code == codeSessionTooLarge:
-		refused := &ServerError{StatusCode: res.status, Code: res.code, Message: res.message}
-		budget, ok := s.nextWindow()
-		if !ok {
-			if s.budget > 0 {
-				return fmt.Errorf("%w (refused with only its latest %s too)", refused, sizeText(s.budget))
-			}
-			return refused
-		}
-		// The source reports the window, if it leaves history out.
-		return s.renew(budget)
+		return s.tooLarge(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message})
 	case res.status == http.StatusTooManyRequests || res.status >= http.StatusInternalServerError:
 		s.retryAfter(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message}, res.retryAfter)
 	default:
@@ -574,24 +580,86 @@ func (s *Stream) restart(cause error) error {
 	return s.renew(0)
 }
 
-// nextWindow is the budget of the window a stream refused for size
-// (session_too_large) starts again with: the full budget, unless the
-// refused stream's own window didn't fit (refused before the history it
-// began with was all acked), which is halved, maxHalvings times at most.
-// ok is false when the stream stops instead: its source can't window, or
-// the last halving was refused too.
-func (s *Stream) nextWindow() (budget int64, ok bool) {
+// tooLarge acts on a session_too_large refusal: a Windower's session starts
+// again on a new stream with a window (nextWindow), the stream stops
+// otherwise. A window that can't be chosen for a change to the source
+// (ErrSourceChanged) is tried again later, with backoff, from the old
+// stream: it is no halving.
+func (s *Stream) tooLarge(refused *ServerError) error {
+	budget, halved, ok := s.nextWindow()
+	if !ok {
+		return s.giveUp(refused)
+	}
+	if err := s.renew(budget); err != nil {
+		if !errors.Is(err, ErrSourceChanged) {
+			return err
+		}
+		if err := s.resync(s.lastAck); err != nil {
+			return err
+		}
+		s.retry(fmt.Errorf("refused as too large (%s), and the window could not be chosen: %w", codeSessionTooLarge, err), false)
+		return nil
+	}
+	if halved {
+		// Back to back: with the retry backoff, as other refusals.
+		s.sizeFails++
+		s.retryAt = time.Now().Add(s.c.retryDelay(s.sizeFails, 0))
+	} else {
+		s.sizeFails = 0
+	}
+	if s.window == 0 {
+		// The source reports a window that leaves history out; this one
+		// left none out.
+		s.c.report("live stream %s: refused as too large (%s); starting a new stream with the whole session, within %s",
+			s.sessionID, codeSessionTooLarge, sizeText(budget))
+	}
+	return nil
+}
+
+// giveUp is the stream's end when the session is too large even for its
+// last window, or its source can't window. A Windower's stream saves where
+// its source ended (sizeEnd), so that the next run, resuming it, gives up
+// again at once unless the session grew past it.
+func (s *Stream) giveUp(refused *ServerError) error {
 	if _, ok := s.src.(Windower); !ok {
-		return 0, false
+		return refused
+	}
+	end := s.lastSeq
+	for {
+		_, ok, err := s.src.Next()
+		if err != nil || !ok {
+			break
+		}
+		end++
+	}
+	s.sizeEnd = end
+	s.save(false, true, 0)
+	const next = "the next run tries again once the session has grown"
+	if s.window > 0 {
+		return fmt.Errorf("%w (refused with only its latest %s too; %s)", refused, sizeText(s.budget), next)
+	}
+	return fmt.Errorf("%w (refused whole, within %s too; %s)", refused, sizeText(s.budget), next)
+}
+
+// nextWindow is the budget of the window a stream refused for size
+// (session_too_large) starts again with: the full budget for a whole
+// stream, or one that went live past the history it began with by a
+// quarter of its budget or more (its window fitted; the session grew);
+// else its window didn't fit, and is halved (halved), maxHalvings times at
+// most. ok is false when the stream stops instead: its source can't
+// window, or the last halving was refused too.
+func (s *Stream) nextWindow() (budget int64, halved, ok bool) {
+	if _, ok := s.src.(Windower); !ok {
+		return 0, false, false
 	}
 	full := s.c.cfg.WindowBudget
-	if s.budget == 0 || (s.historyEnd > 0 && s.lastAck >= s.historyEnd) {
-		return full, true
+	if s.budget == 0 || (s.historyEnd > 0 && s.grown >= s.budget/4) {
+		return full, false, true
 	}
 	if s.budget <= full>>maxHalvings {
-		return 0, false
+		return 0, false, false
 	}
-	return s.budget / 2, true
+	return s.budget / 2, true, true
 }
 
 // renew replaces the stream with a new one from seq 1: whole with budget
@@ -604,6 +672,7 @@ func (s *Stream) renew(budget int64) error {
 	}
 	s.streamID, s.version = st.streamID, st.version
 	s.window, s.budget, s.historyEnd = st.window, st.budget, 0
+	s.grown, s.grownSeq, s.sizeEnd = 0, 0, 0
 	s.buf, s.bufBytes = nil, 0
 	s.lastSeq, s.lastAck, s.sent, s.closeSeq = 0, 0, 0, 0
 	s.pos, s.idleSeq, s.idlePos = 0, 0, 0
@@ -623,7 +692,7 @@ func (s *Stream) save(closed, now bool, acked int64) {
 	pos := s.pos // a copy: the entry may be written later (put)
 	s.c.state.put(s.sessionID, stateEntry{
 		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
-		SourcePos: &pos, Window: s.window, Budget: s.budget,
+		SourcePos: &pos, Window: s.window, Budget: s.budget, SizeEnd: s.sizeEnd,
 	}, now, acked, s.c.report)
 }
 

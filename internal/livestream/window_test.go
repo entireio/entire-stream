@@ -2,12 +2,14 @@ package livestream_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 )
@@ -23,6 +25,7 @@ type windowSource struct {
 	budgets []int64 // the budgets Window was asked for, in order
 	sets    []int64 // the starts SetWindow was given, in order
 	changed bool    // the next Next reports ErrSourceChanged
+	fails   int     // Window calls left that fail with ErrSourceChanged
 	ready   chan struct{}
 }
 
@@ -54,6 +57,11 @@ func (w *windowSource) Window(budget int64) (int64, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.budgets = append(w.budgets, budget)
+	if w.fails > 0 {
+		w.fails--
+		w.next = -1 // positioned nowhere: the caller must ResetTo
+		return 0, fmt.Errorf("window source: rewritten while choosing: %w", livestream.ErrSourceChanged)
+	}
 	size := int64(len(openEvent().Body) + len(noticeEvent(len(w.records)).Body))
 	w.start = len(w.records)
 	for w.start > 0 && size+int64(len(w.records[w.start-1].Body)) <= budget {
@@ -92,6 +100,9 @@ func (w *windowSource) Next() (livestream.Event, bool, error) {
 		return livestream.Event{}, false, fmt.Errorf("window source: %w", livestream.ErrSourceChanged)
 	}
 	v := w.view()
+	if w.next < 0 {
+		return livestream.Event{}, false, errors.New("window source: read before ResetTo after a failed Window")
+	}
 	if w.next >= len(v) {
 		return livestream.Event{}, false, nil
 	}
@@ -370,4 +381,129 @@ func TestSubagentStreamIsWindowedOnItsOwn(t *testing.T) {
 	}
 	checkStored(t, h.fs, child, want)
 	checkStored(t, h.fs, "s1", session(3, false))
+}
+
+// A windowed stream refused soon after its history (grown by less than a
+// quarter of its budget) is taken for a window that didn't fit: it is
+// halved, not made again at the full budget on every batch.
+func TestRefusalSoonAfterTheWindowHalvesIt(t *testing.T) {
+	h := newHarness(t, withWindowBudget(1000))
+	h.fs.setMaxBytes(1050) // the window fits, with less than a quarter more
+	src := newWindowSource(padded(1, 40)...)
+	s := h.open("s1", src)
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		src.add(padded(41+2*i, 2)...)
+		if err := s.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	budgets, _ := src.asked()
+	if want := []int64{1000, 500}; !slices.Equal(budgets, want) {
+		t.Fatalf("window budgets %v, want %v", budgets, want)
+	}
+	src.mu.Lock()
+	want := src.view()
+	src.mu.Unlock()
+	checkStored(t, h.fs, "s1", want)
+}
+
+// Size restarts back to back (halvings) wait the retry backoff between
+// them, as other refusals do.
+func TestHalvingsBackOff(t *testing.T) {
+	const minBackoff = 100 * time.Millisecond
+	h := newHarness(t, withWindowBudget(1600), func(c *livestream.Config) {
+		c.MinBackoff, c.MaxBackoff = minBackoff, 2*minBackoff
+	})
+	h.fs.setMaxBytes(500)
+	src := newWindowSource(padded(1, 40)...)
+	began := time.Now()
+	s := h.open("s1", src)
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if budgets, _ := src.asked(); len(budgets) != 3 {
+		t.Fatalf("window budgets %v, want two halvings", budgets)
+	}
+	if took := time.Since(began); took < 2*minBackoff {
+		t.Fatalf("two halvings took %v, want at least two backoffs (%v)", took, 2*minBackoff)
+	}
+}
+
+// A session refused whole each time, its history within every budget (the
+// server counts what the client doesn't: other limits), is said to be
+// refused whole: each restart reports it starts a whole stream again, and
+// the stop names no window it never had.
+func TestTooLargeWithoutAWindowSaysSo(t *testing.T) {
+	h := newHarness(t, withWindowBudget(1<<20))
+	h.fs.setMaxBytes(60)
+	src := newWindowSource(padded(1, 3)...)
+	s := h.open("s1", src)
+	err := waitDone(t, s)
+	if se := serverError(err); se == nil || se.Code != codeTooLarge {
+		t.Fatalf("stream error %v, want the session_too_large refusal", err)
+	}
+	if strings.Contains(err.Error(), "latest") || !strings.Contains(err.Error(), "whole") {
+		t.Errorf("error %q, want it to say the whole session was refused, no window", err)
+	}
+	if !h.reported("starting a new stream with the whole session") {
+		t.Errorf("reports %q, want each restart without a window reported", h.reports)
+	}
+}
+
+// A window that can't be chosen for a change to the source while it reads
+// (ErrSourceChanged) is tried again later from the old stream, at the same
+// budget: it is no halving.
+func TestWindowFailureIsRetriedNotHalved(t *testing.T) {
+	h := newHarness(t, withWindowBudget(1000))
+	h.fs.setMaxBytes(2000)
+	src := newWindowSource(padded(1, 40)...)
+	src.fails = 1
+	s := h.open("s1", src)
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	budgets, _ := src.asked()
+	if want := []int64{1000, 1000}; !slices.Equal(budgets, want) {
+		t.Fatalf("window budgets %v, want %v: the same budget again", budgets, want)
+	}
+	src.mu.Lock()
+	want := src.view()
+	src.mu.Unlock()
+	checkStored(t, h.fs, "s1", want)
+}
+
+// A session given up for size is remembered: the next run sends its saved
+// stream once and stops again, without halving down from the full budget
+// once more; once the session has grown, a run tries a full window again.
+func TestGiveUpForSizeIsRemembered(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir), withWindowBudget(1600))
+	h.fs.setMaxBytes(60)
+	src := newWindowSource(padded(1, 40)...)
+	if err := waitDone(t, h.open("s1", src)); serverError(err) == nil {
+		t.Fatalf("first run: %v, want the session_too_large stop", err)
+	} else if !strings.Contains(err.Error(), "the next run tries again once the session has grown") {
+		t.Errorf("error %q, want it to say what the next run does", err)
+	}
+
+	h.restart()
+	again := newWindowSource(padded(1, 40)...)
+	if err := waitDone(t, h.open("s1", again)); serverError(err) == nil {
+		t.Fatalf("second run: %v, want the session_too_large stop", err)
+	}
+	if budgets, _ := again.asked(); len(budgets) != 0 {
+		t.Fatalf("second run's window budgets %v, want none: it gave up, and the session didn't grow", budgets)
+	}
+
+	h.restart()
+	grown := newWindowSource(padded(1, 45)...)
+	if err := waitDone(t, h.open("s1", grown)); serverError(err) == nil {
+		t.Fatalf("third run: %v, want the session_too_large stop after its halvings", err)
+	}
+	if budgets, _ := grown.asked(); len(budgets) == 0 || budgets[0] != 1600 {
+		t.Fatalf("third run's window budgets %v, want a full window first: the session grew", budgets)
+	}
 }

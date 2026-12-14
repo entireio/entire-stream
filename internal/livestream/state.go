@@ -161,6 +161,11 @@ type stateEntry struct {
 	// (Windower.Window), given back with Window on resume; 0, or absent,
 	// for a stream that carries the whole session.
 	Budget int64 `json:"budget,omitempty"`
+	// SizeEnd is, for a stream that gave up for size (session_too_large
+	// with its last window), the last seq its source had then: a resume
+	// counts the session's growth past it, and gives up again at once
+	// without it. 0, or absent, otherwise.
+	SizeEnd int64 `json:"sizeEnd,omitempty"`
 }
 
 // stateStore is a client's stream state directory: one file per session,
@@ -251,7 +256,7 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 		return fmt.Errorf("the stream state %s: %w", path, err)
 	case err != nil:
 		warn("live stream: cannot read the stream state %s, starting a new stream: %v", path, err)
-	case e.SessionID != id || !validStreamID(e.StreamID) || e.LastAck < 0 || e.LastSeq < e.LastAck || e.Window < 0 || e.Budget < 0 || (e.Window > 0 && e.Budget == 0):
+	case e.SessionID != id || !validStreamID(e.StreamID) || e.LastAck < 0 || e.LastSeq < e.LastAck || e.Window < 0 || e.Budget < 0 || (e.Window > 0 && e.Budget == 0) || e.SizeEnd < 0:
 		warn("live stream: dropping the invalid saved stream of session %s from %s", id, path)
 	default:
 		st.entries[id] = e
