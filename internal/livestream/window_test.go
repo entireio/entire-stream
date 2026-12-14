@@ -22,6 +22,7 @@ type windowSource struct {
 	next    int     // index into view() of the event Next returns
 	budgets []int64 // the budgets Window was asked for, in order
 	sets    []int64 // the starts SetWindow was given, in order
+	changed bool    // the next Next reports ErrSourceChanged
 	ready   chan struct{}
 }
 
@@ -86,6 +87,10 @@ func (w *windowSource) ResetTo(seq int64) error {
 func (w *windowSource) Next() (livestream.Event, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.changed {
+		w.changed = false
+		return livestream.Event{}, false, fmt.Errorf("window source: %w", livestream.ErrSourceChanged)
+	}
 	v := w.view()
 	if w.next >= len(v) {
 		return livestream.Event{}, false, nil
@@ -105,6 +110,14 @@ func (w *windowSource) add(events ...livestream.Event) {
 	case w.ready <- struct{}{}:
 	default:
 	}
+}
+
+// changeOnce makes the next Next report ErrSourceChanged, as a source whose
+// input was replaced does.
+func (w *windowSource) changeOnce() {
+	w.mu.Lock()
+	w.changed = true
+	w.mu.Unlock()
 }
 
 func (w *windowSource) asked() (budgets, sets []int64) {
@@ -155,8 +168,8 @@ func TestTooLargeRestartsWithAWindow(t *testing.T) {
 		t.Fatal("the session is still on its first stream, want a new one")
 	}
 	budgets, _ := src.asked()
-	if want := []int64{1000, 1000}; !slices.Equal(budgets, want) {
-		t.Fatalf("window budgets %v, want %v (the stream's start, then the restart)", budgets, want)
+	if want := []int64{1000}; !slices.Equal(budgets, want) {
+		t.Fatalf("window budgets %v, want %v (the restart only: the stream started whole)", budgets, want)
 	}
 	src.mu.Lock()
 	want := src.view()
@@ -182,11 +195,11 @@ func TestTooLargeRestartsWithAWindow(t *testing.T) {
 	checkStored(t, h.fs, "s1", want)
 }
 
-// A session over the budget when its stream starts is windowed at once,
-// so it never meets the limit.
-func TestNewStreamOverTheBudgetStartsWindowed(t *testing.T) {
+// A session over the budget when its stream starts is sent whole: only a
+// session_too_large refusal windows it (the server may compact it instead).
+// So is the new stream of a source that changed.
+func TestNewStreamOverTheBudgetStartsWhole(t *testing.T) {
 	h := newHarness(t, withWindowBudget(1000))
-	h.fs.setMaxBytes(2000)
 	src := newWindowSource(padded(1, 40)...)
 	s := h.open("s1", src)
 	if err := s.Flush(t.Context()); err != nil {
@@ -195,12 +208,26 @@ func TestNewStreamOverTheBudgetStartsWindowed(t *testing.T) {
 	src.mu.Lock()
 	start, want := src.start, src.view()
 	src.mu.Unlock()
-	if start == 0 {
-		t.Fatal("no window over a session past the budget")
+	if start != 0 {
+		t.Fatalf("window at %d over a session past the budget, want none", start)
 	}
 	checkStored(t, h.fs, "s1", want)
-	if budgets, _ := src.asked(); len(budgets) != 1 {
-		t.Errorf("window budgets %v, want one window", budgets)
+	first := h.fs.streamID("s1")
+
+	src.changeOnce() // its next read reports ErrSourceChanged
+	src.add(padded(41, 2)...)
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if h.fs.streamID("s1") == first {
+		t.Fatal("the source changed and the session is still on its first stream")
+	}
+	src.mu.Lock()
+	want = src.view()
+	src.mu.Unlock()
+	checkStored(t, h.fs, "s1", want)
+	if budgets, _ := src.asked(); len(budgets) != 0 {
+		t.Errorf("window budgets %v, want no window", budgets)
 	}
 }
 
@@ -283,6 +310,7 @@ func TestLiveGrowthPastTheLimitAgainGetsAFullWindow(t *testing.T) {
 func TestWindowedStreamResumes(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir), withWindowBudget(1000))
+	h.fs.setMaxBytes(2000) // the whole session is refused, its window not
 	src := newWindowSource(padded(1, 40)...)
 	s := h.open("s1", src)
 	if err := s.Flush(t.Context()); err != nil {

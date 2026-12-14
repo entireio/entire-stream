@@ -75,11 +75,11 @@ type Source interface {
 
 // Windower is a Source that can start a stream with only the latest part of
 // its history, for a session too large to stream whole: the server refuses
-// a stream past its session size limit (413 session_too_large). The client
-// starts every new stream of a Windower with Window (a history over the
-// budget is windowed at once, so it never meets the limit), and on a
-// session_too_large starts a new stream with a window again, instead of
-// stopping. It resumes a saved stream with SetWindow, then ResetTo.
+// a stream past its session size limit (413 session_too_large). The window
+// is a fallback: a new stream starts whole (SetWindow(0), then ResetTo(1)),
+// whatever its size, for the server to keep or compact; only on a
+// session_too_large does the client start a new stream with Window instead
+// of stopping. It resumes a saved stream with SetWindow, then ResetTo.
 type Windower interface {
 	Source
 	// Window positions the source at seq 1 of a new stream that carries the
@@ -446,24 +446,31 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 		}
 		c.report("live stream %s: %v; starting a new stream", id, err)
 	}
-	return c.startNew(id, format, target, e.StreamID, src, c.cfg.WindowBudget)
+	return c.startNew(id, format, target, e.StreamID, src, 0)
 }
 
 // startNew starts a new stream of session id, replacing stream prev (or
-// ""): a fresh ULID that sorts after prev, src at seq 1 (a Windower's
-// history windowed to budget bytes), and the state entry replaced.
+// ""): a fresh ULID that sorts after prev, src at seq 1, and the state
+// entry replaced. With budget 0 the stream carries the whole history; else
+// (after a session_too_large) a Windower's history is windowed to budget
+// bytes.
 func (c *Client) startNew(id, format, target, prev string, src Source, budget int64) (streamState, error) {
 	streamID, err := ulids.nextAfter(time.Now(), prev)
 	if err != nil {
 		return streamState{}, err
 	}
 	var window int64
-	if w, ok := src.(Windower); ok {
+	w, ok := src.(Windower)
+	switch {
+	case ok && budget > 0:
 		if window, err = w.Window(budget); err != nil {
 			return streamState{}, fmt.Errorf("read events from the start: %w", err)
 		}
-	} else {
+	default:
 		budget = 0
+		if ok {
+			w.SetWindow(0) // whole, whatever window the stream it replaces had
+		}
 		if err := src.ResetTo(1); err != nil {
 			return streamState{}, fmt.Errorf("read events from the start: %w", err)
 		}

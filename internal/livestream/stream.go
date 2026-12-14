@@ -571,7 +571,7 @@ func (s *Stream) resync(ack int64) error {
 // the old stream has, so the server replaces them with the new stream's.
 func (s *Stream) restart(cause error) error {
 	s.c.report("live stream %s: %v; starting a new stream", s.sessionID, cause)
-	return s.renew(s.c.cfg.WindowBudget)
+	return s.renew(0)
 }
 
 // nextWindow is the budget of the window a stream refused for size
@@ -594,8 +594,9 @@ func (s *Stream) nextWindow() (budget int64, ok bool) {
 	return s.budget / 2, true
 }
 
-// renew replaces the stream with a new one from seq 1, its history windowed
-// to budget bytes when the source is a Windower.
+// renew replaces the stream with a new one from seq 1: whole with budget
+// 0, else its history windowed to budget bytes when the source is a
+// Windower.
 func (s *Stream) renew(budget int64) error {
 	st, err := s.c.startNew(s.sessionID, s.format, s.target, s.streamID, s.src, budget)
 	if err != nil {

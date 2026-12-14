@@ -555,6 +555,54 @@ func TestTooLargeSessionStreamsOnWindowed(t *testing.T) {
 	}
 }
 
+// A session whose history is over the budget when its stream starts
+// streams whole: only the server's refusal windows a stream, and its
+// history is read once.
+func TestNewStreamOverTheBudgetStreamsWhole(t *testing.T) {
+	t.Parallel()
+	in, url := newCapIngest(t, 1<<30)
+	var mu sync.Mutex
+	var reports []string
+	report := func(line string) {
+		mu.Lock()
+		defer mu.Unlock()
+		reports = append(reports, line)
+	}
+	client := livestream.NewClient(livestream.Config{Credentials: budgetCredentials{url: url}, FlushDelay: time.Millisecond, WindowBudget: 2000, Report: report})
+	t.Cleanup(client.Close)
+	var lines [][]transcript.Record
+	for i := range 10 {
+		lines = append(lines, turn(i, 1000)...)
+	}
+	tr, _, _ := scriptTranscript(t, "n1", lines...)
+	sess, err := NewStarter(client, Options{Report: report}).Start(t.Context(), tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sess.Stop)
+	if err := sess.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	streams, events, refused := in.state("n1")
+	if streams != 1 || refused != 0 {
+		t.Fatalf("%d streams, %d refusals, want one stream", streams, refused)
+	}
+	whole := drain(t, newTestSource(t, tr))
+	if len(events) != len(whole) {
+		t.Fatalf("stored %d events, want the whole session's %d", len(events), len(whole))
+	}
+	for i := 1; i < len(whole); i++ { // session.open's fields depend on the options
+		if events[i].Kind != whole[i].Kind || !bytes.Equal(events[i].Body, whole[i].Body) {
+			t.Fatalf("event %d %s %.80s, want %s %.80s", i+1, events[i].Kind, events[i].Body, whole[i].Kind, whole[i].Body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reports) != 0 {
+		t.Fatalf("reports %q, want none", reports)
+	}
+}
+
 func countOf(lines []string, s string) int {
 	n := 0
 	for _, l := range lines {
