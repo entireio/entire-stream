@@ -13,14 +13,14 @@ import (
 func TestLogRefusesAFIFO(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	if err := createLog(repo, "ses_other"); err != nil {
+	if err := createLog(repo, place{id: "ses_other"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := syscall.Mkfifo(logPath(Config{Repo: repo}, testID), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- createLog(repo, testID) }()
+	go func() { done <- createLog(repo, place{id: testID}) }()
 	select {
 	case err := <-done:
 		if err == nil {
