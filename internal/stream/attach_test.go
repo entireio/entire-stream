@@ -52,7 +52,7 @@ func TestAttachArgErrors(t *testing.T) {
 	}{
 		{"too many args", []string{attachCmd, "claude:a", "claude:b"}, "at most one"},
 		{"bad agent", []string{attachCmd, "bogus:123"}, "unknown agent"},
-		{"missing id", []string{attachCmd, "claude:"}, "missing the session ID"},
+		{"missing id", []string{attachCmd, "claude:"}, "missing the session ID: use claude:"},
 		{"subagent ref", []string{attachCmd, "claude:root:agent:sub"}, "is a subagent"},
 	}
 	for _, tc := range cases {

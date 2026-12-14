@@ -23,10 +23,29 @@ func parseRef(ref string) (agent, id string, err error) {
 // "entire stream" for resume, "entire stream attach" for attach).
 func parseRefFor(ref, cmdPrefix string) (agent, id string, err error) {
 	agent, id, ok := strings.Cut(ref, ":")
-	if _, other := resumeArgs[agent]; !other || agent == claude.Name { // claude:<root>:agent:<id>, or a bare <root>:agent:<id>
-		if root, _, sub := strings.Cut(strings.TrimPrefix(ref, claude.Name+":"), ":agent:"); sub {
-			return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: %s claude:%s", ref, cmdPrefix, root)
+	_, known := resumeArgs[agent]
+	rest := ref // a bare <root>:agent:<id>
+	if known {
+		rest = id
+	}
+	// A subagent's reference: its root is <agent>:<root> or a bare <root>
+	// (one with a colon is an unknown agent's, refused below).
+	if root, _, sub := strings.Cut(rest, ":agent:"); sub && (known || !strings.Contains(root, ":")) {
+		if root == "" {
+			use := "<agent>"
+			if known {
+				use = agent
+			}
+			return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", use)
 		}
+		named := agent
+		if !known { // by the ID's shape: OpenCode's, else Claude's (the first with subagents)
+			named = claude.Name
+			if opencode.IsSessionID(root) {
+				named = opencode.Name
+			}
+		}
+		return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: %s %s:%s", ref, cmdPrefix, named, root)
 	}
 	switch {
 	case !ok:
@@ -34,7 +53,7 @@ func parseRefFor(ref, cmdPrefix string) (agent, id string, err error) {
 	case id == "":
 		return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", agent)
 	}
-	if _, known := resumeArgs[agent]; !known {
+	if !known {
 		return "", "", fmt.Errorf("unknown agent %q in %q: use claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>", agent, ref)
 	}
 	return agent, id, nil

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -137,6 +138,7 @@ func (s *Status) endLog() {
 
 func (s *Status) closeLog() {
 	if s.log != nil {
+		_ = debug.SetCrashOutput(nil, debug.CrashOptions{}) //nolint:errcheck // nil never fails
 		_ = s.log.Close()
 		s.log = nil
 	}
@@ -166,6 +168,10 @@ func (s *Status) openLog() {
 		return
 	}
 	s.log, s.logSize = f, info.Size()
+	// A crash (a panic, a fatal error) writes its stack here as well as to
+	// stderr, where the agent's TUI would draw over it: the log says why
+	// the run ended. Best effort: the log works without it.
+	_ = debug.SetCrashOutput(f, debug.CrashOptions{}) //nolint:errcheck // best effort
 }
 
 // writeLog appends text, moving a log over maxLogBytes to <log>.1 first.
