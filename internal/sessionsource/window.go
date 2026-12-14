@@ -12,8 +12,10 @@ import (
 // This file is the window of a session too large to stream whole
 // (livestream.Windower): entire-api caps a stream's event bodies (32 MiB),
 // so a new stream of a session over the budget carries only its latest
-// history. The window starts at a line of the transcript (source.winFrom):
-// the lines before it are read as always (the adapter's keys and the
+// history. The window starts at a line of the transcript (source.winFrom),
+// named by its number, not its offset: an agent that rewrites its
+// transcript in place (Droid's header line) changes the offsets of the
+// lines after the one it rewrites, not their numbers. The lines before it are read as always (the adapter's keys and the
 // spawn, edit and model state are those of a read from line 1), but give no
 // events; the stream has session.open, a notice, then the events of the
 // lines from the window's start on.
@@ -212,7 +214,7 @@ func (s *source) rewind() error {
 }
 
 // windowLine is what chooseWindow knows of one transcript line that produced
-// events: where it starts, its events' body bytes, and whether its first
+// events: its number, its events' body bytes, and whether its first
 // record starts a turn or a message.
 type windowLine struct {
 	from      int64
@@ -241,7 +243,7 @@ func (s *source) chooseWindow(budget int64) (int64, error) {
 		}
 		if s.lineSeq != seen {
 			seen = s.lineSeq
-			lines = append(lines, windowLine{from: s.lineAt, turn: s.lineTurn, msg: s.lineMsg})
+			lines = append(lines, windowLine{from: s.lineNo, turn: s.lineTurn, msg: s.lineMsg})
 		}
 		lines[len(lines)-1].size += n
 	}
@@ -274,11 +276,11 @@ func (s *source) chooseWindow(budget int64) (int64, error) {
 	}
 }
 
-// noteLine notes, for chooseWindow, the line at start whose records are
-// about to give events.
-func (s *source) noteLine(start int64, records []transcript.Record) {
+// noteLine notes, for chooseWindow, the line just read (s.lines), whose
+// records are about to give events.
+func (s *source) noteLine(records []transcript.Record) {
 	s.lineSeq++
-	s.lineAt = start
+	s.lineNo = s.lines
 	first := records[0]
 	s.lineMsg = first.Op == transcript.OpMessage || first.Op == transcript.OpAnchor
 	s.lineTurn = first.Op == transcript.OpMessage && first.Role == transcript.TypeUser

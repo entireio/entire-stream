@@ -84,8 +84,10 @@ type Windower interface {
 	Source
 	// Window positions the source at seq 1 of a new stream that carries the
 	// latest history whose event bodies fit in budget bytes, and returns
-	// where that window starts in the source's input: 0 when the whole
-	// history fits, and nothing is left out. From then on the events the
+	// where that window starts in the source's input, in a form the
+	// agent's rewrites of earlier input that the source carries on over
+	// can't move (sessionsource: a line number): 0 when the whole history
+	// fits, and nothing is left out. From then on the events the
 	// source produces (ResetTo, Next) are a function of its input and that
 	// start, as without a window they are of its input alone.
 	Window(budget int64) (start int64, err error)

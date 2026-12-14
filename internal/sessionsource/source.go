@@ -183,14 +183,15 @@ type source struct {
 	// tail checks' preads), for the tests' work budgets.
 	bytesRead int64
 
-	// The window (window.go): winFrom is where it starts in the transcript,
-	// 0 for none (Window, SetWindow); win is its reading state, nil without
-	// one. lineSeq, lineAt, lineTurn and lineMsg describe the last line
-	// that gave events, for Window's choice.
+	// The window (window.go): winFrom is the transcript line it starts at
+	// (numbered from 1, as s.lines counts them), 0 for none (Window,
+	// SetWindow); win is its reading state, nil without one. lineSeq,
+	// lineNo, lineTurn and lineMsg describe the last line that gave events,
+	// for Window's choice.
 	winFrom           int64
 	win               *window
 	maxKept           int64 // maxKept; tests lower it
-	lineSeq, lineAt   int64
+	lineSeq, lineNo   int64
 	lineTurn, lineMsg bool
 
 	maxLine int           // maxLine; tests lower it
@@ -642,7 +643,7 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		if len(records) == 0 {
 			continue
 		}
-		if s.win != nil && start < s.winFrom {
+		if s.win != nil && s.lines < s.winFrom {
 			// Before the window: no events, but the state later lines
 			// need (what the window brings back, the model, the calls).
 			s.win.keep(records)
@@ -651,7 +652,7 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 			s.edits.feed(records)
 			continue
 		}
-		s.noteLine(start, records)
+		s.noteLine(records)
 		e, ok, err := s.lineEvents(start, records, build)
 		if err != nil || ok {
 			return e, ok, err

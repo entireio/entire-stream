@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -188,14 +189,14 @@ func TestWindowStartsAtATurn(t *testing.T) {
 	tr, _, _ := scriptTranscript(t, "w1", lines...)
 	const budget = 4000
 	_, events, start := windowed(t, tr, budget)
-	if start <= 0 || start%(3*lineSize) != 0 {
-		t.Fatalf("window starts at %d, want a turn's first line (a multiple of %d)", start, 3*lineSize)
+	if start <= 1 || (start-1)%3 != 0 {
+		t.Fatalf("window starts at line %d, want a turn's first line (1 + a multiple of 3)", start)
 	}
 	if events[0].Kind != kindOpen {
 		t.Fatalf("first event %s", events[0].Kind)
 	}
 	requireNotice(t, events[1])
-	if r := decodeRecords(t, events[2]); r[0].Role != transcript.TypeUser || r[0].ID != fmt.Sprintf("u%d", start/(3*lineSize)) {
+	if r := decodeRecords(t, events[2]); r[0].Role != transcript.TypeUser || r[0].ID != fmt.Sprintf("u%d", (start-1)/3) {
 		t.Fatalf("the window's first records %+v, want the turn's prompt", r)
 	}
 	if n := bodies(events); n > budget {
@@ -208,8 +209,9 @@ func TestWindowStartsAtATurn(t *testing.T) {
 	// The turn before the window's: its events would have taken it past
 	// the budget.
 	var before int64
+	at := (start - 1) * lineSize // the window's first line's offset
 	for _, e := range whole {
-		if e.Kind == kindRecords && e.Pos > start-3*lineSize && e.Pos <= start {
+		if e.Kind == kindRecords && e.Pos > at-3*lineSize && e.Pos <= at {
 			before += int64(len(e.Body))
 		}
 	}
@@ -227,8 +229,8 @@ func TestWindowFallsBackToAWholeMessage(t *testing.T) {
 	}
 	tr, _, _ := scriptTranscript(t, "w2", lines...)
 	_, events, start := windowed(t, tr, 3500)
-	if start <= lineSize {
-		t.Fatalf("window starts at %d, want after the prompt", start)
+	if start <= 1 {
+		t.Fatalf("window starts at line %d, want after the prompt", start)
 	}
 	requireNotice(t, events[1])
 	if r := decodeRecords(t, events[2]); r[0].Op != transcript.OpMessage || r[0].Role != transcript.TypeAssistant {
@@ -265,8 +267,8 @@ func TestPreWindowUpdatesReappearWhole(t *testing.T) {
 	}
 	tr, _, _ := scriptTranscript(t, "w3", lines...)
 	_, events, start := windowed(t, tr, 1500)
-	if start != 5*lineSize {
-		t.Fatalf("window starts at %d, want %d (u2)", start, 5*lineSize)
+	if start != 6 {
+		t.Fatalf("window starts at line %d, want 6 (u2)", start)
 	}
 	var late []transcript.Record
 	for _, e := range events {
@@ -645,5 +647,45 @@ func TestCloseReleasesWhatWasRead(t *testing.T) {
 	}
 	if got := s.Position(); got != pos {
 		t.Fatalf("Position after close %d, want %d", got, pos)
+	}
+}
+
+// A transcript the agent rewrites in place (Droid's header line) may change
+// line 1's length between a windowed stream's run and its resume: the
+// resumed stream gives the same events from its last ack on, the window
+// starting at the same line, and the server takes them after what it has.
+func TestWindowResumesAfterTheHeaderIsRewritten(t *testing.T) {
+	t.Parallel()
+	lines := [][]transcript.Record{nil} // the header: no records
+	for i := range 12 {
+		lines = append(lines, turn(i, 1000)...)
+	}
+	s := &script{lines: lines}
+	body := strings.Repeat("{}\n", len(lines)-1)
+	header := `{"title":"` + strings.Repeat("x", 40) + `"}` + "\n"
+	path := writeTemp(t, []byte(header+body))
+	tr := fileTranscript(path)
+	tr.SessionID = "d1"
+	tr.RewritesInPlace = true
+	tr.NewAdapter = func() Adapter { return &scriptAdapter{s: s} }
+
+	_, straight, start := windowed(t, tr, 4000)
+	if start == 0 {
+		t.Fatal("no window")
+	}
+	for _, title := range []string{strings.Repeat("y", 39), strings.Repeat("z", 45)} { // shorter, then longer
+		if err := os.WriteFile(path, []byte(`{"title":"`+title+`"}`+"\n"+body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, lastAck := range []int64{1, 2, 4, int64(len(straight)) - 1} {
+			again := newTestSource(t, tr)
+			again.SetWindow(start)
+			if err := again.ResetTo(lastAck + 1); err != nil {
+				t.Fatalf("ResetTo(%d): %v", lastAck+1, err)
+			}
+			got := drain(t, again)
+			requireSameEvents(t, got, straight[lastAck:])
+			foldEvents(t, append(slices.Clone(straight[:lastAck]), got...))
+		}
 	}
 }
