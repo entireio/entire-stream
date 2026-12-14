@@ -94,7 +94,12 @@ func (s *source) nextReplaying() (livestream.Event, bool, error) {
 			return e, ok, err
 		}
 		s.rewrite = &rewrite{seq: s.next, sum: s.sum.Sum(nil), at: time.Now()}
-		time.AfterFunc(s.wait, s.signal) // replay again then, changes or not
+		// Replay again then, changes or not. The timer is stopped on close,
+		// so it doesn't hold a stopped session's source for s.wait.
+		if s.replayTimer != nil {
+			s.replayTimer.Stop()
+		}
+		s.replayTimer = time.AfterFunc(s.wait, s.signal)
 	}
 	s.signal()
 	return livestream.Event{}, false, nil

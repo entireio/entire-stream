@@ -178,6 +178,9 @@ type source struct {
 	markEnd int64     // a line boundary: the offset of buf[0] after compact
 	sum     hash.Hash // digest of the kind and body of every event produced
 	rewrite *rewrite  // a rewrite to replay before reading on, or nil
+	// replayTimer signals the next replay try (nextReplaying); nil before
+	// one. close stops it.
+	replayTimer *time.Timer
 
 	// bytesRead counts the bytes read from the transcript (reads and the
 	// tail checks' preads), for the tests' work budgets.
@@ -389,6 +392,10 @@ func (s *source) close() {
 	defer s.mu.Unlock()
 	s.closeFile()
 	s.stopped = true
+	if s.replayTimer != nil {
+		s.replayTimer.Stop()
+		s.replayTimer = nil
+	}
 	if len(s.pending) > 0 {
 		s.off = s.pendingStart
 	} else {

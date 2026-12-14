@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -599,4 +600,41 @@ func TestRewriteOfThePartialLine(t *testing.T) {
 	rewriteInPlace(t, path, head+droidMessage(2, roleUser, "final text"))
 	got = append(got, drain(t, s)...)
 	requireSameEvents(t, got, fresh(t, tr))
+}
+
+// A closed source is not held by the timer of a replay it was waiting for
+// (rewriteWait, an hour here): a stopped session's source, and what it
+// read, are released at once, not when the timer fires.
+func TestCloseReleasesAWaitingReplay(t *testing.T) {
+	path := writeTemp(t, []byte(droidHeader("first prompt")+droidMessage(1, roleUser, "hello")+droidMessage(2, transcript.TypeAssistant, "hi")))
+	freed := make(chan struct{})
+	func() {
+		s, err := newSource(droidTranscript(path), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.wait = time.Hour
+		runtime.SetFinalizer(s, func(*source) { close(freed) })
+		for {
+			if _, ok, err := s.Next(); err != nil || !ok {
+				break
+			}
+		}
+		rewriteInPlace(t, path, "") // half written: the replay waits, a timer set
+		if e, ok, err := s.Next(); ok || err != nil {
+			t.Fatalf("Next on a half-written rewrite: %v %v %v, want nothing yet", e.Kind, ok, err)
+		}
+		s.close()
+	}()
+	deadline := time.After(5 * time.Second)
+	for {
+		runtime.GC()
+		select {
+		case <-freed:
+			return
+		case <-deadline:
+			t.Fatal("the closed source is still held, by its replay's timer")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
