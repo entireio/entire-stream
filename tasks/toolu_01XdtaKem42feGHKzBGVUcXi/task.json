@@ -1,0 +1,7 @@
+{
+  "tool_use_id": "toolu_01XdtaKem42feGHKzBGVUcXi",
+  "agent_id": "a768ad445d53aaa62",
+  "subagent_type": "general-purpose",
+  "task_description": "entire-stream windowed restart",
+  "started_at": "2026-12-14T12:56:18.765641-08:00"
+}
