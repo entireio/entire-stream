@@ -1,0 +1,9 @@
+Reply to the user with this exact message and nothing else (do not run any tools):
+
+Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): https://entire.com/gh/entireio/entire-stream/live/ses_d98e8e1c6ffe7Q8Nuc2XOATmXm. Run /entire stream off to stop.
+
+---
+
+Reply to the user with this exact message and nothing else (do not run any tools):
+
+Not streaming. Run /entire stream to start.

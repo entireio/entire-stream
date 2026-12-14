@@ -1,0 +1,367 @@
+{
+  "info": {
+    "id": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+    "slug": "playful-cabin",
+    "projectID": "cd594953c1ba54673365965add90460763d129da",
+    "directory": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/ideas",
+    "path": "",
+    "title": "New session - 2026-12-11T21:51:38.041Z",
+    "agent": "build",
+    "model": {
+      "id": "gpt-6-luna",
+      "providerID": "openai",
+      "variant": "default"
+    },
+    "version": "1.19.6",
+    "summary": {
+      "additions": 0,
+      "deletions": 0,
+      "files": 0
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 33157,
+      "output": 103,
+      "reasoning": 0,
+      "cache": {
+        "read": 3712,
+        "write": 0
+      }
+    },
+    "permission": [
+      {
+        "permission": "question",
+        "pattern": "*",
+        "action": "deny"
+      },
+      {
+        "permission": "plan_enter",
+        "pattern": "*",
+        "action": "deny"
+      },
+      {
+        "permission": "plan_exit",
+        "pattern": "*",
+        "action": "deny"
+      }
+    ],
+    "time": {
+      "created": 1797025898041,
+      "updated": 1797027190159
+    }
+  },
+  "messages": [
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797025899681
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "openai",
+          "modelID": "gpt-6-luna"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_2671724a1001xqomMIh3pJQ3Or",
+        "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "Reply to the user with this exact message and nothing else (do not run any tools):\n\nStreaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): https://entire.com/gh/entireio/entire-stream/live/ses_d98e8e1c6ffe7Q8Nuc2XOATmXm. Run /entire stream off to stop.",
+          "id": "prt_2671724a60010BLD7mHXctUISa",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_2671724a1001xqomMIh3pJQ3Or"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_2671724a1001xqomMIh3pJQ3Or",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/ideas",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/ideas"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 12115,
+          "input": 12038,
+          "output": 77,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 0
+          }
+        },
+        "modelID": "gpt-6-luna",
+        "providerID": "openai",
+        "time": {
+          "created": 1797025899795,
+          "completed": 1797025902369
+        },
+        "finish": "stop",
+        "id": "msg_267172513001AfQ4iCsNEVcu7r",
+        "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm"
+      },
+      "parts": [
+        {
+          "snapshot": "9876fa621f59a3378b5718c9b23fb33f62dfbbae",
+          "type": "step-start",
+          "id": "prt_26717298f001GigCxsjUhYthdM",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_267172513001AfQ4iCsNEVcu7r"
+        },
+        {
+          "type": "text",
+          "text": "Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): https://entire.com/gh/entireio/entire-stream/live/ses_d98e8e1c6ffe7Q8Nuc2XOATmXm. Run /entire stream off to stop.",
+          "time": {
+            "start": 1797025900949,
+            "end": 1797025902305
+          },
+          "metadata": {
+            "openai": {
+              "itemId": "msg_0d511f9c88098d88016b1c706cf8ac87d0a75ece5938847f29",
+              "phase": "final_answer"
+            }
+          },
+          "id": "prt_267172995001AFhbboBtuz9ZqE",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_267172513001AfQ4iCsNEVcu7r"
+        },
+        {
+          "reason": "stop",
+          "snapshot": "9876fa621f59a3378b5718c9b23fb33f62dfbbae",
+          "type": "step-finish",
+          "tokens": {
+            "total": 12115,
+            "input": 12038,
+            "output": 77,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 0
+            }
+          },
+          "cost": 0,
+          "id": "prt_267172f0d001EKzkLrbdeJjREY",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_267172513001AfQ4iCsNEVcu7r"
+        }
+      ]
+    },
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797027186867
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "openai",
+          "modelID": "gpt-6-luna"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_2672ac8b30015k31WREML4mKa3",
+        "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "Reply to the user with this exact message and nothing else (do not run any tools):\n\nNot streaming. Run /entire stream to start.",
+          "id": "prt_2672ac8b40013nJfdMioNn0JZB",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_2672ac8b30015k31WREML4mKa3"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_2672ac8b30015k31WREML4mKa3",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/ideas",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/ideas"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 12525,
+          "input": 12510,
+          "output": 15,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 0
+          }
+        },
+        "modelID": "gpt-6-luna",
+        "providerID": "openai",
+        "time": {
+          "created": 1797027187139,
+          "completed": 1797027189229
+        },
+        "finish": "stop",
+        "id": "msg_2672ac9c3001ic9RmY4e7lO255",
+        "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm"
+      },
+      "parts": [
+        {
+          "snapshot": "9876fa621f59a3378b5718c9b23fb33f62dfbbae",
+          "type": "step-start",
+          "id": "prt_2672ad0ac001y8Ghhspx1TN5fg",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_2672ac9c3001ic9RmY4e7lO255"
+        },
+        {
+          "type": "text",
+          "text": "Not streaming. Run /entire stream to start.",
+          "time": {
+            "start": 1797027188912,
+            "end": 1797027189134
+          },
+          "metadata": {
+            "openai": {
+              "itemId": "msg_0063a8d2e9adc089016b1c7574e18487d0b9fba67c0e154ddf",
+              "phase": "final_answer"
+            }
+          },
+          "id": "prt_2672ad0b0001DXw11Ldzfyvct6",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_2672ac9c3001ic9RmY4e7lO255"
+        },
+        {
+          "reason": "stop",
+          "snapshot": "9876fa621f59a3378b5718c9b23fb33f62dfbbae",
+          "type": "step-finish",
+          "tokens": {
+            "total": 12525,
+            "input": 12510,
+            "output": 15,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 0
+            }
+          },
+          "cost": 0,
+          "id": "prt_2672ad1d7001wa9EUKIyMGNcZ2",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_2672ac9c3001ic9RmY4e7lO255"
+        }
+      ]
+    },
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797027189848
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "openai",
+          "modelID": "gpt-6-luna"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_2672ad458001lHpjDUSqg5WOq3",
+        "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "Reply to the user with this exact message and nothing else (do not run any tools):\n\nThis session is not currently streaming.",
+          "id": "prt_2672ad458002hWbGPFx4euCnSS",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_2672ad458001lHpjDUSqg5WOq3"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_2672ad458001lHpjDUSqg5WOq3",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/ideas",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/ideas"
+        },
+        "cost": 0,
+        "tokens": {
+          "total": 12332,
+          "input": 8609,
+          "output": 11,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 3712
+          }
+        },
+        "modelID": "gpt-6-luna",
+        "providerID": "openai",
+        "time": {
+          "created": 1797027190143,
+          "completed": 1797027191415
+        },
+        "finish": "stop",
+        "id": "msg_2672ad57f001VS1xWkAOggsGlv",
+        "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm"
+      },
+      "parts": [
+        {
+          "snapshot": "9876fa621f59a3378b5718c9b23fb33f62dfbbae",
+          "type": "step-start",
+          "id": "prt_2672ad9ab0014rzF2zSywHTYDT",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_2672ad57f001VS1xWkAOggsGlv"
+        },
+        {
+          "type": "text",
+          "text": "This session is not currently streaming.",
+          "time": {
+            "start": 1797027191217,
+            "end": 1797027191340
+          },
+          "metadata": {
+            "openai": {
+              "itemId": "msg_0d24804fc0d24df6016b1c75772d3487d097b8075b2611ea67",
+              "phase": "final_answer"
+            }
+          },
+          "id": "prt_2672ad9b0001jC9E5KLzYlfKBp",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_2672ad57f001VS1xWkAOggsGlv"
+        },
+        {
+          "reason": "stop",
+          "snapshot": "9876fa621f59a3378b5718c9b23fb33f62dfbbae",
+          "type": "step-finish",
+          "tokens": {
+            "total": 12332,
+            "input": 8609,
+            "output": 11,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 3712
+            }
+          },
+          "cost": 0,
+          "id": "prt_2672ada64001o6BkG9rOyDrOy1",
+          "sessionID": "ses_d98e8e1c6ffe7Q8Nuc2XOATmXm",
+          "messageID": "msg_2672ad57f001VS1xWkAOggsGlv"
+        }
+      ]
+    }
+  ]
+}
