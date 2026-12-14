@@ -103,8 +103,11 @@ also `Window` and `SetWindow`, for a session too large to stream whole) and `Cre
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals. A `413 session_too_large` for a `Windower` source
   starts a new stream with a window (`Config.WindowBudget`, 16 MiB, halved
-  up to three times while a window itself is refused) instead of
-  stopping, and every new stream of one starts windowed.
+  with backoff up to three times while a window itself is refused, a
+  give-up saved so the next run doesn't halve down again unless the
+  session grew) instead of stopping; any other new stream starts whole,
+  the window being a fallback for a server that can't compact the
+  session.
 - The read's HTTP: the same credentials, refresh on 401 and `wrong_cell`
   (once each), no redirect, bounded answers.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
@@ -112,7 +115,8 @@ also `Window` and `SetWindow`, for a session too large to stream whole) and `Cre
   most every 15 s or once 16 MiB of acked events wait, a resume resending what the server then drops), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost); a windowed stream's
-  start is saved with it and given back to the source on resume.
+  start and budget are saved with it and given back to the source on
+  resume.
 
 **Promises:** the server ends up with the source's events exactly once, in
 order, or the stream stops with a visible reason.
@@ -174,14 +178,17 @@ opens the stream itself, so agent layers never see the protocol.
   other events when its records' per-call usage (`usage.model`, which the
   CLI's adapters set) names a model other than the last one sent
   (`sessionsource/4`).
-- The window (`sessionsource/7`, `window.go`): a new stream of a history
-  over the budget carries only the latest lines that fit, from a turn's
-  start, else a message's, after a notice message (`entire-stream:window`)
-  and the model named before; the lines before it give no events but are
-  read as always, and their messages' records are kept (bounded) so that a
-  later record for one sends it again whole first: the server refuses a
-  record for a message the stream didn't create. Generic over every
-  adapter's records; reported once through `Options.Report`.
+- The window (`sessionsource/7`, `window.go`): a new stream after a
+  `session_too_large` carries only the latest lines that fit, from a
+  turn's start, else a message's, after a notice message
+  (`entire-stream:window`) and the model named before; the lines before
+  it give no events but are read as always, and their messages' records
+  are kept (bounded by a quarter of the budget, which the window's lines
+  leave for them) so that a later record for one sends it again whole
+  first, in events of its own: the server refuses a record for a message
+  the stream didn't create. The start is a line number, which a rewrite
+  of an earlier line in place doesn't move. Generic over every adapter's
+  records; reported once through `Options.Report`.
 - `files.edited` after a line's other events (`sessionsource/6`): edit
   `tool_use` blocks noted by ID with their record's time (bounded), counted
   once on a `success` result, paths placed only through spelling-invariant

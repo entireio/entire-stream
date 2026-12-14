@@ -251,9 +251,10 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
 - Subagents are followed for Claude Code and OpenCode.
 - Codex streams each step once Codex saves it: no word-by-word text or live
   command output.
-- The server caps a session at 32 MiB. A larger session streams on with its
-  latest 16 MiB (from a turn's start), after a notice that earlier history
-  isn't shown live; the checkpoint keeps the full session.
+- The server caps a session at 32 MiB. A session it refuses for size
+  streams on with its latest 16 MiB (from a turn's start), after a notice
+  that earlier history isn't shown live; the checkpoint keeps the full
+  session.
 
 The full list is in [the spec](docs/specs/claude-stream.md#limits).
 

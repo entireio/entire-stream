@@ -1090,23 +1090,29 @@ Missing features, gaps for less common options, and robustness.
     don't differ more than they do (see 3).
 
 - **172. What the window leaves undone.** _(Protocol and content)_ What:
-    (a) the window's choice reads the transcript from line 1 once more at
-    each new stream (an attach, a resume past a format change, a restart),
-    so a new stream costs two full reads; keep the per-line sizes from the
-    stream's own read instead, or skip the scan when the transcript is
-    clearly within the budget. (b) A record for a message before the
-    window whose kept records were forgotten (over 8 MiB kept, `maxKept`)
-    is not sent, so that message stays out even though it changed;
-    `subagent.spawned` and `files.edited` events of lines before the window
-    are not sent again, so a subagent launched before the window has no
-    card in it (its own stream is unaffected) and the session's earlier
-    edits are not in the live edit list. (c) When the server refuses a
-    session whose bodies the client counts within the budget (a
-    `session_too_large` the window doesn't explain: another count, other
-    limits such as messages or events), the halvings are the only answer;
-    read the server's limit and counts from its refusal if it gives them.
-    Why: each is rare or cheap today, and the server's compaction (the
-    design's part 1, in entire-api) makes the window a fallback. Where:
+    (a) a window is made only after a `session_too_large` refusal (a new
+    stream starts whole), and making it reads the transcript from line 1
+    once more than the stream does, at each size restart and halving
+    (with backoff between halvings); keep the per-line sizes from the
+    stream's own read instead if refusals become common. (b) A record for
+    a message before the window whose kept records were forgotten (over a
+    quarter of the budget kept, `keptLimit`) is not sent, so that message
+    stays out even though it changed; `subagent.spawned` and
+    `files.edited` events of lines before the window are not sent again,
+    so a subagent launched before the window has no card in it (its own
+    stream is unaffected) and the session's earlier edits are not in the
+    live edit list. (c) When the server refuses a session whose bodies the
+    client counts within the budget (a `session_too_large` the window
+    doesn't explain: another count, other limits such as messages or
+    events), the halvings (each restart reported as whole) are the only
+    answer; read the server's limit and counts from its refusal if it
+    gives them. (d) A session given up for size is tried again by the next
+    run once it has grown by a quarter of its last window (2 MiB: 512 KiB),
+    which halves down from 16 MiB again; a session that keeps growing past
+    the cap that way costs a few refused POSTs per run. Why: the window
+    is a fallback: with the server's compaction (the design's part 1, in
+    entire-api) a refusal means the session is over a cap even compacted,
+    which is rare, and each item here is cheap or rare after it. Where:
     `sessionsource` (`window.go`), `livestream` (`stream.go`'s 413 case).
 
 ## Low

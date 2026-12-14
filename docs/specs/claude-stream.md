@@ -118,12 +118,13 @@ type Source interface {
 }
 
 // Windower is a Source that can start a stream with only its latest
-// history (sessionsource's can): the client starts every new stream of one
-// with Window, and resumes one with SetWindow, then ResetTo.
+// history (sessionsource's can): the client starts a new stream whole
+// (SetWindow(0, 0), ResetTo(1)), with Window only after a session_too_large,
+// and resumes one with SetWindow, then ResetTo.
 type Windower interface {
 	Source
 	Window(budget int64) (start int64, err error) // seq 1 of a stream of the latest history within budget bytes of bodies; 0: all of it
-	SetWindow(start int64)                        // the saved stream's window, for the next ResetTo
+	SetWindow(start, budget int64)                // the saved stream's window and budget, for the next ResetTo
 }
 
 type Credentials interface {
@@ -141,7 +142,7 @@ type Config struct {
 	Report      func(string) // status lines, serialized; nil discards them
 	HTTPClient  *http.Client // nil: a clone of http.DefaultTransport, one HTTP/2 connection for all streams, no redirects
 	FlushDelay, MinBackoff, MaxBackoff time.Duration // 0: 250 ms, 250 ms, 10 s
-	WindowBudget int64 // a new stream's history at most (Windower); 0: 16 MiB
+	WindowBudget int64 // a stream refused for size starts again with its history windowed to this at most (Windower); 0: 16 MiB
 }
 
 func NewClient(cfg Config) *Client                // opens StateDir at once
@@ -536,22 +537,39 @@ deterministically (same input → same output):
   blocks have sorted keys.
 
 The server also caps a session: a stream whose stored event bodies would
-pass 32 MiB is refused (`413 session_too_large`). So a session over it
-streams on with its latest history only, a window (`sessionsource/7`,
-`livestream.Windower`, `sessionsource/window.go`):
+pass 32 MiB is refused (`413 session_too_large`). entire-api is getting
+in-place compaction (a stream past a cap is folded to its latest messages),
+after which it refuses only a session that is over a cap even compacted.
+So the client's window is a fallback: a session refused for size streams
+on with its latest history only (`sessionsource/7`, `livestream.Windower`,
+`sessionsource/window.go`):
 
-- Every new stream (attach, resume, a new or restarted stream: anything
-  that starts at seq 1) is made with `Window(budget)`, the budget
-  `livestream.Config.WindowBudget`, 16 MiB (half the server's cap). It reads
-  the transcript once from line 1 for the events' body sizes, then from line
-  1 again for the stream. A history whose bodies (with `session.open` and
-  `session.close`) fit the budget is streamed whole: no window. Otherwise
-  the window starts at the earliest line whose events, with all the later
-  ones and the notice, fit: the earliest turn's start (a line whose
-  first record is a user message) that fits, else the earliest line that
-  starts a message (`message`, `anchor`), else the last line. A history
-  that fails to read (a line redaction refuses) gets no window: the
-  stream's own read meets the error, which stops it as before.
+- A new stream (attach, resume, a new, format or source restart: anything
+  that starts at seq 1) carries the whole history, whatever its size, for
+  the server to keep or compact: `SetWindow(0, 0)`, then `ResetTo(1)`,
+  one read. Only a stream refused with `session_too_large` starts again on
+  a new stream made with `Window(budget)`, the budget
+  `livestream.Config.WindowBudget`, 16 MiB (half the server's cap), or
+  less (the response table). `Window` reads the transcript once from line
+  1 for the events' body sizes, then from line 1 again for the stream. A
+  history whose bodies (with `session.open` and `session.close`) fit the
+  budget is streamed whole: no window (the server counted what the client
+  doesn't). Otherwise the window's lines take three quarters of the
+  budget, the last quarter left for what it sends again of the messages
+  before it (below): the window starts at the earliest line whose events,
+  with all the later ones, `session.open`, `session.close`, the notice
+  and the model, fit those three quarters: the earliest turn's start (a
+  line whose first record is a user message) that fits, else the earliest
+  line that starts a message (`message`, `anchor`), else the last line.
+  The choice keeps at most 1024 candidate starts (the latest in each
+  1/1024 of the budget), so its memory doesn't grow with the transcript
+  and its start is the earliest that fits to within that. It gives up when
+  the session stops. A scan a change to the transcript cuts short (an
+  agent's rewrite in place, a replacement: `ErrSourceChanged`) is tried
+  again, three times at most; an error (that, or a line redaction refuses)
+  is returned with the source's window as it was: the client tries a
+  change again later from the old stream (not counted as a halving), and
+  stops on any other error, as the stream's own read would.
 - The lines before the window give no events, but are read as always: the
   adapter's keys, the subagent launches, edits and model are those of a read
   from line 1. The stream is `session.open`, a notice, a `config` event for
@@ -560,32 +578,45 @@ streams on with its latest history only, a window (`sessionsource/7`,
   assistant message, `entire-stream:window`, whose one text block says
   `[entire-stream: this session is over the live size limit, so its earlier
   history isn't shown live; the session's checkpoint keeps the full
-  session]`: a message is what the viewer renders today (the size caps'
-  notes are text blocks too), and an assistant one, not a user one, so the
-  viewer doesn't take it for a prompt starting a turn.
+  session]` (true: a window only follows the server's refusal): a message
+  is what the viewer renders today (the size caps' notes are text blocks
+  too), and an assistant one, not a user one, so the viewer doesn't take
+  it for a prompt starting a turn.
 - The server refuses a record for a message the stream didn't create. A
   record in the window for a message before it (a tool result by ID, as
   the Claude, Droid, Cursor and Codex adapters write them; usage; Claude's
   `append` of a message begun before; a message restated whole, as Pi's and
   OpenCode's are) is sent after that message's records since it was last
   created (kept while reading the lines before the window), so the message
-  reappears whole, with its latest content, at the end of the window. What
-  is kept is bounded (`maxKept`, 8 MiB of encoded records, oldest messages
-  forgotten first; a constant, as a resume must give the same events): a
-  record for a message forgotten, or for one never created, is not sent,
-  and a `drop` of a message not shown is kept, not sent.
-- The window's start (a transcript offset) is saved in the stream's state
-  (`window`) and given back with `SetWindow` when the stream resumes, so
-  `ResetTo(n)` gives the same events as the stream's first read: the
-  events depend only on the transcript and the start.
+  reappears whole, with its latest content, at the end of the window. The
+  kept records are stored capped as the whole stream's records event of
+  their line has them, and sent again in `records` events of their own,
+  as many as fit the 2 MiB event cap, before the line's own event: each
+  is capped as in the whole stream, never cut again for sharing an event
+  (which could drop a tool call and orphan its result). What is kept is
+  bounded by a quarter of the budget (each message counted with its
+  records, their commas and an event's wrapping; oldest messages forgotten
+  first), so a window with what it resends fits its budget: a record for
+  a message forgotten, or for one never created, is not sent, and a
+  `drop` of a message not shown is kept, not sent.
+- The window's start is the number of its first transcript line, not its
+  offset: an agent that rewrites its transcript in place (Droid's header
+  line) moves the offsets of the later lines, not their numbers. It is
+  saved in the stream's state (`window`), with the budget (`budget`, which
+  bounds what is kept), and given back with `SetWindow` when the stream
+  resumes, so `ResetTo(n)` gives the same events as the stream's first
+  read: the events depend only on the transcript, the start and the
+  budget.
 - A window that leaves history out is reported once, when it is made:
   `session <id>: over the live size limit; streaming on with the latest
   16 MiB (the checkpoint keeps the full session)` (`entire stream`
   prefixes the agent, as for the other `sessionsource` reports, and puts
-  it on the status line). Nothing else is said of it.
-- A `413 session_too_large` starts the session again on a new stream with a
-  window (see the response table). Subagents are child sessions with streams
-  of their own, so each is windowed on its own.
+  it on the status line). A size restart whose window leaves nothing out
+  is reported by `livestream`: `live stream <id>: refused as too large
+  (session_too_large); starting a new stream with the whole session,
+  within 16 MiB`.
+- Subagents are child sessions with streams of their own, so each is
+  refused, and windowed, on its own.
 
 ## Protocol client (`livestream`)
 
@@ -640,7 +671,7 @@ Responses:
 | `409 seq_gap {ack}` (incl. `ack: 0`) | `lastSeq = ack`, drop buffer, `ResetTo(ack+1)`, resend |
 | `409 session_closed` | Stream finished, when the server's ack covers this run's `session.close`; else (an earlier run's close was stored but its ack lost, and the session was resumed) a new stream, reported |
 | `409 stream_superseded` | Another stream owns the session; stop it with a message |
-| `413 session_too_large` | A `Windower` source (sessionsource): a new stream (new `streamId`, seq 1) with a window (Size caps), not reported by `livestream` (the source reports the window). The budget is `WindowBudget`, halved when the refused stream's own window didn't fit (refused before the history it began with was acked), at most three times (16, 8, 4, 2 MiB); a window refused after that stops the stream, saying the session is too large and the last window tried (the checkpoint keeps the full record). A stream that went live and grew past the cap later gets a full window again. Any other source: stop that stream with a message |
+| `413 session_too_large` | A `Windower` source (sessionsource): a new stream (new `streamId`, seq 1) with a window (Size caps); the source reports a window that leaves history out, `livestream` one that leaves none out. The budget is `WindowBudget` for a whole stream, and for a windowed one that grew past the history it began with by a quarter of its budget or more (it went live: its window fitted). A windowed stream refused sooner had a window that didn't fit: it is halved, at most three times (16, 8, 4, 2 MiB), each halving after the retry backoff. A window refused after that stops the stream, saying the session is too large, with the last window tried or that it was refused whole, and that the next run tries again once the session has grown (the checkpoint keeps the full record); the stream's state saves where its source ended (`sizeEnd`), so the next run, resuming it, counts only the growth past it and stops again after one refusal unless the session grew. A window that can't be chosen for a change to the source is tried again with backoff from the old stream. Any other source: stop that stream with a message |
 | other 4xx (`400 invalid_*`, `403`, `404`, `422`, `413 batch_too_large`) | Stop that stream with the server's error (a bug or a permission problem) |
 
 The first `401`, `wrong_cell`, `seq_gap` or low ack in a row is retried at
@@ -676,13 +707,16 @@ name over 150 bytes is cut to 100 and gets `~` and a hash of the ID, so
 the ID is read from the file, never from its name:
 
 ```json
-{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/7 cli@v0.11.6", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false, "sourcePos": 812345, "window": 40213377}
+{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/7 cli@v0.11.6", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false, "sourcePos": 812345, "window": 1834, "budget": 16777216}
 ```
 
 `window` is where the stream's window starts in its transcript (Size
-caps), absent for a stream that carries the whole session: a resume gives
-it back to the source (`Windower.SetWindow`) before `ResetTo`. A negative
-one makes the file invalid.
+caps: the line number), and `budget` the window budget it was made with;
+both are absent for a stream that carries the whole session: a resume gives
+them back to the source (`Windower.SetWindow`) before `ResetTo`. `sizeEnd`
+is, for a stream that gave up for size, the last seq its source had then
+(the response table). A negative one, or a `window` without a `budget`,
+makes the file invalid.
 
 `closed` is set once the server has the session's `session.close` (acked, or
 `409 session_closed`). `target` is where the events went (the repo ID and
@@ -770,14 +804,14 @@ tell).
 | Transcript shorter than `lastAck` events, or rewritten with other events (truncated, compacted, rewound): `ResetTo` or `Next` returns `ErrSourceChanged` | New stream, reported |
 | `SessionStart` for a session whose stream was closed (Claude resume) | New stream |
 | `409 session_closed` before this run's `session.close` (the close's ack was lost, then Claude resumed) | New stream, reported |
-| `413 session_too_large` (a `Windower`) | New stream with a window, halved when its own window was refused (Size caps, the response table); the window reported by the source |
-| Saved stream with a `window` | Same `streamId`; `SetWindow(window)`, then `ResetTo(lastAck+1)` |
+| `413 session_too_large` (a `Windower`) | New stream with a window, halved (after backoff) when its own window was refused before growing a quarter of its budget, a give-up saved (`sizeEnd`) (Size caps, the response table); a window leaving history out reported by the source, one leaving none by `livestream` |
+| Saved stream with a `window` | Same `streamId`; `SetWindow(window, budget)`, then `ResetTo(lastAck+1)` |
 
 A new stream is a new ULID `streamId` (sorts after the old one, also when the
 old one came from a clock that was ahead); its state entry replaces the old
 one; it starts with
-`session.open` at seq 1 and sends the whole transcript, or, for a history
-over the window budget, its window (Size caps). The server replaces the
+`session.open` at seq 1 and sends the whole transcript, or, after a
+`session_too_large` refusal, its window (Size caps). The server replaces the
 old stream's events.
 
 ## Credentials and routing (`entireapi`)
@@ -1785,13 +1819,14 @@ What a user meets (moved here from the README):
   `ENTIRE_STREAM_REPO_ID`).
 - Open sessions idle for 1 h drop off the session list (no heartbeat yet);
   they stay reachable by ID.
-- The server caps a session at 32 MiB. A session over 16 MiB (or refused
-  at the cap) streams on with only its latest history, from a turn's start
-  where it fits, after a notice that earlier history isn't shown live; the
-  status says so once, and the checkpoint keeps the full session. A window
-  refused again is halved, down to 2 MiB; past that the stream stops
-  (`session_too_large`). The viewer has no "load earlier" yet (follow-up
-  170).
+- The server caps a session at 32 MiB (with its compaction, a session over
+  a cap even compacted). A session the server refuses for size streams on
+  with only its latest 16 MiB, from a turn's start where it fits, after a
+  notice that earlier history isn't shown live; the status says so once,
+  and the checkpoint keeps the full session. A window refused again is
+  halved, down to 2 MiB; past that the stream stops (`session_too_large`),
+  and the next run tries again once the session has grown. The viewer has
+  no "load earlier" yet (follow-up 170).
 - A transcript line over 64 MiB is not streamed (it is reported in the status:
   the session's log in `.entire/tmp/logs/`); the stream goes on after it, and the checkpoint keeps it.
 - Images stream inline. One that would put its message over 1 MiB is
@@ -1806,23 +1841,32 @@ Each package with fakes at its boundary:
   refusal above) and a fake `Source`; restart from a state file. With a
   session byte limit on the fake server and a windowing fake `Source`: a
   stream refused for size goes on, on a new stream with a window, each
-  event stored once; a history over the budget is windowed at its start; a
-  refused window is halved, and after three halvings the stream stops
-  saying so; live growth past the limit gets a full window again; a
-  windowed stream resumes with its saved window; a subagent's stream is
-  windowed on its own.
+  event stored once; a history over the budget starts whole, as does a
+  source restart; a refused window is halved, with backoff between
+  halvings, and after three halvings the stream stops saying so (refused
+  whole when no window was applied, each such restart reported); a
+  refusal soon after the window halves it, live growth past the limit
+  gets a full window again; a window that can't be chosen for a source
+  change is tried again at the same budget; a give-up is remembered, the
+  next run stopping after one refusal unless the session grew; a windowed
+  stream resumes with its saved window; a subagent's stream is windowed on
+  its own.
 - `sessionsource`: real Claude transcript fixtures; `ResetTo(n)` equals reading
   straight through, windowed too (on the same source, and on a new one
-  given the window's start), the window's records, a real Claude
-  session's, folding without a record the server would refuse; the
-  window starts at the latest turns that fit (the turn before would not),
-  else at a whole message, with the notice and the model named before it;
-  a record for a message before the window brings it back whole (a late
-  result, usage, a message restated), a forgotten one stays out; a
-  history within the budget, or one whose read fails, is not windowed;
-  the window is reported once; end to end (`Starter`, the client, an
-  `httptest` ingest with the size limit) a session and its subagent both
-  grown past the limit stream on windowed; folding the streamed records equals `transcript.Convert`;
+  given the window's start), also after Droid-style rewrites of the header
+  line, the window's records, a real Claude session's, folding without a
+  record the server would refuse; the window starts at the latest turns
+  that fit (the turn before would not), else at a whole message, with the
+  notice and the model named before it; a record for a message before the
+  window brings it back whole (a late result, usage, a message restated),
+  in events within the event cap, a forgotten one stays out; a window
+  with what it resends fits its budget; the choice's candidates are
+  bounded; a history within the budget is not windowed, one whose read
+  fails returns the error, a scan cut short by a rewrite is done again,
+  and a stopping session gives the scan up; the window is reported once;
+  end to end (`Starter`, the client, an `httptest` ingest with the size
+  limit) a session over the budget streams whole, and a session and its
+  subagent both grown past the limit stream on windowed; folding the streamed records equals `transcript.Convert`;
   Claude and Pi transcripts with planted secrets stream none of them, also
   after a `ResetTo`, and fold to `transcript.Convert` of the transcript
   redacted whole; redacting line by line equals redacting the whole file for
