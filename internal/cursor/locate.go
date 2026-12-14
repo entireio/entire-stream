@@ -187,7 +187,8 @@ func locate(cfg Config, id string, allowIDE bool) (Session, error) {
 func locateIDE(cfg Config, repo checkout, id string) (Session, bool, error) {
 	for _, root := range repo.roots {
 		folder := folderName(root)
-		if wp := readWorkspacePath(cfg, folder); wp != "" && !repo.contains(wp) {
+		wp := readWorkspacePath(cfg, folder)
+		if wp != "" && !repo.contains(wp) {
 			continue
 		}
 		_, ok, err := sessionPlace(cfg, folder, id).stat(id + ".jsonl")
@@ -195,6 +196,9 @@ func locateIDE(cfg Config, repo checkout, id string) (Session, bool, error) {
 			return Session{}, false, err
 		}
 		if ok {
+			if wp == "" && cfg.Report != nil {
+				cfg.Report(fmt.Sprintf("cursor: attaching IDE session %s via projects folder %q (no workspacePath metadata to verify checkout)", id, folder))
+			}
 			return Session{ID: id, Dir: root, File: transcriptPath(cfg, folder, id), folder: folder}, true, nil
 		}
 	}
