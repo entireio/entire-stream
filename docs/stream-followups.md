@@ -6,12 +6,34 @@ and OpenCode commands, most critical first. Each item says what, why, and where 
 goes, following [the architecture](stream-architecture.md), and names its
 area. The numbers are fixed IDs (code and docs cite them): a new item takes
 the next free number, and a done one is deleted, not renumbered. 25, 74, 85
-and 96 were dropped: attach was removed (stream only sessions whose TTY
-entire stream owns).
+and 96 were dropped when the earlier attach prototype was removed; `entire
+stream attach` returned in `entire-stream/100` (see 118 and 119 below).
 
 ## Critical
 
 Content the stream must not send, or a stream that silently sends nothing.
+
+- **118. Attached sessions do not auto-close (`entire stream attach`).** _(Command shape)_
+   What: end or close an attached stream once the agent session is gone (or
+   after an idle timeout), instead of leaving the stream unclosed on the
+   server. Why: `agentrun.Attach` passes `end == nil` because it does not own
+   the agent process, so Ctrl-C / `SIGTERM` stops following without sending
+   `session.close`. A `--detach` worker also keeps holding the session lock
+   until explicitly stopped (`kill <pid>` / `taskkill /PID <pid>`). Agent
+   plugins like Claude Code's `$.process.spawn` terminate the worker process
+   on `session.end` (so no worker leaks), but because that stops via `SIGTERM`
+   the server still never receives `session.close`. Where:
+   `internal/stream/agentrun` (`Attach`, `DetachAttach`) and
+   `plugins/claude-code` (e.g. a dedicated close path or idle timeout).
+
+- **119. Contract tests for agent session-ID environment variables.** _(Agent contracts)_
+   What: verify in the nightly agent contract tests that real Codex,
+   OpenCode, Pi and Cursor shell tools still set `CODEX_THREAD_ID`,
+   `OPENCODE_SESSION_ID`, `PI_SESSION_ID` and `CURSOR_CONVERSATION_ID` (and
+   check if Droid adds one). Why: `entire stream attach --detach` with no
+   argument relies on these variables, so an upstream rename would silently
+   break env-based attach. Where: `internal/codex`, `internal/opencode`,
+   `internal/pi`, `internal/cursor` (`contract_test.go`).
 
 - **1. Redaction: the repo's settings.** _(Protocol and content)_ Built-in rules are done
    (`sessionsource/5`): each complete line goes through

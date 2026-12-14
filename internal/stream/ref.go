@@ -16,6 +16,12 @@ import (
 // parseRef reads an <agent>:<id> session reference: claude:<id>, pi:<id>,
 // droid:<id>, cursor:<id>, codex:<id> or opencode:<id>.
 func parseRef(ref string) (agent, id string, err error) {
+	return parseRefFor(ref, "entire stream")
+}
+
+// parseRefFor parses ref and uses cmdPrefix in the subagent hint (e.g.
+// "entire stream" for resume, "entire stream attach" for attach).
+func parseRefFor(ref, cmdPrefix string) (agent, id string, err error) {
 	agent, id, ok := strings.Cut(ref, ":")
 	_, known := resumeArgs[agent]
 	rest := ref // a bare <root>:agent:<id>
@@ -39,7 +45,7 @@ func parseRef(ref string) (agent, id string, err error) {
 				named = opencode.Name
 			}
 		}
-		return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: entire stream %s:%s", ref, named, root)
+		return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: %s %s:%s", ref, cmdPrefix, named, root)
 	}
 	switch {
 	case !ok:

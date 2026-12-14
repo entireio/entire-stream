@@ -1,0 +1,14 @@
+{
+  "name": "entire-stream",
+  "description": "Entire's live session streaming for Claude Code.",
+  "owner": {
+    "name": "Entire"
+  },
+  "plugins": [
+    {
+      "name": "entire-stream",
+      "source": "./plugins/claude-code",
+      "description": "Stream the current Claude Code session live to Entire with /entire stream."
+    }
+  ]
+}

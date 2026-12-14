@@ -7,10 +7,12 @@ streams.
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream codex`, `entire stream opencode`, `entire stream
-  <agent>:<id>` (a shortcut for the agent's resume), `entire stream list
-  [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
-  `entire stream init-agents [--pi]`). It installs no hooks; the one agent
-  extension, Pi's, is written only on `init-agents --pi`.
+  <agent>:<id>` (a shortcut for the agent's resume), `entire stream attach
+  [--detach] [<agent>:<id>]` (follow an already-running session in this
+  checkout without launching the agent), `entire stream list [--live]`, `entire stream
+  agent-help`, `entire stream agent-guide`, `entire stream init-agents
+  [--pi]`). It installs no hooks; the one agent extension, Pi's, is written
+  only on `init-agents --pi`.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
@@ -37,7 +39,8 @@ streams.
   `internal/selfupdate` (temporary, for testers: a released build starts
   `entire plugin upgrade stream` in the background, at most hourly).
 - `internal/agentguide`: the guide for coding agents (check live sessions
-  before editing) and `init-agents`' writing of it: `.entire/stream-guide.md`
+  before editing, and run `entire stream attach --detach` when asked by the
+  user in chat) and `init-agents`' writing of it: `.entire/stream-guide.md`
   and its own block in the repo's `AGENTS.md` and `CLAUDE.md`, and with
   `--pi` a Pi extension (`.pi/extensions/entire-stream.ts`) that runs the
   check before Pi's edits, on the user's command only. It is entire stream's own, apart from brain's and
@@ -50,6 +53,7 @@ streams.
   `agentcontract`, `mise run test:agents`, nightly in CI), which check that
   the real agents still write their sessions where the agent packages look
   ([docs](docs/agent-contract-tests.md)). No live stream behaviour.
+- `plugins/claude-code`: optional Claude Code plugin module (installed from `.claude-plugin/marketplace.json`, or `claude --plugin-dir plugins/claude-code`) adding `/entire stream`, `/entire stream off`, and `/entire stream status` on top of `entire stream attach`. It does nothing until a command runs and writes nothing to Claude's settings; the streaming pipeline stays in Go.
 
 Follow [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and
