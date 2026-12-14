@@ -1510,8 +1510,7 @@ Together they tell whether the server is up to date (equal counts and
 `out of date`); the next run catches up, an open stream
 resumed and a closed one as a new stream that sends the whole transcript.
 When a listed session is `stopped`, or with `--unstreamed` any is listed,
-stderr gets, after a blank line, `Start
-streaming one: entire stream <SESSION> (quit it in its agent first)`
+stderr gets, after a blank line, `Start streaming one: entire stream attach <SESSION> (or entire stream <SESSION> to resume in this terminal)`
 (below): the table stays the only output. A
 session `running` can't be resumed (its run holds it), and whether the
 agent still has a `stopped` one open is not known (follow-up 115).

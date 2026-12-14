@@ -258,7 +258,8 @@ func TestList(t *testing.T) {
 
 // When projects/<folder>/.workspace-trusted records a workspacePath outside
 // this checkout (a folderName collision), the IDE fallback skips that folder
-// in both LocateAttach and List.
+// in both LocateAttach and List; when workspacePath is inside this checkout,
+// both LocateAttach and List include it.
 func TestWorkspaceTrustedCollision(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t)
@@ -276,5 +277,17 @@ func TestWorkspaceTrustedCollision(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Errorf("List with colliding .workspace-trusted = %+v, want empty", got)
+	}
+
+	// Matching workspacePath allows both LocateAttach and List.
+	if err := os.WriteFile(trusted, []byte(fmt.Sprintf(`{"workspacePath":%q}`, e.repo)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := LocateAttach(e.cfg, id1); err != nil || s.ID != id1 {
+		t.Errorf("LocateAttach with matching .workspace-trusted = %+v, %v; want %s", s, err, id1)
+	}
+	got, err = List(e.cfg)
+	if err != nil || len(got) != 1 || got[0].ID != id1 {
+		t.Errorf("List with matching .workspace-trusted = %+v, %v; want [%s]", got, err, id1)
 	}
 }
