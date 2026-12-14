@@ -229,3 +229,74 @@ test("entire_stream tool requires confirmation and works in-process", async (t) 
   const badMsg = await hooks.tool.entire_stream.execute({ action: "bogus" }, { sessionID: "ses_t1", ask: allowAsk });
   assert.match(badMsg, /Expected action/);
 });
+
+test("escalates to SIGKILL when attach child ignores SIGTERM", async (t) => {
+  const pidDir = mkdtempSync(path.join(tmpdir(), "oc-kill-"));
+  t.after(() => rmSync(pidDir, { recursive: true, force: true }));
+  const pidFile = path.join(pidDir, "pid");
+  const stubbornScript = `
+trap '' TERM
+echo $$ > "${pidFile}"
+echo "entire stream: live: session ses_k1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_k1/events (OpenCode)"
+while true; do sleep 1; done
+`;
+  const env = withFakeEntire(t, stubbornScript);
+  const hooks = await EntireStreamPlugin({ directory: env.dir }, { stopWaitMs: 80 });
+
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_k1", arguments: "stream" }, { parts: [] });
+  const pid = Number(readFileSync(pidFile, "utf8").trim());
+  assert.ok(pid > 0, "expected child PID to be recorded");
+
+  const offOut = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_k1", arguments: "stream off" }, offOut);
+  assert.match(offOut.parts[0].text, /Stopped streaming/);
+
+  // Child must be terminated after SIGKILL escalation.
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("stops all active streams on server.instance.disposed", async (t) => {
+  const env = withFakeEntire(t, LIVE_SCRIPT);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_d1", arguments: "stream" }, { parts: [] });
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_d2", arguments: "stream" }, { parts: [] });
+
+  await hooks.event({ event: { type: "server.instance.disposed" } });
+
+  const s1 = { parts: [] };
+  const s2 = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_d1", arguments: "stream status" }, s1);
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_d2", arguments: "stream status" }, s2);
+  assert.match(s1.parts[0].text, /Not streaming/);
+  assert.match(s2.parts[0].text, /Not streaming/);
+
+  await hooks.dispose();
+});
+
+test("waits for pending stop before starting again on the same session", async (t) => {
+  const slowExitScript = `
+trap 'sleep 0.08; exit 0' TERM
+echo "entire stream: live: session ses_r1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_r1/events (OpenCode)"
+while true; do sleep 0.02; done
+`;
+  const env = withFakeEntire(t, slowExitScript);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_r1", arguments: "stream" }, { parts: [] });
+
+  const offOut = { parts: [] };
+  const restartOut = { parts: [] };
+  const stopPromise = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_r1", arguments: "stream off" }, offOut);
+  const startPromise = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_r1", arguments: "stream" }, restartOut);
+  await Promise.all([stopPromise, startPromise]);
+
+  assert.match(offOut.parts[0].text, /Stopped streaming/);
+  assert.match(restartOut.parts[0].text, /Streaming to Entire/);
+
+  const statusOut = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_r1", arguments: "stream status" }, statusOut);
+  assert.match(statusOut.parts[0].text, /Streaming session ses_r1/);
+
+  await hooks.dispose();
+});

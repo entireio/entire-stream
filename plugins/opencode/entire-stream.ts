@@ -82,6 +82,7 @@ function formatAttachError(output: string, code: number | null): string {
 
 type PluginOptions = {
 	startTimeoutMs?: number;
+	stopWaitMs?: number;
 };
 
 const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: PluginOptions) => {
@@ -89,6 +90,10 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		typeof options?.startTimeoutMs === "number" && options.startTimeoutMs > 0
 			? options.startTimeoutMs
 			: START_TIMEOUT_MS;
+	const stopWaitMs =
+		typeof options?.stopWaitMs === "number" && options.stopWaitMs > 0
+			? options.stopWaitMs
+			: STOP_WAIT_MS;
 	const streams = new Map<string, StreamState>();
 	const stopping = new Map<string, Promise<void>>();
 
@@ -109,8 +114,10 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 			cur.child.exitCode !== null || cur.child.signalCode !== null
 				? Promise.resolve()
 				: new Promise<void>((resolve) => {
+						let killTimer: ReturnType<typeof setTimeout> | undefined;
 						const done = () => {
 							clearTimeout(t);
+							if (killTimer) clearTimeout(killTimer);
 							resolve();
 						};
 						const t = setTimeout(() => {
@@ -119,8 +126,8 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 							} catch {
 								// Child may have already exited.
 							}
-							done();
-						}, STOP_WAIT_MS);
+							killTimer = setTimeout(done, 1000);
+						}, stopWaitMs);
 						cur.child.once("close", done);
 						cur.child.once("error", done);
 					});

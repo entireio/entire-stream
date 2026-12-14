@@ -1424,11 +1424,15 @@ An optional OpenCode plugin (`plugins/opencode/entire-stream.ts`, copied to
 `~/.config/opencode/plugins/entire-stream.ts` or
 `.opencode/plugins/entire-stream.ts`) registers `/entire` with
 `/entire stream`, `/entire stream off`, and `/entire stream status` via
-`config` and `command.execute.before`. It spawns
+`config` and `command.execute.before`, plus a passive watch-only `entire_stream`
+tool (`start`, `stop`, `status`) for natural-language requests that calls
+`context.ask` (`permission: "entire_stream"`, `always: []`) and fails closed if
+confirmation is unavailable or rejected. It spawns
 `entire stream attach opencode:<id>` via `node:child_process` (`shell: false`),
 tracks streams per session ID, reports built-in secret redaction, shows a TUI
-toast when available, and stops child processes on `/entire stream off`,
-`session.deleted`, `server.instance.disposed`, and `dispose()`.
+toast when available, and stops child processes (`SIGTERM`, escalating to
+`SIGKILL`) on `/entire stream off`, `session.deleted`,
+`server.instance.disposed`, and `dispose()`.
 
 ### `entire stream list`
 

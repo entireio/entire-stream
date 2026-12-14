@@ -23,7 +23,9 @@ Inside an OpenCode session (after at least one message has been saved):
 - `/entire stream status` — show whether this session is streaming (and its web link when available)
 - `/entire stream off` — stop streaming (the session remains resumable)
 
-Streams are tracked per session ID and stopped automatically (`SIGTERM`) on `/entire stream off`, `session.deleted`, `server.instance.disposed`, and plugin `dispose()`.
+The plugin also registers a passive, watch-only `entire_stream` tool (`start`, `stop`, `status`) so you can ask OpenCode in natural language (e.g. "stream this session to Entire"). `start` and `stop` call `context.ask` (`permission: "entire_stream"`, `always: []`) for user confirmation and fail closed if `context.ask` is unavailable or rejected.
+
+Streams are tracked per session ID and stopped automatically (`SIGTERM`, escalating to `SIGKILL` after 2s) on `/entire stream off`, `session.deleted`, `server.instance.disposed`, and plugin `dispose()`.
 
 ## Tests
 
