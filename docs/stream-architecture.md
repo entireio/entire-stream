@@ -579,8 +579,9 @@ closed.
 ### Agent: `opencode`
 
 **Does:** finds an OpenCode session (1.x or 2.x), follows it as OpenCode's
-database changes, and says when it changed or ended. OpenCode's subagents
-(child sessions) aren't streamed.
+database changes, and says when it changed or ended. Its subagents (child
+sessions) stream as child sessions of the root, through the same follower:
+each a `<root>:agent:<child>` stream whose parent is its launcher's.
 
 **Interface:** the same shape as `droid`'s, with a context (each runs
 `opencode`). `DetectVersion(ctx, bin)` (`opencode --version`, as the CLI
@@ -674,28 +675,42 @@ the root as given and resolved, and the working folder the session's
 folder, resolved, as OpenCode records it, so a launch and a resume give
 the same events. A tool part has no input while pending, so a call is
 noted once it runs and counted once it completed, from the next export.
-Shell commands are no edits.
+Shell commands are no edits. Subagents (`subagents.go`): the sessions
+the session's and its subagents' `task` calls name (`state.metadata.sessionId`
+of the normalized snapshots, any status), each followed once its export
+names its launcher as `info.parentID`, logged the same way in
+`.entire/tmp/opencode/<root>.subagents/` with its launcher's stream ID in
+`<child>.parent` (written once, before the log, so a resume starts it with
+the same `session.open`), and exported on the database's changes only while
+active (a call naming it running, work not done in its own export, or 10 s
+after a change; the first two for at most 5 minutes without a change), then
+once more, and every one once more on the end's look, within the final
+flush's time; at most 256 a session. The stream format's tag, `opencode/2`:
+a stream recorded before subagents (no `subagent.spawned`) starts again
+once.
 
-**Promises:** only the given session is exported (before it is known, only
-the session list is read). `Follow` keeps time and watches the database
-through two small interfaces (`clock`, `watcher`; the real ones are
-`time` and `trigger.FileWatch`), so tests step its timing by hand. Its log is trusted as the session's own: the
-command (`internal/stream/opencode`, which runs git through
-`agentrun.Tracked`) refuses `run` and `list` when git tracks a
-file in `LogFolder` (`.entire/tmp/opencode`, matched in any letter case with
-git's `:(icase)`, since a case-insensitive file system opens a variant as
-the same folder), before `opencode` runs, since
-a committed log could plant content as a resumed session's; untracked
-files there come from the user's own processes (a clone, checkout or pull
-writes only tracked files). The other agents trust nothing of the
-checkout: Claude, Pi, Droid and Cursor read the agent's own store, and
-Codex's log is written again from the rollout files whenever it is used. Nothing unredacted is written to disk but
-`opencode`'s own output, to the output file it reads, in the checkout's
-`.entire/tmp/opencode/` (unlinked at once; on a Windows file system that
-refuses that, a run killed meanwhile leaves it until the next run in the
-checkout). It never
-writes to OpenCode's files or settings, runs no git and has no HTTP. A
-session is ended only when `end` is closed, after a last export.
+**Promises:** only the given session and its subagents (those its and
+their exports name, and those an earlier run followed, from the child
+folder) are exported (before it is known, only the session list is read).
+`Follow` keeps time and watches the database through two small interfaces
+(`clock`, `watcher`; the real ones are `time` and `trigger.FileWatch`), so
+tests step its timing by hand. Its log is trusted as the session's own:
+the command (`internal/stream/opencode`, which runs git through
+`agentrun.Tracked`) refuses `run` and `list` when git tracks a file in
+`LogFolder` (`.entire/tmp/opencode`, matched in any letter case with git's
+`:(icase)`, since a case-insensitive file system opens a variant as the
+same folder), before `opencode` runs, since a committed log could plant
+content as a resumed session's; untracked files there come from the user's
+own processes (a clone, checkout or pull writes only tracked files). The
+other agents trust nothing of the checkout: Claude, Pi, Droid and Cursor
+read the agent's own store, and Codex's log is written again from the
+rollout files whenever it is used. Nothing unredacted is written to disk
+but `opencode`'s own output, to the output file it reads, in the
+checkout's `.entire/tmp/opencode/` (unlinked at once; on a Windows file
+system that refuses that, a run killed meanwhile leaves it until the next
+run in the checkout). It never writes to OpenCode's files or settings,
+runs no git and has no HTTP. A session is ended only when `end` is closed,
+after a last export.
 
 ### Credentials and routing: `entireapi`
 

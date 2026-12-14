@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/entireio/cli/redact"
@@ -45,6 +46,27 @@ func logPath(cfg Config, id string) string {
 	return filepath.Join(append(append([]string{cfg.Repo}, logDir...), logName(id))...)
 }
 
+// place is where a session's log is: the log folder for a root session
+// (root ""), or root's folder of subagent logs in it (childFolder) for a
+// subagent.
+type place struct {
+	root string // the root session of a subagent; "" for a root session
+	id   string // the session
+}
+
+// childFolder is root session root's folder of subagent logs, in the log
+// folder: a folder, so List (the log folder's files) never lists a
+// subagent.
+func childFolder(root string) string { return root + ".subagents" }
+
+// parentName is, next to subagent id's log, the stream ID of the session
+// that launched it, written once before its log: what a later run starts
+// it with (its session.open must not change).
+func parentName(id string) string { return id + ".parent" }
+
+// maxParent bounds a .parent file read back (one stream ID).
+const maxParent = 1 << 10
+
 // dropKey is the one key of a drop line, {"entireStreamDrop":"<message id>"}:
 // the message left the session (a revert, a compaction). Not a message, so
 // the CLI adapter would ignore it; the package's adapter turns it into Drop.
@@ -53,14 +75,19 @@ const dropKey = "entireStreamDrop"
 // maxLogLine bounds a log line read back (one message's snapshot).
 const maxLogLine = 256 << 20
 
-// openLogDir opens the folder of the session logs, creating each of its
-// folders (0700) if missing and refusing any that is a symbolic link.
-func openLogDir(repo string) (*os.Root, error) {
+// openLogDir opens the folder of the session logs, or (sub not "") its
+// subfolder sub, creating each folder (0700) if missing and refusing any
+// that is a symbolic link.
+func openLogDir(repo, sub string) (*os.Root, error) {
+	names := logDir
+	if sub != "" {
+		names = append(slices.Clone(logDir), sub)
+	}
 	dir, err := os.OpenRoot(repo)
 	if err != nil {
 		return nil, fmt.Errorf("open the checkout: %w", err)
 	}
-	for _, name := range logDir {
+	for _, name := range names {
 		if err := dir.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			_ = dir.Close()
 			return nil, fmt.Errorf("create %s: %w", name, err)
@@ -75,14 +102,30 @@ func openLogDir(repo string) (*os.Root, error) {
 	return dir, nil
 }
 
-// readLogDir lists the folder of the session logs, read only, never
-// through a symbolic link; none when it (or a folder above it) is missing.
-func readLogDir(repo string) ([]fs.DirEntry, error) {
+// folderOf is the subfolder of p's log: its root's child folder, or none.
+func (p place) folderOf() string {
+	if p.root == "" {
+		return ""
+	}
+	return childFolder(p.root)
+}
+
+// readLogDir lists the folder of the session logs (readFolder).
+func readLogDir(repo string) ([]fs.DirEntry, error) { return readFolder(repo, "") }
+
+// readFolder lists the folder of the session logs, or (sub not "") its
+// subfolder sub, read only, never through a symbolic link; none when it
+// (or a folder above it) is missing.
+func readFolder(repo, sub string) ([]fs.DirEntry, error) {
+	names := logDir
+	if sub != "" {
+		names = append(slices.Clone(logDir), sub)
+	}
 	dir, err := os.OpenRoot(repo)
 	if err != nil {
 		return nil, fmt.Errorf("open the checkout: %w", err)
 	}
-	for _, name := range logDir {
+	for _, name := range names {
 		child, err := localfs.Child(dir, name)
 		_ = dir.Close()
 		if errors.Is(err, fs.ErrNotExist) {
@@ -124,15 +167,15 @@ type sessionLog struct {
 	marked  bool   // failed is there
 }
 
-// createLog creates session id's log if it is missing (empty), so the
-// stream can open it before anything is written.
-func createLog(repo, id string) error {
-	dir, err := openLogDir(repo)
+// createLog creates p's log if it is missing (empty), so the stream can
+// open it before anything is written.
+func createLog(repo string, p place) error {
+	dir, err := openLogDir(repo, p.folderOf())
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	f, err := localfs.OpenAppend(dir, logName(id))
+	f, err := localfs.OpenAppend(dir, logName(p.id))
 	if err != nil {
 		return fmt.Errorf("the session log: %w", err)
 	}
@@ -142,15 +185,15 @@ func createLog(repo, id string) error {
 	return nil
 }
 
-// openLog opens session id's log for appending, reading what it holds
-// already: the last snapshot of each message, so a message unchanged since
-// is not written again, and which were dropped.
-func openLog(repo, id string) (*sessionLog, error) {
-	dir, err := openLogDir(repo)
+// openLog opens p's log for appending, reading what it holds already: the
+// last snapshot of each message, so a message unchanged since is not
+// written again, and which were dropped.
+func openLog(repo string, p place) (*sessionLog, error) {
+	dir, err := openLogDir(repo, p.folderOf())
 	if err != nil {
 		return nil, err
 	}
-	l := &sessionLog{dir: dir, name: logName(id), written: map[string][sha256.Size]byte{}, ordered: map[string]bool{}, failed: failedName(id)}
+	l := &sessionLog{dir: dir, name: logName(p.id), written: map[string][sha256.Size]byte{}, ordered: map[string]bool{}, failed: failedName(p.id)}
 	_, err = dir.Lstat(l.failed)
 	l.marked = err == nil // an earlier run's last export failed
 	if err := l.load(); err != nil {
@@ -236,17 +279,25 @@ func (l *sessionLog) note(id string, digest [sha256.Size]byte) {
 	l.written[id] = digest
 }
 
-// update appends export's messages that changed since they were last
-// written (new ones in the export's order, which is the session's), each
-// redacted with the CLI's checkpoint redaction before it is written, then
-// a drop line for each message written before that the export no longer
-// has. It writes nothing when nothing changed. An export it can't read
-// changes nothing.
+// update is updateLines of export's normalized snapshots
+// (transcript.OpenCodeSnapshotLines), for the tests (the follower parses
+// an export once and calls updateLines). An export it can't read changes
+// nothing.
 func (l *sessionLog) update(exported []byte) (changed, drops int, err error) {
 	lines, err := transcript.OpenCodeSnapshotLines(exported)
 	if err != nil {
 		return 0, 0, fmt.Errorf("read the export: %w", err)
 	}
+	return l.updateLines(lines)
+}
+
+// updateLines appends the messages of lines (an export's normalized
+// snapshots) that changed since they were last written (new ones in the
+// export's order, which is the session's), each redacted with the CLI's
+// checkpoint redaction before it is written, then a drop line for each
+// message written before that lines no longer has. It writes nothing when
+// nothing changed.
+func (l *sessionLog) updateLines(lines [][]byte) (changed, drops int, err error) {
 	var buf bytes.Buffer
 	if l.newline {
 		buf.WriteByte('\n')
@@ -318,18 +369,70 @@ func (l *sessionLog) update(exported []byte) (changed, drops int, err error) {
 	return len(news), len(gone), nil
 }
 
-// openLogRead opens session id's log read-only, for the stream.
-func openLogRead(repo, id string) (*os.File, error) {
-	dir, err := openLogDir(repo)
+// openLogRead opens p's log read-only, for the stream.
+func openLogRead(repo string, p place) (*os.File, error) {
+	dir, err := openLogDir(repo, p.folderOf())
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	f, err := localfs.OpenRead(dir, logName(id))
+	f, err := localfs.OpenRead(dir, logName(p.id))
 	if err != nil {
 		return nil, fmt.Errorf("the session log: %w", err)
 	}
 	return f, nil
+}
+
+// writeParent writes, once, the stream ID of the session that launched
+// subagent p (p.root set): atomically, so a later run reads all of it or
+// none. One already there is left as it is.
+func writeParent(repo string, p place, parent string) error {
+	dir, err := openLogDir(repo, p.folderOf())
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if _, err := dir.Lstat(parentName(p.id)); err == nil {
+		return nil
+	}
+	if err := localfs.WriteAtomic(dir, parentName(p.id), []byte(parent), 0o600); err != nil {
+		return fmt.Errorf("the subagent's parent: %w", err)
+	}
+	return nil
+}
+
+// readParent is the stream ID writeParent wrote for subagent p. It opens
+// the folder as openLogDir does, so it creates a missing child folder
+// (empty): only seed calls it, on names listChildren found there.
+func readParent(repo string, p place) (string, error) {
+	dir, err := openLogDir(repo, p.folderOf())
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	b, err := localfs.Read(dir, parentName(p.id), maxParent)
+	if err != nil {
+		return "", fmt.Errorf("the subagent's parent: %w", err)
+	}
+	return string(b), nil
+}
+
+// listChildren is the subagents of root an earlier run followed: those
+// with a valid ID and a .parent in root's child folder (a log or not: a run can write it
+// and stop before the log), sorted. None when the folder is missing.
+func listChildren(repo, root string) ([]string, error) {
+	entries, err := readFolder(repo, childFolder(root))
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range entries {
+		if id, ok := strings.CutSuffix(e.Name(), parentName("")); ok && ValidID(id) && e.Type().IsRegular() {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
 
 // markFailed marks, or unmarks, that the session's last export failed;
