@@ -1,0 +1,81 @@
+is any trail created?
+
+---
+
+can you test that it really works? real usage
+
+---
+
+can we add  to the trail description same pr description?
+
+---
+
+I don't really understand the title -> agentrun: a follow's panic stops streaming, not entire stream
+
+---
+
+3
+
+---
+
+31
+
+---
+
+1
+
+---
+
+but, the panic recover does just logs?
+
+---
+
+and What it does changes?
+
+---
+
+can we add that into the trail as a comment?
+
+---
+
+add it youself
+
+---
+
+can you update the trail description and include it?
+
+---
+
+yes
+
+---
+
+remember which scenarios have to happen so we end up having this orphan process issue.
+
+---
+
+so, we decide to be reactive instead of defensive. LEt the issue raise add a minitigation plan which means, panic recover and log it
+
+---
+
+dont do that. was that comment right? based on what we have done
+
+---
+
+can you say the same with waaaaay lest slop?
+
+---
+
+there is one finding, what is it about?
+
+---
+
+there is one finding from the entire trail
+
+---
+
+do 1 and 3
+
+---
+
+y
