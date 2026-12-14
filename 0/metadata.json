@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.13.8-nightly.202612110619.1cbf12a83",
+  "checkpoint_id": "01M9TZCQ0EKSM3Z780D36ZNFX7",
+  "session_id": "01a257bf-d859-7f23-b191-76dc2ebf0dc4",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-14T19:10:10.092405Z",
+  "branch": "stream-mac-apps",
+  "checkpoints_count": 3,
+  "save_step_count": 50,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/specs/claude-stream.md",
+    "docs/superpowers/specs/2026-12-08-mac-desktop-streaming-design.md",
+    "internal/claude/window.go",
+    "internal/claude/window_test.go",
+    "internal/stream/claude/own.go",
+    "internal/stream/claude/own_unix_test.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "aaced5d002c6",
+  "checkpoint_transcript_start": 5197,
+  "transcript_lines_at_start": 5197,
+  "compact_transcript_start": 1003,
+  "token_usage": {
+    "input_tokens": 197270,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4494208,
+    "output_tokens": 2399,
+    "api_call_count": 25
+  },
+  "session_token_usage": {
+    "input_tokens": 1171131,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 96621440,
+    "output_tokens": 128774,
+    "api_call_count": 773
+  },
+  "redaction": {
+    "replacements": 1667,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 28,
+      "credentialed_uri": 1,
+      "entropy": 1825,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 56
+  }
+}
