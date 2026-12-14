@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"time"
 )
@@ -60,6 +61,8 @@ type LaunchConfig struct {
 // or of that first one, is the same press doubled, and is ignored. A
 // SIGTERM or SIGHUP stops the streams at once, leaving them open: whoever
 // sent it (`entire` forwards one) kills this process a few seconds later.
+// A panic in c.follow stops the streams, not this process (follow): the
+// agent runs on, unobserved, and this process waits for it as usual.
 func Launch(ctx context.Context, c LaunchConfig) error {
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.Bin, c.Args...) //nolint:gosec // the user's agent and arguments
 	if err := prepareAgent(cmd); err != nil {
@@ -69,7 +72,7 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	defer cancel()
 	end := make(chan struct{})
 	observed := make(chan error, 1)
-	go func() { observed <- c.Follow(ctx, end) }()
+	go func() { observed <- follow(ctx, end, c) }()
 	// abandon stops following and waits for it, for a return before the
 	// agent ran: the caller closes the client and writes the summary next.
 	abandon := func(err error) error {
@@ -158,6 +161,22 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 		}
 	}
 	return exitCode(c.Program, waitErr)
+}
+
+// follow is c.Follow with a panic in it turned into its error, the stack
+// written to the session's log: the agent, this process's child, then runs
+// on unobserved until it exits, as after any error that stops the follow,
+// rather than outliving a crashed entire stream without its parent. A panic
+// in a goroutine c.Follow started still ends this process; its stack goes
+// to the log too (Status sets the crash output).
+func follow(ctx context.Context, end <-chan struct{}, c LaunchConfig) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.Status.Printf("panic while following the %s session: %v\n%s", c.Program, r, debug.Stack())
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return c.Follow(ctx, end)
 }
 
 // InterruptGrace is how long after the agent exits a Ctrl-C is taken for
