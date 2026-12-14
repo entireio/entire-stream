@@ -132,11 +132,20 @@ export default function (pi: ExtensionAPI) {
 			cur.child.exitCode !== null || cur.child.signalCode !== null
 				? Promise.resolve()
 				: new Promise<void>((resolve) => {
+						let killTimer: ReturnType<typeof setTimeout> | undefined;
 						const done = () => {
 							clearTimeout(t);
+							if (killTimer) clearTimeout(killTimer);
 							resolve();
 						};
-						const t = setTimeout(done, STOP_WAIT_MS);
+						const t = setTimeout(() => {
+							try {
+								cur.child.kill("SIGKILL");
+							} catch {
+								// Child may have already exited.
+							}
+							killTimer = setTimeout(done, 1000);
+						}, STOP_WAIT_MS);
 						cur.child.once("close", done);
 						cur.child.once("error", done);
 					});
