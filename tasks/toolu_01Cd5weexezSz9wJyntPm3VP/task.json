@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Cd5weexezSz9wJyntPm3VP",
+  "agent_id": "ae1435e11578dd150",
+  "subagent_type": "general-purpose",
+  "task_description": "Review teammate presence spec",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 132022,
+    "cache_read_tokens": 3362504,
+    "output_tokens": 15543,
+    "api_call_count": 33
+  },
+  "started_at": "2026-12-08T13:51:00.046552-08:00",
+  "completed_at": "2026-12-08T13:52:58.444854-08:00"
+}

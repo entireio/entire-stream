@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0161oZUk7iXtJfATYZtWS5cW",
+  "agent_id": "a861b9b0cc57e3f29",
+  "subagent_type": "Explore",
+  "task_description": "Gather CLI facts for presence spec",
+  "token_usage": {
+    "input_tokens": 76,
+    "cache_creation_tokens": 119540,
+    "cache_read_tokens": 3351312,
+    "output_tokens": 13222,
+    "api_call_count": 38
+  },
+  "started_at": "2026-12-08T13:46:35.11065-08:00",
+  "completed_at": "2026-12-08T13:48:41.759962-08:00"
+}
