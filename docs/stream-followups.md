@@ -1067,6 +1067,48 @@ Missing features, gaps for less common options, and robustness.
     lets a user do this (tests never run real OpenCode). Where: `opencode`
     (`follow.go`, `look` and `due`; `cli.go`'s session list).
 
+- **170. A viewer "load earlier" for windowed sessions.** _(Protocol and
+    content)_ What: let the live viewer page in history a windowed stream
+    left out (a windowed snapshot with older messages loaded on demand,
+    from the stored stream or the checkpoint), instead of the notice
+    alone. Why: a session over the live size limit streams only its latest
+    16 MiB (`sessionsource/window.go`); its earlier history is shown only
+    once the checkpoint is written, and a viewer can't scroll back to it
+    live. It is also the real memory fix on the server: a hub folds every
+    message of a stream in memory and sends all of them to each viewer.
+    Where: entire-api (the snapshot and the hub's fold) and the viewer;
+    here only if the protocol needs a marker beyond the notice message.
+
+- **171. Collapse big tool outputs before sending.** _(Protocol and
+    content)_ What: send less per message: a large tool output (a long
+    command's stdout, a file read whole) as its start and end with a
+    marker, below today's 256 KiB string cap, perhaps with the full output
+    left to the checkpoint. Why: big tool outputs are most of a large
+    session's bytes, so they bring a session to the 32 MiB cap, and its
+    window, sooner, and every viewer downloads them. Where: `sessionsource`
+    (`caps.go`, a format bump), agreed with the CLI so live and stored
+    don't differ more than they do (see 3).
+
+- **172. What the window leaves undone.** _(Protocol and content)_ What:
+    (a) the window's choice reads the transcript from line 1 once more at
+    each new stream (an attach, a resume past a format change, a restart),
+    so a new stream costs two full reads; keep the per-line sizes from the
+    stream's own read instead, or skip the scan when the transcript is
+    clearly within the budget. (b) A record for a message before the
+    window whose kept records were forgotten (over 8 MiB kept, `maxKept`)
+    is not sent, so that message stays out even though it changed;
+    `subagent.spawned` and `files.edited` events of lines before the window
+    are not sent again, so a subagent launched before the window has no
+    card in it (its own stream is unaffected) and the session's earlier
+    edits are not in the live edit list. (c) When the server refuses a
+    session whose bodies the client counts within the budget (a
+    `session_too_large` the window doesn't explain: another count, other
+    limits such as messages or events), the halvings are the only answer;
+    read the server's limit and counts from its refusal if it gives them.
+    Why: each is rare or cheap today, and the server's compaction (the
+    design's part 1, in entire-api) makes the window a fallback. Where:
+    `sessionsource` (`window.go`), `livestream` (`stream.go`'s 413 case).
+
 ## Low
 
 Edge cases, checks and tidying.
@@ -1445,11 +1487,15 @@ Edge cases, checks and tidying.
     session, and send less of a message that grows if it counts every
     copy. Why: a message that changes is sent again whole each time (at
     most once a second while it streams), so a long reply, or a subagent
-    that works long, may reach the cap, past which its stream stops, well
-    before its transcript is that large (each subagent is a stream of its
-    own, with its own cap). Where: entire-api's ingest count, else
-    `opencode` (the log's lines: a growing message's parts apart); see 3
-    and 102.
+    that works long, may reach the cap well before its transcript is that
+    large (each subagent is a stream of its own, with its own cap). Past
+    it the stream no longer stops: it starts again with a window of its
+    latest 16 MiB (`sessionsource/7`), but a session that keeps growing
+    that way windows again and again, each time leaving its earlier
+    history out of the live view. Where: entire-api's ingest count (its
+    compaction, which counts a replaced message once), else `opencode`
+    (the log's lines: a growing message's parts apart); see 3, 102 and
+    172.
 
 - **118. The agent outlives a killed `entire stream`.** _(Client robustness)_
     What: end the agent's process tree when `entire stream` dies with the

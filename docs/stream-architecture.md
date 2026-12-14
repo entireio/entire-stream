@@ -90,7 +90,8 @@ when another observer streams it), `Client.Open(ctx, sessionID, Source)`,
 `Client.Close()`, `Stream.Flush(ctx)` (once the stream ended, why),
 `Stream.Stop()`, `Stream.Done()`; the read beside the ingest,
 `Client.LiveSessions(ctx, touching)` (a refusal is a `*ReadError`). It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
-an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
+an error matching `ErrSourceChanged` starts a new stream; a `Windower`
+also `Window` and `SetWindow`, for a session too large to stream whole) and `Credentials`
 (`Token`, `Target`, `RefreshToken`, `RefreshTarget`).
 
 **Hides:**
@@ -100,14 +101,18 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 - Every server response: acks, retries with jittered backoff (and a 429's or
   503's `Retry-After`), token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
-  terminal refusals.
+  terminal refusals. A `413 session_too_large` for a `Windower` source
+  starts a new stream with a window (`Config.WindowBudget`, 16 MiB, halved
+  up to three times while a window itself is refused) instead of
+  stopping, and every new stream of one starts windowed.
 - The read's HTTP: the same credentials, refresh on 401 and `wrong_cell`
   (once each), no redirect, bounded answers.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
   per session, never used through a symbolic link; an ack alone written at
   most every 15 s or once 16 MiB of acked events wait, a resume resending what the server then drops), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
-  earlier run's `session.close` whose ack was lost).
+  earlier run's `session.close` whose ack was lost); a windowed stream's
+  start is saved with it and given back to the source on resume.
 
 **Promises:** the server ends up with the source's events exactly once, in
 order, or the stream stops with a visible reason.
@@ -169,6 +174,14 @@ opens the stream itself, so agent layers never see the protocol.
   other events when its records' per-call usage (`usage.model`, which the
   CLI's adapters set) names a model other than the last one sent
   (`sessionsource/4`).
+- The window (`sessionsource/7`, `window.go`): a new stream of a history
+  over the budget carries only the latest lines that fit, from a turn's
+  start, else a message's, after a notice message (`entire-stream:window`)
+  and the model named before; the lines before it give no events but are
+  read as always, and their messages' records are kept (bounded) so that a
+  later record for one sends it again whole first: the server refuses a
+  record for a message the stream didn't create. Generic over every
+  adapter's records; reported once through `Options.Report`.
 - `files.edited` after a line's other events (`sessionsource/6`): edit
   `tool_use` blocks noted by ID with their record's time (bounded), counted
   once on a `success` result, paths placed only through spelling-invariant
