@@ -16,6 +16,12 @@ import (
 // parseRef reads an <agent>:<id> session reference: claude:<id>, pi:<id>,
 // droid:<id>, cursor:<id>, codex:<id> or opencode:<id>.
 func parseRef(ref string) (agent, id string, err error) {
+	return parseRefFor(ref, "entire stream")
+}
+
+// parseRefFor parses ref and uses cmdPrefix in the subagent hint (e.g.
+// "entire stream" for resume, "entire stream attach" for attach).
+func parseRefFor(ref, cmdPrefix string) (agent, id string, err error) {
 	agent, id, ok := strings.Cut(ref, ":")
 	_, known := resumeArgs[agent]
 	rest := ref // a bare <root>:agent:<id>
@@ -32,15 +38,15 @@ func parseRef(ref string) (agent, id string, err error) {
 			}
 			return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", use)
 		}
-		use := "entire stream " + agent + ":" + root
+		use := cmdPrefix + " " + agent + ":" + root
 		if !known { // by the ID's shape: OpenCode's; a UUID, Claude's or Codex's; else Claude's
 			switch {
 			case opencode.IsSessionID(root):
-				use = "entire stream " + opencode.Name + ":" + root
+				use = cmdPrefix + " " + opencode.Name + ":" + root
 			case codex.IsSessionID(root):
-				use = "entire stream " + claude.Name + ":" + root + " or entire stream " + codex.Name + ":" + root
+				use = cmdPrefix + " " + claude.Name + ":" + root + " or " + cmdPrefix + " " + codex.Name + ":" + root
 			default:
-				use = "entire stream " + claude.Name + ":" + root
+				use = cmdPrefix + " " + claude.Name + ":" + root
 			}
 		}
 		return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: %s", ref, use)
