@@ -263,8 +263,9 @@ decision): `--cwd`, `--claude`, `--claude-config-dir`, `--api`, `--repo-id`,
 root, `claude` and `entire` come from `PATH` (tests put fakes first on it),
 Claude's home from `CLAUDE_CONFIG_DIR`, and the local-development target from
 `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`. `list` has no flags (it would not
-use `--context`). The live link is the API's event stream URL; a viewer deep
-link stays a follow-up.
+use `--context`). The live link is the session's web app page
+(`<web>/<forge>/<owner>/<repo>/live/<id>`, using `ENTIRE_WEB_BASE_URL` or the
+API host's site) when known, else the API's event stream URL.
 
 ### Phase C: docs and end to end
 

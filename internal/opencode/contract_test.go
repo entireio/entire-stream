@@ -8,14 +8,23 @@ package opencode
 // the new session (Expect, then Follow), and what Locate, Latest (what
 // --continue resumes), List, `session list` and the export say of it.
 //
-// It needs no login and calls no model: OpenCode runs in a temporary home
-// (HOME and the XDG folders), with every provider but one disabled, a
-// provider of the test's own whose server answers every request 401, and
-// with the API key variables removed. OpenCode 2 runs --standalone, so it
-// never starts or uses a background service.
+// TestContractSubagent checks, with a scripted model that makes the root
+// call OpenCode's task tool once, what the follower's subagent discovery
+// relies on: the running call names its subagent, and the subagent's
+// export names the root as its parent.
+//
+// It needs no login and calls no real model: OpenCode runs in a temporary
+// home (HOME and the XDG folders), with every provider but one disabled, a
+// provider of the test's own (whose server answers every request 401, or,
+// for TestContractSubagent, with scripted answers), and with the API key
+// variables removed. OpenCode 2 runs --standalone, so it never starts or
+// uses a background service.
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -180,7 +189,7 @@ func (r contractRun) check(t *testing.T, c agentcontract.Checkout, db string) {
 	if n := userMessages(t, out); n != 1 {
 		t.Errorf("%s: export %s has %d user messages with the prompt, want 1", version, id, n)
 	}
-	f, err := openLogRead(c.Repo, id)
+	f, err := openLogRead(c.Repo, place{id: id})
 	if err != nil {
 		t.Fatalf("%s: %v", version, err)
 	}
@@ -235,7 +244,7 @@ func isolate(t *testing.T, home, modelServer string) string {
 	if modelServer != "" {
 		conf := `{"autoupdate": false, "share": "disabled", "enabled_providers": ["contract"], "model": "contract/none", "small_model": "contract/none",
   "provider": {"contract": {"npm": "@ai-sdk/openai-compatible", "name": "contract test",
-    "options": {"baseURL": "` + modelServer + `/v1", "apiKey": "none"}, "models": {"none": {"name": "none"}}}}}`
+    "options": {"baseURL": "` + modelServer + `/v1", "apiKey": "none"}, "models": {"none": {"name": "none", "tool_call": true}}}}}`
 		if err := os.WriteFile(filepath.Join(dir(filepath.Join("config", "opencode")), "opencode.json"), []byte(conf), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -263,6 +272,98 @@ func noModel(t *testing.T) *modelServer {
 	}))
 	t.Cleanup(m.Close)
 	return m
+}
+
+// subagentMarker is the prompt the scripted task call gives its subagent:
+// a request with it in a user message, and no tool result yet, is the
+// subagent's first turn.
+const subagentMarker = "SUBAGENT-PROMPT-7f3"
+
+// taskModel is a provider that makes OpenCode run one subagent.
+//   - The root's first turn (task or subagent among its tools, no tool
+//     result yet) gets one call of that tool.
+//   - The subagent's first turn runs onHeld (once) before it is answered,
+//     while the root's call is running.
+//   - Every other request (later turns, titles) is answered with text.
+//
+// It answers in the chat completions stream format.
+type taskModel struct {
+	*httptest.Server
+
+	onHeld  func()
+	once    sync.Once
+	offered atomic.Bool // a request offered the task or subagent tool
+}
+
+func newTaskModel(t *testing.T, onHeld func()) *taskModel {
+	t.Helper()
+	m := &taskModel{onHeld: onHeld}
+	m.Server = httptest.NewServer(http.HandlerFunc(m.serve))
+	t.Cleanup(m.Close)
+	return m
+}
+
+// chatRequest is what taskModel reads of a chat completions request.
+type chatRequest struct {
+	Messages []struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"` // a string or parts: searched as text
+	} `json:"messages"`
+	Tools []struct {
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	} `json:"tools"`
+}
+
+func (m *taskModel) serve(w http.ResponseWriter, r *http.Request) {
+	var req chatRequest
+	_ = json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&req) //nolint:errcheck // a request not read is answered with text
+	tools, user, answered := map[string]bool{}, "", false
+	for _, tl := range req.Tools {
+		tools[tl.Function.Name] = true
+	}
+	if tools["task"] || tools["subagent"] {
+		m.offered.Store(true)
+	}
+	for _, msg := range req.Messages {
+		switch msg.Role {
+		case "user":
+			user += string(msg.Content)
+		case "tool":
+			answered = true
+		}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	switch {
+	case !answered && strings.Contains(user, subagentMarker):
+		m.once.Do(m.onHeld)
+		writeSSE(w, `{"role":"assistant","content":"subagent done"}`, "stop")
+	case !answered && (tools["task"] || tools["subagent"]):
+		name, kind := "task", "subagent_type" // OpenCode 1
+		if !tools["task"] {
+			name, kind = "subagent", "agent" // OpenCode 2
+		}
+		args, _ := json.Marshal(map[string]string{kind: "general", "description": "contract child", "prompt": subagentMarker}) //nolint:errcheck,errchkjson // strings
+		fn := map[string]string{"name": name, "arguments": string(args)}
+		calls := []map[string]any{{"index": 0, "id": "call_1", "type": "function", "function": fn}}
+		delta, _ := json.Marshal(map[string]any{"role": "assistant", "tool_calls": calls}) //nolint:errcheck,errchkjson // plain values
+		writeSSE(w, string(delta), "tool_calls")
+	default:
+		writeSSE(w, `{"role":"assistant","content":"done"}`, "stop")
+	}
+}
+
+// writeSSE writes a completion stream: one delta, its finish, [DONE].
+func writeSSE(w io.Writer, delta, finish string) {
+	for _, data := range []string{
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"none","choices":[{"index":0,"delta":` + delta + `}]}`,
+		`{"id":"c1","object":"chat.completion.chunk","created":1,"model":"none","choices":[{"index":0,"delta":{},"finish_reason":"` + finish + `"}],` +
+			`"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+		`[DONE]`,
+	} {
+		_, _ = io.WriteString(w, "data: "+data+"\n\n") //nolint:errcheck // a client gone is no matter
+	}
 }
 
 // inside fails the test unless path is inside folder.
@@ -325,4 +426,162 @@ func (r *reportLog) String() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return strings.Join(r.lines, "\n")
+}
+
+// A task call names its subagent while it runs, and the subagent's export
+// names the root as its parent; once done, the CLI's adapter links the
+// call to it. OpenCode 2 runs a subagent in the background: its call is
+// done at once, and the subagent's own export stays unfinished while it
+// runs, which keeps the follower exporting it. That is what the follower's discovery relies on, in the
+// installed OpenCode's version.
+func TestContractSubagent(t *testing.T) {
+	tctx := t.Context() // cancelled before the cleanups restore the environment
+	// held is what onHeld found while the subagent ran: sent once, from the
+	// model's handler; received after the run (the channel orders it).
+	type found struct {
+		root, parent string
+		calls        []launch
+		unfinished   bool // the subagent's own export
+		err          error
+	}
+	held := make(chan found, 1)
+	var cfg Config // set before the run, read by onHeld during it
+	var cfgMu sync.Mutex
+	model := newTaskModel(t, func() {
+		cfgMu.Lock()
+		cfg := cfg
+		cfgMu.Unlock()
+		ctx, cancel := context.WithTimeout(tctx, time.Minute)
+		defer cancel()
+		var f found
+		f.root, f.calls, f.err = rootLaunches(ctx, cfg)
+		if f.err == nil && len(f.calls) == 1 {
+			var data []byte
+			if data, f.err = export(ctx, cfg, f.calls[0].child); f.err == nil {
+				var lines [][]byte
+				if f.parent, f.err = exportParent(data); f.err == nil {
+					if lines, f.err = transcript.OpenCodeSnapshotLines(data); f.err == nil {
+						f.unfinished = unfinished(lines)
+					}
+				}
+			}
+		}
+		held <- f
+	})
+	// Isolated before anything runs opencode, Require's --version too.
+	dataHome := isolate(t, agentcontract.Home(t), model.URL)
+	version := agentcontract.Require(t, "opencode")
+	bin, err := exec.LookPath("opencode")
+	if err == nil {
+		bin, err = filepath.Abs(bin)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := agentcontract.Checkouts(t)[0]
+	ctx := t.Context()
+	// As contractRun.check (and the stream command) builds it.
+	runCfg := Config{Repo: c.Repo, Bin: bin, Version: DetectVersion(ctx, bin), DataDir: filepath.Join(dataHome, "opencode"), Report: (&reportLog{}).add, FinalFlush: time.Second}
+	if runCfg.Version.Guessed {
+		t.Fatalf("%s: DetectVersion could not read the version", version)
+	}
+	if runCfg.Database, err = FindDatabase(ctx, runCfg); err != nil {
+		t.Fatalf("%s: FindDatabase: %v", version, err)
+	}
+	inside(t, version, "FindDatabase", runCfg.Database, dataHome)
+	t.Logf("%s (V1 %v)", version, runCfg.Version.V1)
+	cfgMu.Lock()
+	cfg = runCfg
+	cfgMu.Unlock()
+
+	args := []string{"run", "start"}
+	if !runCfg.Version.V1 {
+		args = []string{"run", "--standalone", "start"}
+	}
+	agentcontract.Run(t, c, os.Environ(), "opencode", args...)
+	var mid found
+	select {
+	case mid = <-held:
+	default:
+		if !model.offered.Load() {
+			t.Skipf("%s offers no task or subagent tool", version)
+		}
+		t.Fatalf("%s offered the subagent tool but its subagent never asked the model, or the run ended while the checks ran", version)
+	}
+	if mid.err != nil || len(mid.calls) != 1 {
+		t.Fatalf("%s: while the subagent ran: %d task calls, %v", version, len(mid.calls), mid.err)
+	}
+	call := mid.calls[0]
+	// Running, or done at once while the subagent runs in the background.
+	if !call.running() && !mid.unfinished || !ValidID(call.child) || mid.parent != mid.root {
+		t.Errorf("%s: while the subagent ran: call %+v, its export unfinished %v, its parent %q; want the call running or the subagent's export unfinished, an OpenCode ID, %q",
+			version, call, mid.unfinished, mid.parent, mid.root)
+	}
+	if !call.running() {
+		t.Logf("%s: the subagent runs in the background (its call is %s)", version, call.status)
+	}
+	final, err := export(ctx, runCfg, mid.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := transcript.OpenCodeSnapshotLines(final)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := launches(lines); len(got) != 1 || got[0].child != call.child || got[0].running() {
+		t.Errorf("%s: after the run: launches %+v, want %s's completed", version, got, call.child)
+	}
+	// The CLI's adapter, fed the lines as userMessages feeds them, links
+	// the call to the subagent: the result of the tool_use block in a
+	// record's Content.
+	type block struct {
+		Type   string                 `json:"type"`
+		ID     string                 `json:"id"`
+		Result *transcript.ToolResult `json:"result"`
+	}
+	a := newAdapter()
+	linked := map[string]bool{}
+	for _, line := range lines {
+		for _, r := range a.Feed(append(line, '\n')) {
+			var blocks []block
+			if json.Unmarshal(r.Content, &blocks) != nil {
+				continue
+			}
+			for _, b := range blocks {
+				if b.Result != nil && b.Result.Agent != nil && b.Result.Agent.ID == call.child {
+					linked[b.ID] = true
+				}
+			}
+		}
+	}
+	if len(linked) != 1 {
+		t.Errorf("%s: after the run, the adapter links %d tool blocks (%v) to the subagent %s, want 1", version, len(linked), keys(linked), call.child)
+	}
+	t.Logf("%s: root %s ran the subagent %s", version, mid.root, call.child)
+}
+
+// rootLaunches is the listed session whose export names no parent, and the
+// task calls of its export.
+func rootLaunches(ctx context.Context, cfg Config) (string, []launch, error) {
+	listed, err := sessions(ctx, cfg)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, l := range listed {
+		data, err := export(ctx, cfg, l.ID)
+		if err != nil {
+			return "", nil, err
+		}
+		if p, err := exportParent(data); err != nil {
+			return "", nil, err
+		} else if p != "" {
+			continue
+		}
+		lines, err := transcript.OpenCodeSnapshotLines(data)
+		if err != nil {
+			return "", nil, err
+		}
+		return l.ID, launches(lines), nil
+	}
+	return "", nil, errors.New("no root session listed")
 }
