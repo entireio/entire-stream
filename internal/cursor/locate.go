@@ -187,6 +187,9 @@ func locate(cfg Config, id string, allowIDE bool) (Session, error) {
 func locateIDE(cfg Config, repo checkout, id string) (Session, bool, error) {
 	for _, root := range repo.roots {
 		folder := folderName(root)
+		if wp := readWorkspacePath(cfg, folder); wp != "" && !repo.contains(wp) {
+			continue
+		}
 		_, ok, err := sessionPlace(cfg, folder, id).stat(id + ".jsonl")
 		if err != nil {
 			return Session{}, false, err
@@ -226,7 +229,7 @@ func Latest(cfg Config, dir string) (Session, error) {
 		return Session{}, fmt.Errorf("cursor: %w", err)
 	}
 	defer root.Close()
-	chats, err := chatsIn(root, bucket.dir, bucketName(cwd))
+	chats, err := chatsIn(root, bucket.dir, bucketName(cwd), nil)
 	if err != nil {
 		return Session{}, err
 	}
@@ -256,8 +259,9 @@ func Latest(cfg Config, dir string) (Session, error) {
 // chatsIn reads the chats of bucket root (path, named bucket) that Cursor
 // lists: those with a store.db, not subagents, and with a conversation
 // unless their meta.json is not valid (Cursor would read it from the
-// database).
-func chatsIn(root *os.Root, path, bucket string) ([]chat, error) {
+// database). When seen is non-nil, every valid chat ID directory in root is
+// recorded in it (even those skipped) in the same pass.
+func chatsIn(root *os.Root, path, bucket string, seen map[string]bool) ([]chat, error) {
 	ids, err := dirsIn(root, path, maxChats)
 	if err != nil {
 		return nil, fmt.Errorf("cursor: %w", err)
@@ -266,6 +270,9 @@ func chatsIn(root *os.Root, path, bucket string) ([]chat, error) {
 	for _, id := range ids[:min(len(ids), maxChats)] {
 		if !ValidID(id) {
 			continue
+		}
+		if seen != nil {
+			seen[strings.ToLower(id)] = true
 		}
 		db, ok := chatDB(root, id)
 		if !ok {
@@ -311,14 +318,7 @@ func List(cfg Config) ([]Listed, error) {
 	seenChat := make(map[string]bool)
 	err := eachBucket(cfg, false, func(bucket string, root *os.Root) error {
 		bucketPath := filepath.Join(cfg.ConfigDir, chatsFolder, bucket)
-		if ids, err := dirsIn(root, bucketPath, maxChats); err == nil {
-			for _, id := range ids[:min(len(ids), maxChats)] {
-				if ValidID(id) {
-					seenChat[strings.ToLower(id)] = true
-				}
-			}
-		}
-		chats, err := chatsIn(root, bucketPath, bucket)
+		chats, err := chatsIn(root, bucketPath, bucket, seenChat)
 		if err != nil {
 			return nil //nolint:nilerr // an unreadable bucket is left out
 		}
@@ -343,6 +343,9 @@ func List(cfg Config) ([]Listed, error) {
 	seenIDE := make(map[string]bool)
 	for _, root := range repo.roots {
 		folder := folderName(root)
+		if wp := readWorkspacePath(cfg, folder); wp != "" && !repo.contains(wp) {
+			continue
+		}
 		ids, err := transcriptsPlace(cfg, folder).dirs(maxChats)
 		if err != nil {
 			continue

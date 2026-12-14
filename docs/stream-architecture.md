@@ -380,16 +380,18 @@ no HTTP. A session is ended only when `end` is closed.
 
 ### Agent: `cursor`
 
-**Does:** finds a Cursor CLI (`cursor-agent`) session's transcript, watches
-it, and says when it changed or ended. Cursor subagents aren't followed
+**Does:** finds a Cursor CLI (`cursor-agent`) or Cursor IDE session's transcript,
+watches it, and says when it changed or ended. Cursor subagents aren't followed
 yet.
 
 **Interface:** the same shape as `pi`'s. `Expect(cfg, dir, id)` (a session
 about to be launched in `dir` with `--new-session-id id`), `Locate(cfg, id)`
-(an existing session of the checkout by its full ID), `Latest(cfg, dir)`
-(what `cursor-agent --continue` resumes in `dir`), `List(cfg)` (the
-checkout's sessions, newest first, as `Listed`), and
-`Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s semantics.
+(an existing CLI session of the checkout by its full ID, for `--resume`),
+`LocateAttach(cfg, id)` (like `Locate`, plus Cursor IDE transcripts in the
+checkout root's projects folder when no CLI chat exists, for `attach`),
+`Latest(cfg, dir)` (what `cursor-agent --continue` resumes in `dir`),
+`List(cfg)` (the checkout's CLI and IDE sessions, newest first, as `Listed`),
+and `Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s semantics.
 `Config` holds `Repo`, `DataDir` (transcripts), `ConfigDir` (the session
 list), `Report` and `FinalFlush`. Refusals wrap `ErrInvalidID`,
 `ErrUnknownSession`, `ErrOutsideCheckout`, `ErrSessionExists` (`Expect`
