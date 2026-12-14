@@ -265,6 +265,16 @@ func TestAttachAllOtherAgents(t *testing.T) {
 		verifyAttach(t, e.in, "cursor:"+id, id, "Cursor")
 	})
 
+	t.Run("cursor ide", func(t *testing.T) {
+		clearCallerSessionEnvs(t)
+		e := newListEnv(t)
+		streamtest.CursorEnv(t)
+		const id = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+		cursorHome := filepath.Join(os.Getenv("HOME"), ".cursor")
+		_ = streamtest.CursorTranscript(t, cursorHome, e.repo, id, streamtest.CursorU1, streamtest.CursorA1)
+		verifyAttach(t, e.in, "cursor:"+id, id, "Cursor")
+	})
+
 	t.Run("opencode", func(t *testing.T) {
 		clearCallerSessionEnvs(t)
 		e := newListEnv(t)

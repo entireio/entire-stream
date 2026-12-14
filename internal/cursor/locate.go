@@ -141,15 +141,15 @@ func locate(cfg Config, id string, allowIDE bool) (Session, error) {
 	repo := newCheckout(cfg.Repo)
 	var found []chat
 	outside := ""
-	subagent := false
+	seenInChats := false
 	err := eachBucket(cfg, true, func(bucket string, root *os.Root) error {
 		info, err := root.Lstat(id)
 		if err != nil || !info.IsDir() {
 			return nil //nolint:nilerr // not in this bucket
 		}
+		seenInChats = true
 		c := chat{id: id, bucket: bucket, meta: readMeta(root, id)}
 		if c.meta.IsSubagent {
-			subagent = true
 			return nil
 		}
 		cwd := c.cwd(repo)
@@ -167,7 +167,7 @@ func locate(cfg Config, id string, allowIDE bool) (Session, error) {
 		if outside != "" {
 			return Session{}, fmt.Errorf("cursor: %w: session %s ran in %s, outside %q", ErrOutsideCheckout, id, outside, cfg.Repo)
 		}
-		if allowIDE && !subagent {
+		if allowIDE && !seenInChats {
 			if s, ok, err := locateIDE(cfg, repo, id); err != nil {
 				return Session{}, err
 			} else if ok {
