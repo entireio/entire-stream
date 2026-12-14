@@ -1297,3 +1297,31 @@ Edge cases, checks and tidying.
     Where: the CLI's `transcript/jsonl_records.go` and `compact.go`; here
     `internal/claude/queued.go`, `tools/stream-replay` (`agents`), and
     `internal/agentcontract`.
+
+- **118. The agent outlives a killed `entire stream`.** _(Client robustness)_
+    What: end the agent's process tree when `entire stream` dies with the
+    agent running. On Windows: a job object with
+    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (and `JOB_OBJECT_LIMIT_BREAKAWAY_OK`,
+    never silent breakaway), either the CLI's around each plugin
+    (`TerminateJobObject` on its force-quit and cancel timeout, the kill
+    cleared when the plugin exits by itself) or this plugin's around the
+    agent (cleared when the agent exits). On Linux, `Pdeathsig`; macOS has
+    no equivalent. Why: nothing ties the agent's life to this process's.
+    When `entire` kills it (a second Ctrl-C, then up to 5 s; on Windows one
+    Ctrl-C, then 30 s), when it is ended alone (Task Manager, `taskkill /F`
+    without `/T`) or crashes outside the follow, the agent runs on
+    unobserved and its session stays open (shown live until an hour idle).
+    On Windows it shares the console with the shell. Rare: a raw-mode TUI
+    reads Ctrl-C as a key, so the console sends no Ctrl-C event; the
+    triggers are headless runs (`claude -p`, `pi -p`) whose agent ignores
+    Ctrl-C, scripts sending console control events, and kills of this
+    process alone. A follow's panic no longer triggers it (`Launch`
+    recovers it). Recovery: close the console or end the agent, then
+    resume the session (stop the agent first: nothing keeps a resume from
+    running a second agent on the session). Side effects to check before
+    either job object: OpenCode 2's shared background service (killed, or
+    refused a breakaway), `internal/selfupdate`'s background upgrade and
+    the CLI's detached hook workers (`execx.SpawnDetached`), killed on a
+    force-quit. Where: the CLI's `cmd/entire/cli/plugin.go`
+    (`runTrackedPlugin`, `ForceQuitPlugins`, `configurePluginCancel`), or
+    here `stream/agentrun` (`Launch`, `launch_windows.go`).

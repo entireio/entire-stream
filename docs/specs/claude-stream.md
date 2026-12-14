@@ -1339,6 +1339,17 @@ leaves it open, and the next `entire stream claude -- --resume <id>`,
 acked event, with nothing lost or duplicated. Network and server failures are retried. Resuming a closed
 session starts a new stream that sends the whole transcript.
 
+A panic while following a session stops its streams, not `entire stream`
+(`agentrun.Launch` recovers it as the follow's error): the agent, still its
+child, runs on unobserved, the run waits for it as after any error that
+stops the follow, and the panic's stack is in the session's status log.
+A crash elsewhere (a panic in a goroutine the follow started, a fatal
+error) still ends the run; its stack goes to the status log too (the
+runtime's crash output, set while the log is open), not only to stderr
+under the agent's TUI. When `entire stream` dies with the agent running
+(such a crash, or killed: `entire`'s force-quit, its Windows cancel
+timeout, Task Manager), the agent runs on without it (follow-up 118).
+
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
