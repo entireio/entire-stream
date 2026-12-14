@@ -297,7 +297,8 @@ func streamPeakHeap(t *testing.T, size int64) uint64 {
 	in := &budgetIngest{}
 	srv := httptest.NewServer(in)
 	t.Cleanup(srv.Close)
-	client := livestream.NewClient(livestream.Config{Credentials: budgetCredentials{url: srv.URL}, FlushDelay: time.Millisecond})
+	// A budget past the transcript: it streams whole, not windowed.
+	client := livestream.NewClient(livestream.Config{Credentials: budgetCredentials{url: srv.URL}, FlushDelay: time.Millisecond, WindowBudget: 1 << 40})
 	t.Cleanup(client.Close)
 
 	var opens atomic.Int64

@@ -150,6 +150,25 @@ func TestRedactionFailureProducesNothing(t *testing.T) {
 	}
 }
 
+// A window over a history whose reading fails is no window: Window
+// positions the source at seq 1 without an error, and the stream's own
+// read meets the error, as it would without windows (the stream stops on
+// it, rather than failing to start).
+func TestRedactionFailureLeavesNoWindow(t *testing.T) {
+	redact.WithScannerDegradedSole(t) // process-wide: not parallel
+	st := secretTranscripts()[0]
+	s := newUncachedSource(t, fileTranscript(writeTemp(t, st.data)))
+	if start, err := s.Window(1); err != nil || start != 0 {
+		t.Fatalf("Window = %d, %v; want no window and no error", start, err)
+	}
+	if e, ok, err := s.Next(); err != nil || !ok || e.Kind != kindOpen {
+		t.Fatalf("first Next = %s, %v, %v; want session.open", e.Kind, ok, err)
+	}
+	if _, _, err := s.Next(); err == nil || !strings.Contains(err.Error(), "redaction failed") {
+		t.Fatalf("Next on a line the scanner failed: %v, want the redaction error", err)
+	}
+}
+
 // A source remembers at most cleanMax clean lines, so its memory is bounded
 // however long the transcript; a reread still gives the same events.
 func TestCleanLinesAreBounded(t *testing.T) {
