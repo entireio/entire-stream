@@ -18,16 +18,26 @@ import (
 )
 
 // ingest is an httptest model of entire-api's event ingest that keeps each
-// session's files.edited bodies, acking every event it is sent.
+// session's files.edited bodies and every event, acking every event it is
+// sent.
 type ingest struct {
 	srv    *httptest.Server
 	mu     sync.Mutex
-	edited map[string][]string // by session
+	edited map[string][]string        // by session
+	events map[string][]ingestedEvent // by session, as received
+}
+
+// ingestedEvent is one event the ingest received.
+type ingestedEvent struct {
+	stream string
+	seq    int64
+	kind   string
+	body   string
 }
 
 func newIngest(t *testing.T) *ingest {
 	t.Helper()
-	in := &ingest{edited: map[string][]string{}}
+	in := &ingest{edited: map[string][]string{}, events: map[string][]ingestedEvent{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(r.Body)
@@ -44,6 +54,8 @@ func newIngest(t *testing.T) *ingest {
 		}
 		in.mu.Lock()
 		for _, e := range req.Events {
+			session := r.PathValue("session")
+			in.events[session] = append(in.events[session], ingestedEvent{stream: r.PathValue("stream"), seq: e.Seq, kind: e.Kind, body: string(e.Body)})
 			if e.Kind == "files.edited" {
 				in.edited[r.PathValue("session")] = append(in.edited[r.PathValue("session")], string(e.Body))
 			}
@@ -63,6 +75,13 @@ func (in *ingest) editedBodies(session string) []string {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return slices.Clone(in.edited[session])
+}
+
+// received is every event session's streams were sent, as received.
+func (in *ingest) received(session string) []ingestedEvent {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return slices.Clone(in.events[session])
 }
 
 // testCredentials point a client at the ingest model.

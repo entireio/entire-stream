@@ -382,7 +382,7 @@ wait_log `+root+` 3
 	if !spawned {
 		t.Errorf("the root sent no subagent.spawned naming %s: %v", childStream, in.Stored(root))
 	}
-	if !strings.Contains(term.String(), "(1 subagent's included)") {
+	if !strings.Contains(term.String(), "(including 1 subagent's)") {
 		t.Errorf("the closing line doesn't count the subagent:\n%s", term.String())
 	}
 }

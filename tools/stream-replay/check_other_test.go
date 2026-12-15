@@ -185,3 +185,39 @@ func TestCheckMatchesAnAnchoredReplay(t *testing.T) {
 		t.Fatalf("check: %v\n%s", err, out.String())
 	}
 }
+
+// A Codex subagent's saved rollout takes the response_item path, as
+// `entire stream codex` streams it: replayed as the root's child with
+// --agent codex, --check matches for it, and for its parent's rollout (the
+// item path). The pair is internal/codex's committed fixture.
+func TestCheckMatchesACodexSubagentReplay(t *testing.T) {
+	const root = "01a262f1-e510-71a3-88da-303e44e511cc"
+	fixtures := filepath.Join("..", "..", "internal", "codex", "testdata", "subagent")
+	for _, c := range []struct {
+		name, session string
+		extra         []string
+	}{
+		{"child.jsonl", root + ":agent:01a262f1-e743-7680-a699-d45293b8f3e8", []string{"--parent", root}},
+		{"parent.jsonl", root, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, api := newServer(t, "codex")
+			dir := t.TempDir()
+			entire := filepath.Join(dir, "entire")
+			if err := os.WriteFile(entire, []byte("#!/bin/sh\necho tok-123\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			common := append([]string{"--agent", "codex", "--transcript", filepath.Join(fixtures, c.name), "--session", c.session,
+				"--api", api, "--repo-id", testRepoID, "--entire", entire}, c.extra...)
+			var out bytes.Buffer
+			replayArgs := append([]string{"--work", filepath.Join(dir, "work.jsonl"), "--interval", "1ms", "--flush-timeout", "10s"}, common...)
+			if err := run(t.Context(), replayArgs, &out, &out); err != nil {
+				t.Fatalf("replay: %v\n%s", err, out.String())
+			}
+			out.Reset()
+			if err := run(t.Context(), append([]string{"--check"}, common...), &out, &out); err != nil || !strings.Contains(out.String(), "MATCH") {
+				t.Fatalf("check: %v\n%s", err, out.String())
+			}
+		})
+	}
+}
