@@ -77,6 +77,12 @@ function formatStartError(output: string, outcome: Outcome, bin: string): string
   if (/^Usage:\s*\n\s*entire \[flags\]/.test(msg)) {
     return "The Entire stream plugin is not installed: run `entire plugin install stream`.";
   }
+  if (msg.includes("does not support 'entire redaction-config'")) {
+    return (
+      "Your Entire CLI is too old for repository/user redaction rules: upgrade `entire` to v0.14.1 or later " +
+      "(or set ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION=1 to stream with built-in rules only)."
+    );
+  }
   if (msg.includes("is already being streamed")) {
     return "This session is already being streamed by another run (for example `entire stream claude`).";
   }

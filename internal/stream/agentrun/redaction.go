@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/entireio/cli/redact"
 )
@@ -20,6 +21,10 @@ import (
 // `entire redaction-config` yet. Without it, an older CLI fails closed so
 // repository or user_redaction rules are never silently skipped.
 const allowBuiltinRedactionEnv = "ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION"
+
+// redactionConfigTimeout caps how long `entire redaction-config --json` may
+// block stream startup if the CLI hangs.
+const redactionConfigTimeout = 15 * time.Second
 
 // RedactionStatus describes which redaction rule sets are active after
 // ConfigureRedaction runs.
@@ -97,14 +102,18 @@ var discardRedactionLogger = slog.New(slog.DiscardHandler)
 // redactor packs, and user_redaction rules to the process-wide redact pipeline.
 //
 // It fails closed if `entire redaction-config` reports an invalid/unloaded
-// rule, if any rule fails to compile, or if the entire CLI on PATH is too old
+// rule, if the payload contains unknown schema fields, if any rule or PII
+// pattern fails to validate/compile, or if the entire CLI on PATH is too old
 // to support `redaction-config` (unless ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION=1
 // is set to explicitly opt into built-in rules only).
 func ConfigureRedaction(ctx context.Context, bin, repoDir string, report func(string)) (RedactionStatus, error) {
 	if bin == "" {
 		bin = entireBin
 	}
-	cmd := exec.CommandContext(ctx, bin, "redaction-config", "--json")
+	cmdCtx, cancel := context.WithTimeout(ctx, redactionConfigTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(cmdCtx, bin, "redaction-config", "--json")
 	cmd.Dir = repoDir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -127,8 +136,10 @@ func ConfigureRedaction(ctx context.Context, bin, repoDir string, report func(st
 	}
 
 	var cfg redactionConfigPayload
-	if err := json.Unmarshal(stdout.Bytes(), &cfg); err != nil {
-		return RedactionStatus{}, fmt.Errorf("decode redaction config: %w", err)
+	dec := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return RedactionStatus{}, fmt.Errorf("decode redaction config (upgrade entire-stream if your entire CLI is newer): %w", err)
 	}
 	if err := applyRedactionConfig(cfg, report); err != nil {
 		return RedactionStatus{}, err
@@ -151,7 +162,9 @@ func applyRedactionConfig(cfg redactionConfigPayload, report func(string)) error
 		return fmt.Errorf("configure redaction scanners: %w", err)
 	}
 
-	applyRedactionPII(cfg.PII)
+	if err := applyRedactionPII(cfg.PII); err != nil {
+		return err
+	}
 
 	if err := applyRedactionCustomRules(cfg.Inline, cfg.Packs, cfg.UserRules); err != nil {
 		return err
@@ -182,26 +195,30 @@ func applyRedactionScanners(s redactionScannersPayload) error {
 	return nil
 }
 
-func applyRedactionPII(pii redactionPIIPayload) {
+func applyRedactionPII(pii redactionPIIPayload) error {
 	if !pii.Enabled {
 		redact.ConfigurePII(redact.PIIConfig{
 			Enabled: false,
 			Logger:  discardRedactionLogger,
 		})
-		return
+		return nil
 	}
-	var custom map[string]string
-	if len(pii.CustomPatterns) > 0 || len(pii.UserPatterns) > 0 {
-		custom = make(map[string]string, len(pii.CustomPatterns)+len(pii.UserPatterns))
-		for k, v := range pii.CustomPatterns {
-			custom[k] = v
+	for label, pat := range pii.CustomPatterns {
+		if err := redact.ValidatePattern(pat); err != nil {
+			return fmt.Errorf("load redaction config: invalid pii.custom_patterns[%q]: %w", label, err)
 		}
+	}
+	var userPatterns []redact.LabeledPattern
+	if len(pii.UserPatterns) > 0 {
+		userPatterns = make([]redact.LabeledPattern, 0, len(pii.UserPatterns))
 		for _, p := range pii.UserPatterns {
-			if existing, ok := custom[p.Label]; ok {
-				custom[p.Label] = "(?:" + existing + ")|(?:" + p.Pattern + ")"
-			} else {
-				custom[p.Label] = p.Pattern
+			if err := redact.ValidatePattern(p.Pattern); err != nil {
+				return fmt.Errorf("load redaction config: invalid pii.user_patterns[%q]: %w", p.Label, err)
 			}
+			userPatterns = append(userPatterns, redact.LabeledPattern{
+				Label:   p.Label,
+				Pattern: p.Pattern,
+			})
 		}
 	}
 	redact.ConfigurePII(redact.PIIConfig{
@@ -212,14 +229,16 @@ func applyRedactionPII(pii redactionPIIPayload) {
 			redact.PIIAddress: pii.Address,
 			redact.PIIIP:      pii.IP,
 		},
-		CustomPatterns: custom,
+		CustomPatterns: pii.CustomPatterns,
+		UserPatterns:   userPatterns,
 		Logger:         discardRedactionLogger,
 	})
+	return nil
 }
 
 func applyRedactionCustomRules(inline map[string]string, packs []redactionPackPayload, userRules []redactionLabeledPayload) error {
 	expected := len(inline) + len(userRules)
-	compiledPacks := make([]*redact.Pack, 0, len(packs)+1)
+	compiledPacks := make([]*redact.Pack, 0, len(packs))
 	for _, p := range packs {
 		rules := make([]redact.Rule, 0, len(p.Rules))
 		for _, r := range p.Rules {
@@ -235,23 +254,21 @@ func applyRedactionCustomRules(inline map[string]string, packs []redactionPackPa
 			Rules:   rules,
 		})
 	}
+	var user []redact.LabeledPattern
 	if len(userRules) > 0 {
-		rules := make([]redact.Rule, 0, len(userRules))
+		user = make([]redact.LabeledPattern, 0, len(userRules))
 		for _, r := range userRules {
-			rules = append(rules, redact.Rule{
-				ID:    r.Label,
-				Regex: r.Pattern,
+			user = append(user, redact.LabeledPattern{
+				Label:   r.Label,
+				Pattern: r.Pattern,
 			})
 		}
-		compiledPacks = append(compiledPacks, &redact.Pack{
-			Name:  "user_redaction",
-			Rules: rules,
-		})
 	}
 
 	redact.ConfigureCustomRules(redact.CustomRulesConfig{
 		Inline: inline,
 		Packs:  compiledPacks,
+		User:   user,
 		Logger: discardRedactionLogger,
 	})
 	if active := redact.ActiveCustomRules(); active < expected {

@@ -44,7 +44,7 @@ func TestConfigureRedaction_AppliesRepoPackPIIUserRulesAndWarnings(t *testing.T)
     "email": true,
     "custom_patterns": {"TICKET": "PROJ-[0-9]{4}"},
     "user_patterns": [
-      {"label": "TICKET", "pattern": "USER-[0-9]{4}"},
+      {"label": "TICKET", "pattern": "PROJ-[0-9]{4}-[A-Z]+"},
       {"label": "BADGE", "pattern": "BDG-[0-9]{4}"}
     ]
   },
@@ -73,9 +73,9 @@ EOF`)
 		t.Fatalf("reported = %v, want warning", reported)
 	}
 
-	input := "inline=rsec_abcdef pack=ak_12345678 user=usec_ghijkl pii1=PROJ-1234 pii2=USER-5678 pii3=BDG-9999 email=alice@example.com"
+	input := "inline=rsec_abcdef pack=ak_12345678 user=usec_ghijkl pii1=PROJ-1234 pii2=PROJ-1234-SECRET pii3=BDG-9999 email=alice@example.com"
 	got := redact.String(input)
-	for _, secret := range []string{"rsec_abcdef", "ak_12345678", "usec_ghijkl", "PROJ-1234", "USER-5678", "BDG-9999", "alice@example.com"} {
+	for _, secret := range []string{"rsec_abcdef", "ak_12345678", "usec_ghijkl", "PROJ-1234", "SECRET", "BDG-9999", "alice@example.com"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("secret %q leaked in %q", secret, got)
 		}
@@ -152,6 +152,11 @@ func TestConfigureRedaction_FailsClosed(t *testing.T) {
 			want:   "decode redaction config",
 		},
 		{
+			name:   "unknown schema field",
+			script: `echo '{"scanners":{"betterleaks":true,"goredact":false},"future_rule_source":true}'`,
+			want:   "unknown field",
+		},
+		{
 			name:   "both scanners disabled",
 			script: `echo '{"scanners":{"betterleaks":false,"goredact":false}}'`,
 			want:   "at least one scanner",
@@ -160,6 +165,16 @@ func TestConfigureRedaction_FailsClosed(t *testing.T) {
 			name:   "uncompilable custom rule",
 			script: `echo '{"scanners":{"betterleaks":true,"goredact":false},"inline":{"BAD":"[unclosed"}}'`,
 			want:   "failed to compile",
+		},
+		{
+			name:   "invalid PII custom pattern",
+			script: `echo '{"scanners":{"betterleaks":true,"goredact":false},"pii":{"enabled":true,"custom_patterns":{"BAD":"[unclosed"}}}'`,
+			want:   `pii.custom_patterns["BAD"]`,
+		},
+		{
+			name:   "invalid PII user pattern",
+			script: `echo '{"scanners":{"betterleaks":true,"goredact":false},"pii":{"enabled":true,"user_patterns":[{"label":"UBAD","pattern":"[unclosed"}]}}'`,
+			want:   `pii.user_patterns["UBAD"]`,
 		},
 	}
 	for _, tc := range cases {
