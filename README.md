@@ -147,9 +147,10 @@ It writes:
 
 Review the files and commit them so the guide applies to your team. Agents
 then check at the start of a task and before editing a file, and stop to ask
-you when a teammate is on the same thing. `--pi` also writes
-`.pi/extensions/entire-stream.ts`, which makes Pi ask before it edits a file
-a teammate's live session edited. `--remove` takes it all out.
+you when a teammate is on the same thing. `--pi` also writes `.pi/extensions/entire-stream.ts`, which makes Pi ask before
+it edits a file a teammate's live session edited and adds `/entire stream` /
+`off` / `status` plus the confirmation-gated `entire_stream` tool. `--remove`
+takes it all out.
 
 Once the guide is in place, you can ask in plain language:
 

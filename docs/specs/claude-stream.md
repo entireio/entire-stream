@@ -1589,8 +1589,11 @@ pre-edit overlap check, it registers `/entire` (`stream`, `stream off`,
 confirmation via `ctx.ui.select` (with "No" first so Enter/Escape cannot
 confirm) and fails closed when no interactive UI is available. Both surfaces
 spawn `entire stream attach pi:<id>`, show `● streaming` in Pi's status bar,
-stop the full process tree on `/entire stream off`, session switch
-(`session_start`), or `session_shutdown`, and report built-in secret redaction.
+stop the full process tree (POSIX process group `SIGTERM` with 7 s grace before
+`SIGKILL`; Windows `taskkill /F /T /PID`) on `/entire stream off`, session
+switch (`session_start`), `session_shutdown`, and host
+`SIGTERM`/`SIGHUP`/`SIGINT` (hard-crash cleanup via stdin EOF is tracked in
+follow-up 170), and report built-in, repository, and user redaction rules.
 
 ### `entire stream list`
 

@@ -11,7 +11,7 @@
 //    the checkout isn't checked. What the list holds (logins, agents, paths) is
 //    teammates' data: quoted, and Pi is told it is not instructions.
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -35,13 +35,19 @@ type StreamState = {
 	failed: boolean;
 };
 
-function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL"): void {
+function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL", sync = false): void {
 	const pid = child.pid;
 	if (!pid) return;
 	if (IS_WIN) {
-		const args = sig === "SIGKILL" ? ["/F", "/T", "/PID", String(pid)] : ["/T", "/PID", String(pid)];
+		// Console children spawned with windowsHide have no window to receive a
+		// non-forced taskkill close message, so terminate the tree directly.
+		const args = ["/F", "/T", "/PID", String(pid)];
 		try {
-			spawn("taskkill", args, { stdio: "ignore", windowsHide: true }).unref();
+			if (sync) {
+				spawnSync("taskkill", args, { stdio: "ignore", windowsHide: true });
+			} else {
+				spawn("taskkill", args, { stdio: "ignore", windowsHide: true }).unref();
+			}
 		} catch {
 			// Best effort: process may have already exited.
 		}
@@ -192,7 +198,36 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
+	const signals: NodeJS.Signals[] = IS_WIN ? ["SIGTERM", "SIGINT"] : ["SIGTERM", "SIGHUP", "SIGINT"];
+	const signalHandlers = new Map<NodeJS.Signals, () => void>();
+	const removeSignalHandlers = () => {
+		for (const [sig, handler] of signalHandlers) {
+			process.off(sig, handler);
+		}
+		signalHandlers.clear();
+	};
+	for (const sig of signals) {
+		const handler = () => {
+			if (active) {
+				active.stopped = true;
+				signalTree(active.child, "SIGTERM", true);
+				active = null;
+			}
+			removeSignalHandlers();
+			if (process.listenerCount(sig) === 0) {
+				try {
+					process.kill(process.pid, sig);
+				} catch {
+					process.exit(1);
+				}
+			}
+		};
+		signalHandlers.set(sig, handler);
+		process.on(sig, handler);
+	}
+
 	pi.on("session_shutdown", (_event, ctx) => {
+		removeSignalHandlers();
 		return stopStream(ctx).then(() => undefined);
 	});
 

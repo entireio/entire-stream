@@ -26,6 +26,18 @@ Content the stream must not send, or a stream that silently sends nothing.
    `internal/stream/agentrun` (`Attach`, `DetachAttach`) and
    `plugins/claude-code` (e.g. a dedicated close path or idle timeout).
 
+- **170. Tie `entire stream attach` lifetime to parent stdin EOF for plugin hosts.** _(Command shape)_
+   What: add an opt-in flag (e.g. `--exit-on-stdin-eof`) to `entire stream attach`
+   so plugin hosts (Pi, OpenCode) can pass stdin as a pipe and guarantee the
+   `attach` worker exits immediately if the host crashes or is killed with
+   `SIGKILL`. Why: plugin extensions spawn `entire stream attach` in a detached
+   process group on POSIX so `/entire stream off` can terminate both the `entire`
+   dispatcher and `entire-stream` worker together; `SIGTERM`/`SIGHUP`/`SIGINT`
+   handlers cover normal kills and terminal closes, but `SIGKILL` or a hard host
+   crash cannot be caught and would leave the worker holding the session lock.
+   Where: `internal/stream/attach.go`, `internal/stream/agentrun/attach.go`,
+   `internal/agentguide/pi-extension.ts`, and `plugins/opencode/entire-stream.ts`.
+
 - **119. Contract tests for agent session-ID environment variables.** _(Agent contracts)_
    What: verify in the nightly agent contract tests that real Codex,
    OpenCode, Pi and Cursor shell tools still set `CODEX_THREAD_ID`,

@@ -95,7 +95,9 @@ stream state and the tests the spec lists are in scope.
   guide to the repo's instruction files, `AGENTS.md` and `CLAUDE.md`, never
   to an agent's settings, and with `--pi`, the user's explicit opt-in, Pi's
   project extension `.pi/extensions/entire-stream.ts`, which asks the user
-  before Pi edits a file a teammate's live session edited), session isolation,
+  before Pi edits a file a teammate's live session edited and adds `/entire
+  stream` / `off` / `status` plus the confirmation-gated `entire_stream`
+  tool), session isolation,
   no lost or duplicated events, and honest delivery status.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
