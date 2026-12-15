@@ -6,36 +6,46 @@ and OpenCode commands, most critical first. Each item says what, why, and where 
 goes, following [the architecture](stream-architecture.md), and names its
 area. The numbers are fixed IDs (code and docs cite them): a new item takes
 the next free number, and a done one is deleted, not renumbered. 25, 74, 85
-and 96 were dropped: attach was removed (stream only sessions whose TTY
-entire stream owns).
+and 96 were dropped when the earlier attach prototype was removed; `entire
+stream attach` returned in `entire-stream/100` (see 118 and 119 below).
 
 ## Critical
 
 Content the stream must not send, or a stream that silently sends nothing.
 
-- **1. Redaction: the repo's settings.** _(Protocol and content)_ Built-in rules are done
-   (`sessionsource/5`): each complete line goes through
-   `redact.JSONLBytes` before the adapter reads it, a redaction error stops
-   the stream, and `stream-replay --check` compares with the redacted
-   transcript (see the spec's event sequence). Left: what the repo's
-   `.entire/settings.json` (and `settings.local.json`) and
-   `.entire/redactors/` choose: the scanner set (betterleaks, goredact), PII
-   detection, inline `custom_redactions` and rule packs. Why: a team that
-   added rules for its own secrets or turned on PII gets them in its
-   checkpoints but not in its live stream: the live view shows what the
-   checkpoints hide. Where: a small exported helper in the CLI that loads one repo's
-   redaction config from a given checkout root and calls the `redact.Configure*`
-   setters (today only `strategy.EnsureRedactionConfigured` does, and it
-   pulls in the strategy package and go-git and reads the repo of the
-   current folder), called by the agent commands (`stream/agentrun`, `StartStreaming`) once before streaming; then decide
-   whether the stream format includes `redact.ConfigFingerprint()`, so that a
-   change to the rules starts a new stream instead of resuming with events
-   redacted under other rules (the format already restarts streams when the
-   CLI library changes). Until then betterleaks always runs, so
-   `redact.ErrScannerDegraded` (goredact failing with betterleaks off) does
-   not occur; a replacement that did not land
-   (`redact.ErrRedactionIncomplete`) still stops a stream. Also: the CLI's redaction pulls in
-   betterleaks and its rules, which took `entire-stream` from 11 MB to 27 MB.
+- **118. Attached sessions do not auto-close (`entire stream attach`).** _(Command shape)_
+   What: end or close an attached stream once the agent session is gone (or
+   after an idle timeout), instead of leaving the stream unclosed on the
+   server. Why: `agentrun.Attach` passes `end == nil` because it does not own
+   the agent process, so Ctrl-C / `SIGTERM` stops following without sending
+   `session.close`. A `--detach` worker also keeps holding the session lock
+   until explicitly stopped (`kill <pid>` / `taskkill /PID <pid>`). Agent
+   plugins like Claude Code's `$.process.spawn` terminate the worker process
+   on `session.end` (so no worker leaks), but because that stops via `SIGTERM`
+   the server still never receives `session.close`. Where:
+   `internal/stream/agentrun` (`Attach`, `DetachAttach`) and
+   `plugins/claude-code` (e.g. a dedicated close path or idle timeout).
+
+- **170. Tie `entire stream attach` lifetime to parent stdin EOF for plugin hosts.** _(Command shape)_
+   What: add an opt-in flag (e.g. `--exit-on-stdin-eof`) to `entire stream attach`
+   so plugin hosts (Pi, OpenCode) can pass stdin as a pipe and guarantee the
+   `attach` worker exits immediately if the host crashes or is killed with
+   `SIGKILL`. Why: plugin extensions spawn `entire stream attach` in a detached
+   process group on POSIX so `/entire stream off` can terminate both the `entire`
+   dispatcher and `entire-stream` worker together; `SIGTERM`/`SIGHUP`/`SIGINT`
+   handlers cover normal kills and terminal closes, but `SIGKILL` or a hard host
+   crash cannot be caught and would leave the worker holding the session lock.
+   Where: `internal/stream/attach.go`, `internal/stream/agentrun/attach.go`,
+   `internal/agentguide/pi-extension.ts`, and `plugins/opencode/entire-stream.ts`.
+
+- **119. Contract tests for agent session-ID environment variables.** _(Agent contracts)_
+   What: verify in the nightly agent contract tests that real Codex,
+   OpenCode, Pi and Cursor shell tools still set `CODEX_THREAD_ID`,
+   `OPENCODE_SESSION_ID`, `PI_SESSION_ID` and `CURSOR_CONVERSATION_ID` (and
+   check if Droid adds one). Why: `entire stream attach --detach` with no
+   argument relies on these variables, so an upstream rename would silently
+   break env-based attach. Where: `internal/codex`, `internal/opencode`,
+   `internal/pi`, `internal/cursor` (`contract_test.go`).
 
 - **66. A session launched in a subfolder: the transcript is under the git
     root's folder.** _(Agent contract tests)_ What: predict, and look for, a Cursor transcript in
@@ -231,12 +241,11 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     `.zip` on Windows (that is the CLI's code, not verified here).
 
 - **19. Viewers.** _(Dependencies, release and cleanup)_ What: commit the v2 viewer's fixes (one multiplexed
-    connection instead of one per session; subagent ids sent with plain `:`),
-    give it per-session URLs so `entire stream` can print a deep link, and have
-    entire.io's production viewer render live sessions. Why: the v2 fixes are
-    uncommitted in `web-viewer-v2`, the live link today is the API's event
-    stream URL, and production has no live view yet. Where: `web-viewer-v2`,
-    then `stream/agentrun` (`liveLink`), and entire.io.
+    connection instead of one per session; subagent ids sent with plain `:`)
+    and finish production viewer polish. (`stream/agentrun`'s `liveLink` now
+    prints `<web>/<forge>/<owner>/<repo>/live/<id>` when the web origin and
+    repo path are known, falling back to the API's event stream URL.) Where:
+    `web-viewer-v2` and entire.io.
 
 - **17. Server: the live-to-stored handover** _(Dependencies, release and cleanup)_ (for entire-api's owners).
     Done: the ingest and viewer routes (`soph/live-session-stream`,
@@ -311,18 +320,31 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 
 Missing features, gaps for less common options, and robustness.
 
-- **22. Subagents of subagents.** _(Subagents)_ What: link a subagent's own launches
-    (`subagent.spawned` on the child's stream). Why: only root sessions get
-    `Transcript.Subagents`, so a subagent that launches another one streams
-    it, but its card isn't linked. Where: `claude` (`start`: pass the naming
-    for child sessions too, with the child's id as the parent).
+- **22. Subagents of subagents.** _(Subagents)_ What: link a Claude subagent's own launches
+    (`subagent.spawned` on the child's stream). Why: for Claude only root
+    sessions get `Transcript.Subagents` (OpenCode's and Codex's subagents
+    get the naming too), so a Claude subagent that launches another one streams
+    it, but its card isn't linked. And the CLI's exported Claude adapter
+    sets `agent.id` only from `toolUseResult.agentId`, which Claude Code
+    2.1.311+ no longer writes in subagent transcripts (the CLI reads the
+    `agentId: <id>` trailer of an `Agent` call's result only in unexported
+    code). Where: first a CLI PR (the exported adapter falls back to the
+    last `agentId:` trailer in an `Agent` call's result text when the
+    structured field is missing; `Convert` and the adapter stay identical),
+    then `claude`, pinning that CLI: every transcript, children included,
+    gets a `Subagents` naming whose `ChildSessionID` builds from the root;
+    a child's `ParentSessionID` stays the root (a subagent file is opened
+    before the record naming its launcher is read; the launch card on its
+    launcher's stream shows the nesting).
 
 - **28. Pi subagents.** _(Pi)_ What: stream the sessions of Pi's subagents as linked
     child sessions. Why: Pi has none built in; subagent extensions start
     separate `pi` processes, whose sessions `entire stream pi` doesn't
-    follow. Where: `pi` (find and follow the child's file, as `claude`
-    does its subagents) and the CLI's Pi adapter (mark launches with
-    `result.agent.id`); needs evidence of what the extensions write.
+    follow. Where: phase 2 of the subagent work, with a spec of its own,
+    after the CLI's Pi support: the CLI's Pi converter rebuilding a
+    subagent from the extension's tool result (`details.results[].messages`;
+    the example extension runs `pi --no-session`, so there is no child
+    file), then `pi`; needs evidence of what the extensions write.
 
 - **41. Droid's Workers.** _(Droid)_ What: stream a Worker's session (a Droid
     subagent) as a linked child session. Why: Droid writes each Worker's
@@ -825,14 +847,6 @@ Missing features, gaps for less common options, and robustness.
     (`Expect`, `discover`), `internal/stream/codex` (`otherCodex`); better, a session
     ID option or the TUI's PID in `session_meta` if Codex adds one.
 
-- **87. Codex subagents.** _(Codex)_ What: stream a Codex session's subagents as
-    linked child sessions. Why: out of scope for the first version: their
-    rollouts are skipped by discovery and `list`, and a spawn shows as a
-    tool call without a linked child. Where: `codex` (find the children's
-    rollouts by `session_meta`'s parent thread and follow them as `claude`
-    does its subagents), `Transcript.Subagents`, and the CLI's mapping
-    (`result.agent.id` is set for spawns already).
-
 - **88. Codex's resumed-session logs are never cleaned up.** _(Codex)_ What: remove
     old logs from `.entire/tmp/codex/`. Why: a session saved in more than
     one file (Codex 0.156's continuations; 0.166 appends to one file, which
@@ -868,7 +882,7 @@ Missing features, gaps for less common options, and robustness.
     session, `resume <id>` and `attach` MATCHed; `/quit` mid-turn left the
     turn running in the daemon, which the stream then closed early on
     (26 of 29 messages), so a turn running at exit is now drained
-    (`turnState`). Left: a session started
+    (`lineScan`). Left: a session started
     before midnight and first prompted after; `/new` (0.166 asks where the
     new conversation should run first) creating a new first file; a session
     resumed with a continuation file under `entire stream codex`; and the
@@ -909,10 +923,11 @@ Missing features, gaps for less common options, and robustness.
 - **94. Streams recorded from the app-server restart once.** _(Codex)_ What: nothing
     to do unless it matters to someone. Why: a stream recorded by the
     earlier, app-server-based `entire stream codex` (format tag
-    `codex-daemon`) is not resumed by the rollout path (`codex-rollout/2`),
+    `codex-daemon`) is not resumed by the rollout path (`codex-rollout/3`),
     whose events differ: its next run starts a new stream that sends the
     whole transcript. So does one recorded from the rollouts before file
-    changes were sent as `files.edited` (`codex-rollout`). Where: `codex` (`formatRollout`).
+    changes were sent as `files.edited` (`codex-rollout`), or before
+    subagents were sent as `subagent.spawned` (`codex-rollout/2`). Where: `codex` (`formatRollout`).
 
 - **101. Verify a streaming reply against real OpenCode.** _(OpenCode)_ What:
     run `entire stream opencode` (1.18 and 2.2) with a working model and
@@ -928,7 +943,8 @@ Missing features, gaps for less common options, and robustness.
     fixes in `opencode`.
 
 - **102. OpenCode session logs pile up and grow.** _(OpenCode)_ What: prune
-    old `.entire/tmp/opencode/` logs (as the status logs are, keeping those
+    old `.entire/tmp/opencode/` logs and the subagent folders
+    `<root>.subagents/` (as the status logs are, keeping those
     of sessions being streamed and those whose stream is open), and bound a
     log's growth. Why: a message is written again whole each time it changes
     (at most once a second while it streams), so a long reply with large
@@ -938,7 +954,8 @@ Missing features, gaps for less common options, and robustness.
 
 - **103. An OpenCode session log lost while its stream is open.**
     _(OpenCode)_ What: start a new stream when the log is gone but the
-    stream state is not. Why: a new log, rebuilt from the latest export,
+    stream state is not (a root's, and one in the subagent folders
+    `<root>.subagents/`). Why: a new log, rebuilt from the latest export,
     gives fewer and different events than the stream sent (the superseded
     snapshots are missing), and `sessionsource` treats the log as
     append-only: a shorter one is `ErrTranscriptShrunk` (a new stream, which
@@ -947,22 +964,16 @@ Missing features, gaps for less common options, and robustness.
     open stream state means a new stream), with `livestream` exposing the
     saved state per session.
 
-- **104. OpenCode subagents.** _(OpenCode)_ What: stream the `task` tool's
-    child sessions (OpenCode 2's `subagent`) as linked child sessions, with
-    `subagent.spawned`. Why: they are separate sessions (`parentID`), left
-    out of `session list` (roots only), so only the parent is streamed, and
-    a child's edits send no `files.edited`. Where: `opencode` (export each
-    child the parent's tool parts name, `state.metadata.sessionId`, into its
-    own log, with `Transcript.Subagents`) and the CLI's OpenCode adapter
-    (`result.agent.id`, which it sets).
-
 - **105. What OpenCode's contract test leaves out.** _(OpenCode)_ Done:
     `internal/opencode/contract_test.go` (`mise run test:agents`, and a
     nightly job each for the latest OpenCode 1.x and 2.x) runs the real
     `opencode run` in each checkout case (a subfolder and a link
     included) and checks the version read, `db path` / `debug paths db`,
     `session list`, the export's shape, and that `Expect` and `Follow` take
-    the new session, with and without a relative `OPENCODE_DB`
+    the new session, with and without a relative `OPENCODE_DB`, and
+    `TestContractSubagent` that a running `task` call (OpenCode 2's
+    `subagent`) names its subagent, whose export names the root as its
+    parent, and that the CLI's adapter links the completed call to it
     ([docs](agent-contract-tests.md)). What is left: the terminal UI's
     session (the test runs `opencode run`, which writes to the same
     database), an absolute `OPENCODE_DB`, a build of another release
@@ -983,21 +994,174 @@ Missing features, gaps for less common options, and robustness.
     each agent's command package (a process check like Codex's
     `otherCodex`), before launch.
 
+- **169. `list` leaves out a root's subagents.** _(OpenCode)_ What: count
+    a root's subagents' unacked events in `list`'s counts, and show a
+    subagent's failed export in its root's transcript status. Why: `list`
+    shows root sessions only and reads only the root's stream state and
+    log, so a root whose subagent still has events to send, or whose
+    subagent's last export failed (`<child>.export-failed`), shows as all
+    sent. Codex's `list` likewise reads only the root's stream state.
+    Where: `internal/stream/list.go` and each agent's `List`
+    (`opencode.List`: the child folder; `codex.List`: the subagents'
+    stream states, `<root>:agent:<thread>`).
+
+- **121. A nested subagent's failed first export isn't retried after its
+    launcher's last export.** _(OpenCode)_ What: retry a subagent whose
+    first export (or start) failed on the next change, not only when its
+    launcher names it again. Why: a subagent is followed only from its
+    launcher's export (`adopt`), and one that failed isn't tracked, so
+    only that export names it again; the root is exported on every change, but a
+    subagent launcher, once final-exported, isn't exported again until it
+    is active again, so its failed subagent is never streamed. Where:
+    `opencode` (`follow.go`, `follow`: keep the failed ones, with their
+    launcher, to try on the next change).
+
+- **124. What the subagent tests leave out.** _(OpenCode)_ What: test, at
+    the ingest level, an undone launching message in the middle of a run;
+    resuming a half-streamed subagent through the command (nothing lost or
+    duplicated, and an identical seq 1 when its `session.open` was never
+    acked); `--unstreamed` showing the root only; and a `metadata.background`
+    call from a real OpenCode. Why: the unit tests of `internal/opencode`
+    cover these with the fake `opencode`, not through the command and the
+    `httptest` ingest, and no real OpenCode has run a background subagent
+    under test. Where: `internal/stream/opencode` (`opencode_test.go`) and
+    `internal/opencode/contract_test.go`.
+
+- **129. A finished OpenCode subagent changed between task calls.**
+    _(OpenCode)_ What: stream, during the run, a change to a finished
+    subagent that no new task call names (the user switches into the child
+    session in OpenCode and prompts it, or reverts in it), e.g. by reading
+    which sessions the database change touched (`session list`'s
+    `updated`) and exporting those. Why: a finished subagent is exported
+    again only when a launcher's new call names it, or once more at the
+    end (within the final flush's 5 s); such a change shows only at the
+    end, or not at all past that time. We have not confirmed OpenCode
+    lets a user do this (tests never run real OpenCode). Where: `opencode`
+    (`follow.go`, `look` and `due`; `cli.go`'s session list).
+
+- **161. A resumed Codex subagent's continuation isn't followed.**
+    _(Codex)_ What: follow a Codex subagent's continuation files
+    (`rollout-…-<thread>_<window id>.jsonl`, which Codex saves when a
+    subagent is resumed), as the root's are, through a redacted log of its
+    files' lines. Why: only a subagent's first file is located and
+    streamed, so the turns Codex saves to a resumed subagent's
+    continuation are missing from its stream, which ends with the root as
+    if complete.
+    The same holds when a resumed root re-activates a subagent of an
+    earlier run (the resumed root sends it a message): its
+    spawn record is old, its first file is found and streamed again from
+    its stream's last ack, but its new turns, saved to a continuation,
+    are not. Where: `codex` (`subagents.go`: `locateChildIn`, `startChild`;
+    a `rolloutChain` per subagent, as `rollout_follow.go` keeps the
+    root's), with a contract test that resumes a subagent, and one that
+    resumes a root whose subagent is then messaged again, to see where
+    Codex saves their next turns.
+
+- **162. A Codex subagent stopped by the item-path guard is left open.**
+    _(Codex)_ What: close a subagent's stream without reading on, when its
+    rollout turns out to take the item path after its stream started.
+    Why: a subagent streams with the response_item adapter from its
+    start, before its first turn decides its path, so what was sent before
+    the decision used that adapter; the guard (`itemPath`) then stops the
+    stream so nothing more is, which leaves it open: the viewer shows it
+    live with nothing following it. Closing it needs a way to end a
+    `sessionsource.Session` without reading on (`Ended` and `Flush` send
+    what the transcript has first, through the wrong adapter). Where: `sessionsource` (an end
+    that sends only `session.close`), then `codex` (`subagents.go`,
+    `itemPath`); or, better, an item-path adapter for subagents once a
+    Codex writes them so.
+
+- **163. The Codex root follower's read-failure lines alternate.**
+    _(Codex)_ What: say "can't read its saved file for now" and "its saved
+    files can be read again" once each per failure. Why: while the rescan
+    for continuations fails to read (a day folder unreadable, say) but the
+    session's files sync, each tick's rescan reports the failure
+    (`readError` sets `unread`) and the next sync clears it
+    (`copyChain` and `startStream` report it readable again), so the two
+    lines alternate every second in the log. On `main` too, before
+    subagents. Where: `codex` (`rollout_follow.go`: `fire`'s rescan, a
+    separate flag for the rescan's failure from the files' own).
+
+- **166. A Codex subagent's file rewritten in place mid-read is read on.**
+    _(Codex, sessionsource)_ What: check a subagent's `session_meta`
+    before every read, not only at each open. Why: every open its stream
+    makes checks it (`openChild`), and a rewrite seen at the file's end
+    (`checkTail`) starts a new stream, whose open fails, so the stream
+    stops; but a file truncated and rewritten in place, longer, while the
+    stream is mid-read (a backlog larger than a batch, a send in flight)
+    is read on from the stream's offset through the handle it holds, with
+    no open, until the follower's own check (`reverified`, at the file's
+    next change) stops it. Codex only appends, so this takes a rewrite
+    no Codex makes. Where: `sessionsource` (a `Transcript` hook run
+    before each read of a held file, or `checkTail` at every read as
+    `RewritesInPlace` does, without its replay), then `codex`
+    (`subagents.go`, `startChild`).
+
+- **167. A subagent never streamed still gets its launcher's card.**
+    _(Codex, Claude, OpenCode, sessionsource)_ What: send no
+    `subagent.spawned`, or one marked not streamed, for a subagent the
+    follower won't stream. Why: the CLI's adapter makes the cards from the
+    launcher's transcript (the spawn call), before and apart from what the
+    follower decides, so a Codex subagent refused for its parent, written
+    only after codex exited, or named by a fork's copied spawn records
+    gets a card whose `childSessionId` never has a stream; the viewer
+    links to a session that never exists. The same holds for Claude and
+    OpenCode subagents (120 is OpenCode's refusals). Where:
+    `sessionsource` (a `SubagentNaming` hook the follower answers, to
+    withhold or mark a card for a child it won't stream, the card held
+    until it decides), then `codex` (`subagents.go`), `claude` and
+    `opencode`; or entire-api and the viewer, showing a card whose child
+    never streamed as "not streamed".
+
+- **168. A resume streams a Codex subagent closed before again in full.**
+    _(Codex)_ What: skip a subagent whose stream is already closed on the
+    server when a resumed root finds it again. Why: on a resume the spawn
+    records are read from line 1, so every subagent of the earlier runs is
+    tracked and started again; a closed stream isn't resumed
+    (`livestream` starts a new one from seq 1), so its events are sent
+    again in full and it is closed again. The stored result is right, but
+    the viewer shows the subagent live again for a moment, and the
+    closing line counts its events as delivered (as "N resent": the
+    closed stream's events but its `session.close`; a new stream started
+    for another reason, a format change or a transcript rewritten, says
+    none resent, as its events aren't the earlier stream's). Where: `codex` (`subagents.go`, `startChild`: ask the stream
+    state, through `Config`, whether the child's stream is closed, and
+    leave it unstarted, said once, unless its file grew since), with
+    `livestream` telling a closed saved stream (`ReadSaved` has it).
+
 ## Low
 
 Edge cases, checks and tidying.
 
-- **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins the
-    nightly tag `v0.13.5-nightly.202611160626.76f1b5129`, the CLI's `main`
-    at the merge of entireio/cli#2953 (the Codex rollout adapter and
-    `CodexItemRolloutDecider`; it includes #2904, the Pi adapter, and #2858,
-    #2859 and #2862, per-call usage and model on the Claude, Codex and Pi
-    records). Pin the first release that contains it. Why: a nightly names
+- **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins
+    entireio/cli#3343's merge on `main`
+    (`transcript.NewCodexResponseRolloutAdapter`, for Codex's subagents),
+    after the nightly `v0.13.8-nightly.202612110619.1cbf12a83`, which
+    includes
+    `v0.13.7-nightly.202612040616.f95c480b1`, the first with
+    entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi
+    and Codex adapters; it includes #2953, the Codex rollout adapter and
+    `CodexItemRolloutDecider`, #2904, the Pi adapter, and #2858, #2859 and
+    #2862, per-call usage and model on the Claude, Codex and Pi records).
+    Pin the first release that contains it. Why: a nightly names
     a build of `main`, a release a tested one. A pseudo-version pin must
     stay on its repo's default branch: `mise run lint:pins` (run by `mise
     run lint` in CI) fails otherwise. Where: `go.mod` (the format string
     includes the CLI version, so streams restart once), checked with
     `stream-replay --check`.
+
+- **116. `stream-replay --check` once entire-api folds anchors.**
+    _(Dependencies, release and cleanup)_ What: change the check's anchor
+    rule when entire-api pins a CLI that knows the `anchor` op. Why: the
+    stream sends `anchor` records since the CLI bump to
+    `v0.13.7-nightly.202612040616.f95c480b1` (entireio/cli#3278), and
+    entire-api (change 1054) stores them without folding them, so the check
+    leaves anchor-only keys out of creation order and `messageCount`, as
+    the server does. A server that folds anchors gives them a position and
+    counts them (and may render them), and the check would then report a
+    mismatch on every anchored session. Where: `tools/stream-replay`
+    (`expect`, and the `httptest` model's ingest in `check_test.go`),
+    and the spec's "When a snapshot matches a transcript".
 
 - **62. Agent arguments read without the agents' option tables.** _(Command shape)_ What:
     watch for the cases the session options are misread in, now that each
@@ -1087,16 +1251,22 @@ Edge cases, checks and tidying.
     a turn with tool calls), then `sessionsource` if replays are frequent
     (hold back a trailing `turn_ended` line instead of replaying).
 
-- **52. Cursor IDE sessions and chats without a meta.json.** _(Cursor)_ What: list and
-    resume sessions that have a transcript but no chat in the CLI's
-    session list (the Cursor IDE's agent writes to the same projects
-    folder), and chats whose `meta.json` is missing outside the checkout
-    root's bucket. Why: the session's folder comes from its chat's
-    `meta.json`, since the transcript has no header; without it the
-    folder can't be told from the lossy projects folder name, so `list`
-    leaves them out and a resume refuses them (Cursor rebuilds a missing
-    `meta.json` from `store.db`, which this package doesn't read). Where:
-    `cursor` (`List`, `Locate`), with the IDE's own session store.
+- **52. Cursor IDE sessions and chats without a meta.json.** _(Cursor)_ What:
+    verify a Cursor IDE session's exact checkout folder from the IDE's own
+    session store (rather than the lossy `folderName` of the projects folder),
+    and handle CLI chats whose `meta.json` is missing outside the checkout
+    root's bucket. Done: `List` and `LocateAttach` (`entire stream attach
+    cursor:<id>`) now discover Cursor IDE transcripts directly in the checkout
+    root's projects folder (`projects/<folder>/agent-transcripts/<id>/<id>.jsonl`),
+    while `Locate` (`entire stream cursor -- --resume`) stays CLI-only since
+    `cursor-agent` requires a `chats/` `store.db`. Why: the transcript itself
+    has no folder header, and `.workspace-trusted` appears to be written by
+    `cursor-agent` rather than the IDE (unverified for IDE-only folders), so
+    two paths that collide under `folderName` (non-ASCII or punctuation mapped
+    to `-`) cannot be told apart reliably without the IDE's own session store,
+    and Cursor rebuilds a missing CLI `meta.json` from `store.db`, which this
+    package doesn't read. Where: `cursor` (`List`, `Locate`, `LocateAttach`),
+    with the IDE's own session store.
 
 - **56. Verify the rest of the design against a real Cursor.** _(Cursor)_ What: check
     that `--add-dir` doesn't change the projects folder, and `--resume <id>`
@@ -1181,8 +1351,14 @@ Edge cases, checks and tidying.
     nothing while the database changed under it by one confirming export; a
     write landing during that confirming export (which asks for no other, or
     opencode's own touch would loop) waits for the session's next change or
-    the export at the end. Where: `opencode` (`follower.look`): OpenCode's
-    own `time.updated` of the session, via `session list`.
+    the export at the end. The fingerprint is shared by the root and its
+    subagents, so a write to one session landing while another's export
+    runs waits the same way when that export is a confirming one or itself
+    changed something (only the session that changed is exported again).
+    Nothing is lost; the session lags until its next change or the end.
+    Where: `opencode` (`follower.look`, `take`): OpenCode's own
+    `time.updated` of each session, via `session list` (roots only: a
+    subagent's from its export).
 
 - **107. OpenCode's other modes.** _(OpenCode)_ What: stream `opencode run`,
     `mini`, `--server` (OpenCode 2), a project path, and `-s <new id>`
@@ -1265,3 +1441,142 @@ Edge cases, checks and tidying.
     comment, a note that another live session edited the same file, item
     83). Where: `stream/agentrun` (`Launch`), with a server channel
     to design in entire-api.
+
+- **117. Queued prompts in the CLI's Claude adapter.** _(Dependencies,
+    release and cleanup)_ What: move the reading of a prompt Claude
+    absorbed mid-turn (a `queued_command` attachment, `commandMode`
+    `"prompt"`) as a user message from `internal/claude` (`queued.go`)
+    into the CLI's `transcript.NewClaudeAdapter` and `Convert`, then drop
+    `claude.NewAdapter`, `claude.Export` and the `claude/2` tag. Also
+    decide, with a real sample, whether other modes a user types (Claude's
+    `!` bash mode, if it is queued as a `queued_command` too) are prompts.
+    Why: `Convert` drops these prompts for checkpoints as well, so a
+    checkpoint's transcript shows the answer without its prompt; the
+    stream reads them only because its adapter wraps the CLI's. The shape
+    has held from 2.1.295 to 2.1.339 (a review scan of 174 such prompts
+    across 18 versions, string and text-block prompts, none in subagent
+    files); an agent contract test that types mid-turn into the real
+    `claude` would catch a change of shape.
+    Where: the CLI's `transcript/jsonl_records.go` and `compact.go`; here
+    `internal/claude/queued.go`, `tools/stream-replay` (`agents`), and
+    `internal/agentcontract`.
+
+- **119. The CLI's subagent file locations in an exported package.**
+    _(Dependencies, release and cleanup)_ What: move the CLI's logic that
+    finds a subagent's file (Codex's `rolloutsBySessionID` and
+    `loadVerifiedRollout`, Claude's `ResolveSubagentTranscriptPath`) into
+    an exported CLI package. Why: it is unexported (under `cmd/`), so
+    entire-stream copies it, and the copies can drift from the CLI's
+    checkpoints. Where: entireio/cli, then `claude` and `codex` import it.
+
+- **120. Cards for refused OpenCode subagents link to no stream.**
+    _(OpenCode)_ What: send no `subagent.spawned`, or one marked as not
+    streamed, for a subagent the follower refused. Why: `subagentNaming`
+    names any valid ID within 128 characters, so a subagent refused for
+    its parent (`info.parentID`) or by the cap of 256 still gets a card
+    whose `childSessionId` has no stream. Where: `opencode`
+    (`subagents.go`, `subagentNaming`, told the follower's refusals).
+
+- **122. An OpenCode subagent whose export or start keeps failing.**
+    _(OpenCode)_ What: back off, or give up after some failures, when a
+    subagent's export or start keeps failing (one deleted, say), and bound
+    the closing summary's lines for subagents never started. Why: a failed
+    subagent is exported again on every change of the database while it is
+    due, and one never started (`unstarted`, its first export or its start
+    failed) every time its launcher is exported, one `opencode` run (about
+    0.4 s, at most 30 s) each time; and each never started gets its own
+    `NotStreaming` line at the end, so many can pass the 32 serious lines
+    `agentrun`'s `Status` keeps, crowding out other ones. Where: `opencode`
+    (`follow.go`, `due`, `follow` and `finish`).
+
+- **123. A resume exports every seeded OpenCode subagent at once.**
+    _(OpenCode)_ What: export the subagents seeded from the child folder
+    lazily (when a launcher names them, or when the database changes for
+    them). Why: a resume's first look exports each one once, up to 256
+    exports of about 0.4 s each, so the root's next changes wait until
+    that look is done. Where: `opencode` (`follow.go`, `seed`).
+
+- **125. A resume can export a seeded nested OpenCode subagent twice.**
+    _(OpenCode)_ What: export a seeded subagent once on a resume even when
+    it is listed before its launcher. Why: seeded subagents are exported in
+    the child folder's order; a nested one listed before its launcher is
+    exported first, then its launcher's first export (which has no task
+    parts noted yet) takes its call for a new one and asks for another
+    export. One extra `opencode` run; no event is duplicated. Where:
+    `opencode` (`follow.go`, `seed` and `adopt`: seed a launcher's parts,
+    or order seeded subagents after their launchers).
+
+- **126. The OpenCode subagent cap is reported once per refused
+    subagent.** _(OpenCode)_ What: say the cap of 256 subagents once a
+    session. Why: each refusal names its subagent, so `reportOnce` says the
+    cap again for every subagent past it. Where: `opencode` (`follow.go`,
+    `follow` and `seed`, through `skip`).
+
+- **128. OpenCode sessions and the 32 MiB cap.** _(OpenCode)_ What:
+    check how entire-api counts a replaced message toward its 32 MiB per
+    session, and send less of a message that grows if it counts every
+    copy. Why: a message that changes is sent again whole each time (at
+    most once a second while it streams), so a long reply, or a subagent
+    that works long, may reach the cap, past which its stream stops, well
+    before its transcript is that large (each subagent is a stream of its
+    own, with its own cap). Where: entire-api's ingest count, else
+    `opencode` (the log's lines: a growing message's parts apart); see 3
+    and 102.
+
+- **164. A Codex spawn's task isn't shown.** _(Codex)_ What: send the
+    spawn's task (its `message` argument) as `subagent.spawned`'s `task`.
+    Why: in the rollouts of Codex's own model provider the `message` is
+    encrypted, and a plain string can't be told from an encrypted one by
+    its shape, so `describeSpawn` sends an empty task rather than risk
+    showing ciphertext; the card shows the task name only. Where: `codex`
+    (`subagents.go`, `describeSpawn`), once the encrypted form is known
+    (a marker or a field beside it), or the task read from the subagent's
+    own first user message.
+
+- **165. Old day folders are watched for a late-resumed session's
+    subagents.** _(Codex)_ What: nothing, unless it costs. Why: a
+    subagent's day folders come from its thread ID's time, so a session
+    resumed weeks after a subagent ran watches that subagent's old day
+    folders (three a subagent: its day and the days either side, fewer
+    as they share days) for as long as it streams; with kqueue each
+    watched folder holds a descriptor per entry. Bounded: at most 768
+    day folders are watched for subagents in a run (`foldersPer` times
+    the limit, refused subagents' included, as a watch is never
+    released), past which a subagent's file is read every second
+    instead. Harmless so far. Where: `codex` (`subagents.go`,
+    `childDays` and `watchChild`: stop watching a located subagent's
+    other day folder, or a finished subagent's).
+
+- **118. The agent outlives a killed `entire stream`.** _(Client robustness)_
+    What: end the agent's process tree when `entire stream` dies with the
+    agent running. On Windows: a job object with
+    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (and `JOB_OBJECT_LIMIT_BREAKAWAY_OK`,
+    never silent breakaway), either the CLI's around each plugin
+    (`TerminateJobObject` on its force-quit and cancel timeout, the kill
+    cleared when the plugin exits by itself) or this plugin's around the
+    agent (cleared when the agent exits). On Linux, `Pdeathsig`; macOS has
+    no equivalent. Why: nothing ties the agent's life to this process's.
+    When `entire` kills it (a second Ctrl-C, then up to 5 s; on Windows one
+    Ctrl-C, then 30 s), when it is ended alone (Task Manager, `taskkill /F`
+    without `/T`) or crashes where no panic is recovered, the agent runs on
+    unobserved and its session stays open (shown live until an hour idle).
+    On Windows it shares the console with the shell. Rare: a raw-mode TUI
+    reads Ctrl-C as a key, so the console sends no Ctrl-C event; the
+    triggers are headless runs (`claude -p`, `pi -p`) whose agent ignores
+    Ctrl-C, scripts sending console control events, and kills of this
+    process alone. A panic in the follow or in a stream's loop (the
+    transcript's parsing) no longer triggers it: `Launch` and `livestream`
+    recover them. Recovery: close the console or end the agent, then
+    resume the session (stop the agent first: nothing keeps a resume from
+    running a second agent on the session). Side effects to check before
+    either job object: OpenCode 2's shared background service (killed, or
+    refused a breakaway), `internal/selfupdate`'s background upgrade and
+    the CLI's detached hook workers (`execx.SpawnDetached`), killed on a
+    force-quit. Where: the CLI's `cmd/entire/cli/plugin.go`
+    (`runTrackedPlugin`, `ForceQuitPlugins`, `configurePluginCancel`), or
+    here `stream/agentrun` (`Launch`, `launch_windows.go`).
+    Decision (2026-12-14): reactive. No job object until a real report
+    needs one. In place: panics in the follow and in a stream's loop are
+    recovered, so the agent keeps its parent, and crashes are written to
+    the session's status log. Kills (force-quit, cancel timeout, Task
+    Manager) still orphan the agent and leave no trace in the log.

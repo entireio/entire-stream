@@ -147,13 +147,29 @@ func expect(src []byte, a agent) (expectation, error) {
 	adapter := a.adapter()
 	e := expectation{lines: map[string]transcript.Line{}}
 	seen := map[string]bool{}
+	// entire-api folds with the CLI it pins, which knows no anchor op: it
+	// stores an anchor record but makes no message of it, and skips the
+	// records that target an id only an anchor introduced until a message
+	// record takes the id (entire-api's livesession unknownRecord and
+	// View.foldable). So an anchor line is Convert's but no snapshot message:
+	// it has no position and messageCount leaves it out.
+	anchorOnly := map[string]bool{}
 	for line := range bytes.Lines(src) {
-		touched, err := folder.Apply(adapter.Feed(line))
+		records := adapter.Feed(line)
+		touched, err := folder.Apply(records)
 		if err != nil {
 			return expectation{}, fmt.Errorf("fold the transcript's records: %w", err)
 		}
+		for _, r := range records {
+			switch {
+			case r.Op == transcript.OpAnchor && !seen[r.ID]:
+				anchorOnly[r.ID] = true
+			case r.Op == transcript.OpMessage:
+				delete(anchorOnly, r.ID)
+			}
+		}
 		for _, id := range touched {
-			if !seen[id] {
+			if !seen[id] && !anchorOnly[id] {
 				seen[id] = true
 				e.order = append(e.order, id)
 			}

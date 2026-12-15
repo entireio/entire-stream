@@ -4,12 +4,16 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/entireio/cli/redact"
+	"github.com/entireio/cli/transcript"
 )
 
 // Its fake entire is a shell script.
@@ -32,7 +36,7 @@ func TestCheckMatchesARedactedReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	entire := filepath.Join(dir, "entire")
-	if err := os.WriteFile(entire, []byte("#!/bin/sh\necho tok-123\n"), 0o700); err != nil {
+	if err := os.WriteFile(entire, []byte("#!/bin/sh\ncase \"$1\" in redaction-config) echo '{\"scanners\":{\"betterleaks\":true,\"goredact\":false},\"pii\":{\"enabled\":false},\"user_rules_checked\":true}'; exit 0;; esac\necho tok-123\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	common := []string{"--transcript", file, "--session", "s1", "--api", api, "--repo-id", testRepoID, "--entire", entire}
@@ -88,7 +92,7 @@ func TestCheckMatchesARedactedCodexReplay(t *testing.T) {
 	for path, content := range map[string]string{
 		first:                        turn(id, "1", "deploy with "+fakeAWSKey+" to "+fakeDBURL),
 		next:                         turn(window, "2", "and again"),
-		filepath.Join(dir, "entire"): "#!/bin/sh\necho tok-123\n",
+		filepath.Join(dir, "entire"): "#!/bin/sh\ncase \"$1\" in redaction-config) echo '{\"scanners\":{\"betterleaks\":true,\"goredact\":false},\"pii\":{\"enabled\":false},\"user_rules_checked\":true}'; exit 0;; esac\necho tok-123\n",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 			t.Fatal(err)
@@ -125,5 +129,95 @@ func TestCheckMatchesARedactedCodexReplay(t *testing.T) {
 	if err := run(t.Context(), []string{"--transcript", first, "--transcript", next, "--check", "--session", "s1"}, &out, &out); err == nil ||
 		!strings.Contains(err.Error(), "except for --agent codex") {
 		t.Fatalf("two transcripts for claude: %v", err)
+	}
+}
+
+// A Claude transcript with a turn anchor in each turn, replayed to a server
+// that, like entire-api, stores anchors but makes no message of them,
+// matches --check: the anchors are Convert lines but no snapshot messages,
+// so they take no position and messageCount leaves them out.
+func TestCheckMatchesAnAnchoredReplay(t *testing.T) {
+	srv, api := newServer(t, "claude-code")
+	dir := t.TempDir()
+	const session = "8b89dece-0f9b-4965-8436-fcec80f5ea06"
+	uuid := func(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+	var lines []string
+	for turn, prompt := range []string{"rename the flag", "and its test"} {
+		n := turn * 3
+		anchor, err := transcript.FormatTurnAnchor("claude-code", session, fmt.Sprintf("3f9c1a7b2e4%d", turn))
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := json.Marshal([]string{anchor + "\n\nEntire is enabled for this repo."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines,
+			`{"type":"user","message":{"role":"user","content":"`+prompt+`"},"uuid":"`+uuid(n+1)+`","timestamp":"2026-12-04T09:00:0`+strconv.Itoa(n+1)+`.000Z","sessionId":"`+session+`"}`,
+			`{"type":"attachment","attachment":{"type":"hook_additional_context","content":`+string(content)+`,"hookName":"UserPromptSubmit","hookEvent":"UserPromptSubmit"},"uuid":"`+uuid(n+2)+`","timestamp":"2026-12-04T09:00:0`+strconv.Itoa(n+2)+`.000Z","sessionId":"`+session+`"}`,
+			`{"type":"assistant","message":{"model":"claude-opus-5-5","id":"msg_0`+strconv.Itoa(turn)+`","type":"message","role":"assistant","content":[{"type":"text","text":"Done."}]},"uuid":"`+uuid(n+3)+`","timestamp":"2026-12-04T09:00:0`+strconv.Itoa(n+3)+`.000Z","sessionId":"`+session+`"}`,
+		)
+	}
+	file := filepath.Join(dir, "anchored.jsonl")
+	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entire := filepath.Join(dir, "entire")
+	if err := os.WriteFile(entire, []byte("#!/bin/sh\ncase \"$1\" in redaction-config) echo '{\"scanners\":{\"betterleaks\":true,\"goredact\":false},\"pii\":{\"enabled\":false},\"user_rules_checked\":true}'; exit 0;; esac\necho tok-123\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	common := []string{"--transcript", file, "--session", "s1", "--api", api, "--repo-id", testRepoID, "--entire", entire}
+
+	var out bytes.Buffer
+	replayArgs := append([]string{"--work", filepath.Join(dir, "work.jsonl"), "--interval", "1ms", "--flush-timeout", "10s"}, common...)
+	if err := run(t.Context(), replayArgs, &out, &out); err != nil {
+		t.Fatalf("replay: %v\n%s", err, out.String())
+	}
+	srv.mu.Lock()
+	sent := bytes.Join(srv.bodies, []byte("\n"))
+	srv.mu.Unlock()
+	if got := bytes.Count(sent, []byte(`"op":"anchor"`)); got != 2 {
+		t.Fatalf("requests carry %d anchor records, want 2", got)
+	}
+	out.Reset()
+	if err := run(t.Context(), append([]string{"--check"}, common...), &out, &out); err != nil ||
+		!strings.Contains(out.String(), "MATCH") || !strings.Contains(out.String(), "fold messages 4 (= session.messageCount 4)") {
+		t.Fatalf("check: %v\n%s", err, out.String())
+	}
+}
+
+// A Codex subagent's saved rollout takes the response_item path, as
+// `entire stream codex` streams it: replayed as the root's child with
+// --agent codex, --check matches for it, and for its parent's rollout (the
+// item path). The pair is internal/codex's committed fixture.
+func TestCheckMatchesACodexSubagentReplay(t *testing.T) {
+	const root = "01a262f1-e510-71a3-88da-303e44e511cc"
+	fixtures := filepath.Join("..", "..", "internal", "codex", "testdata", "subagent")
+	for _, c := range []struct {
+		name, session string
+		extra         []string
+	}{
+		{"child.jsonl", root + ":agent:01a262f1-e743-7680-a699-d45293b8f3e8", []string{"--parent", root}},
+		{"parent.jsonl", root, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, api := newServer(t, "codex")
+			dir := t.TempDir()
+			entire := filepath.Join(dir, "entire")
+			if err := os.WriteFile(entire, []byte("#!/bin/sh\ncase \"$1\" in redaction-config) echo '{\"scanners\":{\"betterleaks\":true,\"goredact\":false},\"pii\":{\"enabled\":false},\"user_rules_checked\":true}'; exit 0;; esac\necho tok-123\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			common := append([]string{"--agent", "codex", "--transcript", filepath.Join(fixtures, c.name), "--session", c.session,
+				"--api", api, "--repo-id", testRepoID, "--entire", entire}, c.extra...)
+			var out bytes.Buffer
+			replayArgs := append([]string{"--work", filepath.Join(dir, "work.jsonl"), "--interval", "1ms", "--flush-timeout", "10s"}, common...)
+			if err := run(t.Context(), replayArgs, &out, &out); err != nil {
+				t.Fatalf("replay: %v\n%s", err, out.String())
+			}
+			out.Reset()
+			if err := run(t.Context(), append([]string{"--check"}, common...), &out, &out); err != nil || !strings.Contains(out.String(), "MATCH") {
+				t.Fatalf("check: %v\n%s", err, out.String())
+			}
+		})
 	}
 }

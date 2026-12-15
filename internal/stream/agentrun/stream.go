@@ -28,6 +28,7 @@ import (
 const (
 	APIEnv    = "ENTIRE_STREAM_API"     // entire-api base URL instead of the repo's cell
 	repoIDEnv = "ENTIRE_STREAM_REPO_ID" // repo ULID instead of the resolved one
+	webURLEnv = "ENTIRE_WEB_BASE_URL"   // web app origin instead of the API host's site
 )
 
 // entireBin is the entire CLI that gives the token ('entire auth token')
@@ -39,7 +40,11 @@ const entireBin = "entire"
 type Streaming struct {
 	Client  *livestream.Client
 	Starter *LinkStarter
+	link    func(string) string
 }
+
+// Link is the live link line for session id.
+func (s *Streaming) Link(id string) string { return s.link(id) }
 
 // StartStreaming prepares the state directory (kept out of git), checks
 // the credentials, opens the stream client on the state directory for the
@@ -57,6 +62,10 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 	}
 	if err := project.ExcludeState(ctx); err != nil {
 		return nil, err
+	}
+	redactionStatus, err := ConfigureRedaction(ctx, entireBin, project.Repo, status.Line)
+	if err != nil {
+		return nil, fmt.Errorf("start the live stream: %w", err)
 	}
 	creds := newCredentials(o, project.Repo)
 	client := livestream.NewClient(livestream.Config{
@@ -85,9 +94,12 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 		client.Close()
 		return nil, err
 	}
+	var repo string
 	if apiURL != "" {
-		status.Printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", status.agent, project.Repo, apiURL, repoID)
+		repo, _ = creds.Repo(ctx) //nolint:errcheck // best effort: Target already cached it; empty falls back to the API URL
+		status.Printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (%s)", status.agent, project.Repo, apiURL, repoID, redactionStatus.Summary())
 	}
+	lt := linkTarget{apiURL: apiURL, repoID: repoID, repo: repo, web: os.Getenv(webURLEnv)}
 	starter := &LinkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{
 			CLIVersion:    cliVersion(ctx, creds, status.Line),
@@ -96,10 +108,14 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 		}),
 		link: func(id string) {
 			_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // a new Pi or Droid session's log, now that its ID is known; else the lines stay kept
-			status.Line(liveLink(id, apiURL, repoID))
+			status.Line(liveLink(id, lt))
 		},
 	}
-	return &Streaming{Client: client, Starter: starter}, nil
+	return &Streaming{
+		Client:  client,
+		Starter: starter,
+		link:    func(id string) string { return liveLink(id, lt) },
+	}, nil
 }
 
 // newCredentials is the token and target of checkout repo, for login
@@ -211,13 +227,62 @@ func (s *LinkStarter) Start(ctx context.Context, t sessionsource.Transcript) (se
 	return sess, nil
 }
 
-// liveLink describes where session id can be watched: the API's viewer
-// stream, once the target is known.
-func liveLink(id, apiURL, repoID string) string {
-	if apiURL == "" {
+// linkTarget is what a session's live link is built from: the stream target,
+// the repo's path on Entire ("/gh/OWNER/REPO", "" when unknown) and the
+// ENTIRE_WEB_BASE_URL override ("" when unset).
+type linkTarget struct{ apiURL, repoID, repo, web string }
+
+// liveLink describes where session id can be watched, once the target is
+// known: its page in the Entire web app, else the API's viewer stream.
+func liveLink(id string, t linkTarget) string {
+	if t.apiURL == "" {
 		return "live: session " + id
 	}
-	return "live: session " + id + " at " + apiURL + "/api/v0/repos/" + url.PathEscape(repoID) + "/stream/sessions/" + url.PathEscape(id) + "/events"
+	if page := livePage(id, t); page != "" {
+		return "live: session " + id + " at " + page
+	}
+	return "live: session " + id + " at " + t.apiURL + "/api/v0/repos/" + url.PathEscape(t.repoID) + "/stream/sessions/" + url.PathEscape(id) + "/events"
+}
+
+// livePage is session id's page in the web app,
+// <web>/<forge>/<project>/<repo>/live/<id>, or "" when the web origin or the
+// repo's path is unknown.
+func livePage(id string, t linkTarget) string {
+	web := webOrigin(t.apiURL, t.web)
+	parts := strings.Split(strings.Trim(t.repo, "/"), "/")
+	if web == "" || len(parts) != 3 || slices.Contains(parts, "") {
+		return ""
+	}
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return web + "/" + strings.Join(parts, "/") + "/live/" + url.PathEscape(id)
+}
+
+// webOrigin picks the web app's origin as the entire CLI does for its
+// browser links (auth.WebBaseURL): the ENTIRE_WEB_BASE_URL override when set,
+// else by the API host's site: https://entire.com for entire.io and its
+// subdomains (the cells, staging), https://partial.to for partial.to. Any
+// other host (loopback, custom) has no known web app: "".
+func webOrigin(apiURL, override string) string {
+	if override = strings.TrimRight(strings.TrimSpace(override), "/"); override != "" {
+		if u, err := url.Parse(override); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			return override
+		}
+		return ""
+	}
+	u, err := url.Parse(apiURL)
+	if err != nil {
+		return ""
+	}
+	switch host := strings.ToLower(u.Hostname()); {
+	case host == "entire.io" || strings.HasSuffix(host, ".entire.io"):
+		return "https://entire.com"
+	case host == "partial.to" || strings.HasSuffix(host, ".partial.to"):
+		return "https://partial.to"
+	default:
+		return ""
+	}
 }
 
 // cliVersionEnv is set by the entire CLI's external-command dispatcher to its

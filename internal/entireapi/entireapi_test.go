@@ -18,11 +18,12 @@ import (
 )
 
 const (
-	testToken  = "eyJhbGciOiJIUzI1NiJ9.c2VjcmV0LXRva2Vu.c2lnbmF0dXJl"
-	testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
-	viewOut    = "view.out"
-	localAPI   = "http://localhost:8082"
-	viewJSON   = `{"repo":"/gh/acme/web","repoId":"` + testRepoID + `","apiUrl":"` + localAPI + `/"}`
+	testToken    = "eyJhbGciOiJIUzI1NiJ9.c2VjcmV0LXRva2Vu.c2lnbmF0dXJl"
+	testRepoID   = "01M5CMNQ3J4T730J7VG190KSD0"
+	testRepoPath = "/gh/acme/web"
+	viewOut      = "view.out"
+	localAPI     = "http://localhost:8082"
+	viewJSON     = `{"repo":"` + testRepoPath + `","repoId":"` + testRepoID + `","apiUrl":"` + localAPI + `/"}`
 )
 
 // fakeEntire is a fake entire binary whose replies are files in dir: for each
@@ -119,6 +120,9 @@ func TestTokenAndTargetAreCachedUntilRefreshed(t *testing.T) {
 		if err != nil || apiURL != localAPI || repoID != testRepoID {
 			t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
 		}
+		if repoPath, err := r.Repo(ctx); err != nil || repoPath != testRepoPath {
+			t.Fatalf("Repo = %q, %v; want repo view's repo", repoPath, err)
+		}
 	}
 	if got := f.calls(); len(got) != 2 {
 		t.Fatalf("entire ran %d times, want once per command: %q", len(got), got)
@@ -142,6 +146,9 @@ func TestTokenAndTargetAreCachedUntilRefreshed(t *testing.T) {
 		apiURL, repoID, err := r.Target(ctx)
 		if err != nil || apiURL != "https://aws-us-east-2.api.entire.io" || repoID != "01NEWREPO" {
 			t.Fatalf("Target after refresh = %q, %q, %v", apiURL, repoID, err)
+		}
+		if repoPath, err := r.Repo(ctx); err != nil || repoPath != "" {
+			t.Fatalf("Repo after refresh = %q, %v; want none, as repo view gave none", repoPath, err)
 		}
 	}
 	if n, m := f.countCalls("auth token"), f.countCalls("repo view --json"); n != 2 || m != 2 {
@@ -245,6 +252,9 @@ func TestOverridesSkipRepoView(t *testing.T) {
 		if err != nil || apiURL != localAPI || repoID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
 			t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
 		}
+		if repoPath, err := r.Repo(t.Context()); err != nil || repoPath != "" {
+			t.Fatalf("Repo = %q, %v; want none without repo view", repoPath, err)
+		}
 		if err := r.RefreshTarget(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -264,6 +274,26 @@ func TestRepoIDOverrideStillAsksForTheURL(t *testing.T) {
 	}
 	if n := f.countCalls("repo view --json"); n != 1 {
 		t.Fatalf("repo view ran %d times, want 1", n)
+	}
+}
+
+// A repo ID override naming another repo than the checkout's drops repo
+// view's path, so no web page of the checkout's repo is linked; one naming
+// the same repo keeps it.
+func TestRepoIDOverrideOfAnotherRepoHasNoPath(t *testing.T) {
+	f := newFakeEntire(t)
+	f.set(viewOut, `{"apiUrl":"https://aws-us-east-2.api.entire.io","repoId":"01ARZ3NDEKTSV4RRFFQ69G5FAV","repo":"/gh/acme/web"}`)
+	other := entireapi.New(f.bin, "", realDir(t), entireapi.WithRepoID("01BX5ZZKBKACTAV9WEVGEMMVRZ"))
+	if repoPath, err := other.Repo(t.Context()); err != nil || repoPath != "" {
+		t.Fatalf("Repo with another repo's ID = %q, %v; want none", repoPath, err)
+	}
+	same := entireapi.New(f.bin, "", realDir(t), entireapi.WithRepoID("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+	if repoPath, err := same.Repo(t.Context()); err != nil || repoPath != testRepoPath {
+		t.Fatalf("Repo with the checkout's own ID = %q, %v; want repo view's", repoPath, err)
+	}
+	lower := entireapi.New(f.bin, "", realDir(t), entireapi.WithRepoID("01arz3ndektsv4rrffq69g5fav"))
+	if repoPath, err := lower.Repo(t.Context()); err != nil || repoPath != testRepoPath {
+		t.Fatalf("Repo with lowercase checkout ID = %q, %v; want repo view's", repoPath, err)
 	}
 }
 

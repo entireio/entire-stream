@@ -44,10 +44,13 @@ import (
 
 	"github.com/entireio/cli/transcript"
 
+	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/codex"
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/opencode"
 	"github.com/entireio/entire-stream/internal/sessionsource"
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
 )
 
 // agent is what --agent selects: the transcript's adapter, the agent name
@@ -62,12 +65,16 @@ type agent struct {
 }
 
 var agents = map[string]agent{
-	"claude": {name: "Claude Code", label: "claude-code", adapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() }},
+	// A Claude transcript is read as entire stream claude reads it: a prompt
+	// Claude took mid-turn (a queued_command attachment) is a user message.
+	"claude": {name: "Claude Code", label: "claude-code", adapter: claude.NewAdapter, export: claude.Export},
 	"pi":     {name: "Pi", label: "pi", adapter: func() sessionsource.Adapter { return transcript.NewPiAdapter() }},
 	"droid":  {name: "Factory AI Droid", label: "factoryai-droid", adapter: func() sessionsource.Adapter { return transcript.NewDroidAdapter() }},
 	"cursor": {name: "Cursor", label: "cursor", adapter: func() sessionsource.Adapter { return transcript.NewCursorAdapter() }},
 	// A Codex session's saved rollout (sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl),
 	// read as `entire stream codex` reads it.
+	// A subagent's rollout takes the response_item path: parseFlags then
+	// picks that adapter, as entire stream codex does (codexAdapter).
 	codexAgent: {name: "Codex", label: codexAgent, adapter: func() sessionsource.Adapter { return transcript.NewCodexRolloutAdapter() }},
 	// An OpenCode transcript is entire stream's session log
 	// (.entire/tmp/opencode/<id>.redacted.jsonl), not an export.
@@ -79,7 +86,8 @@ const codexAgent = "codex"
 
 // agentHelp is --agent's help.
 const agentHelp = "the transcript's `AGENT`: claude, pi, droid, cursor, codex or opencode. For codex the transcript is a " +
-	"session's saved rollout, as entire stream codex streams it; for opencode, entire stream's session log " +
+	"session's or a subagent's saved rollout, read as entire stream codex streams it (a subagent's, by its session_meta, " +
+	"on the response_item path; stream it with --parent <root> and --session <root>:agent:<thread>); for opencode, entire stream's session log " +
 	"(.entire/tmp/opencode/<id>.redacted.jsonl)"
 
 // options are the command's flags.
@@ -181,7 +189,31 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	case o.stopAfter < 0:
 		return o, errors.New("--stop-after must not be negative")
 	}
+	if *agentName == codexAgent {
+		// A subagent's rollout takes another path than a session's: the
+		// adapter is the one entire stream codex picks for it.
+		adapter, err := codexAdapter(o.transcript)
+		if err != nil {
+			return o, err
+		}
+		o.agent.adapter = adapter
+	}
 	return o, nil
+}
+
+// codexAdapter is the adapter entire stream codex streams the saved rollout
+// at path with (codex.RolloutAdapter, by its session_meta).
+func codexAdapter(path string) (func() sessionsource.Adapter, error) {
+	f, err := os.Open(path) //nolint:gosec // the user's own --transcript
+	if err != nil {
+		return nil, fmt.Errorf("--transcript: %w", err)
+	}
+	defer f.Close()
+	adapter, err := codex.RolloutAdapter(f)
+	if err != nil {
+		return nil, fmt.Errorf("--transcript %s: %w", path, err)
+	}
+	return adapter, nil
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -196,6 +228,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		cwd, err := os.Getwd()
 		if err != nil {
 			return fmt.Errorf("current directory: %w", err)
+		}
+		if _, err := agentrun.ConfigureRedaction(ctx, o.entire, cwd, func(line string) { fmt.Fprintln(stderr, line) }); err != nil {
+			return err
 		}
 		return checkSnapshot(ctx, o, resolver(o, cwd), stdout)
 	}
@@ -250,6 +285,9 @@ func replay(ctx context.Context, o options, out io.Writer) error {
 
 	logf := func(format string, args ...any) {
 		fmt.Fprintf(out, "%s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, args...)...)
+	}
+	if _, err := agentrun.ConfigureRedaction(ctx, o.entire, cwd, func(line string) { logf("%s", line) }); err != nil {
+		return err
 	}
 	client := livestream.NewClient(livestream.Config{
 		Credentials: resolver(o, cwd),

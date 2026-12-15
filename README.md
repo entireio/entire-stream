@@ -15,13 +15,15 @@ you start.
 
 It only reads. Nothing prompts or controls the agent, nothing is written to
 its settings, and no hooks are installed: you start your agent through
-`entire stream` and use it as usual.
+`entire stream` (or attach to an already-running session with
+`entire stream attach <agent>:<session-id>`) and use it as usual.
 
 ## Features
 
 - Live sessions for Claude Code, Codex, OpenCode, Pi, Cursor CLI and Factory
   AI Droid, converted the same way Entire's checkpoints convert them.
-- Claude Code subagents streamed as their own sessions, linked to the parent.
+- Claude Code, Codex and OpenCode subagents streamed as their own sessions,
+  linked to the parent.
 - The model in use.
 - Experimental: the files the agent edits (Claude Code, Codex, OpenCode and
   Pi), sent as it edits them, and `entire stream list --live --touching`, the
@@ -145,9 +147,10 @@ It writes:
 
 Review the files and commit them so the guide applies to your team. Agents
 then check at the start of a task and before editing a file, and stop to ask
-you when a teammate is on the same thing. `--pi` also writes
-`.pi/extensions/entire-stream.ts`, which makes Pi ask before it edits a file
-a teammate's live session edited. `--remove` takes it all out.
+you when a teammate is on the same thing. `--pi` also writes `.pi/extensions/entire-stream.ts`, which makes Pi ask before
+it edits a file a teammate's live session edited and adds `/entire stream` /
+`off` / `status` plus the confirmation-gated `entire_stream` tool. `--remove`
+takes it all out.
 
 Once the guide is in place, you can ask in plain language:
 
@@ -246,7 +249,8 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
 - Switching sessions inside a running agent (`/clear`, `/resume`, `/new`,
   `/fork`) starts a session that isn't followed; quit and resume it under
   `entire stream`.
-- Subagents are followed for Claude Code only.
+- Subagents are followed for Claude Code, Codex and OpenCode (of a Codex
+  subagent, only its first saved file: not the turns of a resumed one).
 - Codex streams each step once Codex saves it: no word-by-word text or live
   command output.
 - The server caps a session at 32 MiB; past it the stream stops, and the

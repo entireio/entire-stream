@@ -94,7 +94,7 @@ const outputPrefix = "opencode-output-"
 // dies. On Windows it is there until the run ends; one a crash left is
 // removed by the first run of a later process (removeStaleOutputs).
 func outputFile(repo string) (*os.File, func(), error) {
-	dir, err := openLogDir(repo)
+	dir, err := openLogDir(repo, "")
 	if err != nil {
 		return nil, nil, fmt.Errorf("create a file for its output: %w", err)
 	}

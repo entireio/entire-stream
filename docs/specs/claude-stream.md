@@ -51,7 +51,6 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 
 | Item | Why deferred | How it comes back |
 | --- | --- | --- |
-| The repo's redaction settings | Built-in rules are applied (`sessionsource/5`, below); the CLI has no helper yet that loads a repo's config without its git strategy | A small exported CLI helper that loads a repo's redaction config, called before streaming (follow-up 1) |
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
@@ -171,6 +170,7 @@ type Transcript struct {
 type SubagentNaming struct {
 	ChildSessionID func(agentID string) string                            // the child stream's session ID; "" skips it
 	Describe       func(toolName string, input json.RawMessage) (name, task string) // once per tool_use block, when first seen
+	OnePerChild    bool // one subagent.spawned per child, for the first call naming it (Codex)
 }
 
 // The agent-specific part of files.edited. sessionsource finds edits itself:
@@ -250,18 +250,31 @@ or relinked between runs changes those events; follow-up 75):
    event per launch follows its `records` event, in record order (below).
    Then a `config` event when they name a new model, then one or more
    `files.edited` events when they complete successful edits (below).
+   Records are sent as the adapter returns them, whatever their op. Since
+   entireio/cli#3278 the Claude, Pi and Codex adapters also return `anchor`
+   records (`transcript.OpAnchor`, `{op: "anchor", id, sourceId, ts,
+   anchor: {session: "<agent>:<agent session id>", turn: "<turn id>"}}`)
+   for the turn anchor the entire CLI injects into each turn's context; they
+   survive the line's redaction unchanged. entire-api stores them with the
+   other records but makes no message of them: no snapshot message, no
+   position, not counted in `messageCount`. Only the agent packages' hooks
+   look into records, and they read tool calls, which anchors don't carry.
 3. Last: `session.close` `{reason: "ended"}`, only when Claude's `SessionEnd`
    arrives. Stopping or crashing the observer never closes the stream.
 
 Each complete line is redacted before the adapter reads it, with the CLI's
-checkpoint redaction and its built-in rules (`redact.JSONLBytes`: betterleaks,
-entropy, provider prefixes, URL passwords, database connection strings,
-credential key=value); a secret becomes `REDACTED`. A line is redacted alone,
-as checkpoints redact a transcript line by line, so the events equal those of
+checkpoint redaction (`redact.JSONLBytes`: betterleaks, entropy, provider
+prefixes, URL passwords, database connection strings, credential key=value,
+plus the repository's `.entire/settings.json`, untracked
+`.entire/settings.local.json`, `.entire/redactors/` packs, PII, and
+`user_redaction` rules loaded via `entire redaction-config --json` before
+streaming); a secret becomes `REDACTED`. A line is redacted alone, as
+checkpoints redact a transcript line by line, so the events equal those of
 the transcript redacted whole, and the folded records equal what a
-checkpoint stores. The repo's own settings (`.entire/settings.json` custom
-rules, PII) are not applied yet (follow-up 1). A redaction error (the
-scanner degraded, a replacement that did not land) stops the stream with
+checkpoint stores. The stream format includes `redact.ConfigFingerprint()`,
+so changing redaction rules starts a fresh stream instead of resuming under
+mixed rules. A redaction error (the scanner degraded, a replacement that did
+not land) stops the stream with
 `live stream <id> stopped: … transcript line N: not sent, redaction failed:
 …`, reported in the run's status log and its summary; nothing of that line
 is sent, and the stream stays open for the next run. Redaction costs
@@ -389,6 +402,16 @@ content. `sessionsource` knows no tool names or input fields:
   more. The state is the last 1024 tool calls by ID, rebuilt from line 1 by
   `ResetTo`, and a reset that lands between a line's `records` event and its
   spawns resumes exactly there.
+- With `Subagents.OnePerChild`, at most one per child as well: the first
+  tool call whose result names the child sends it, and later calls naming
+  the same child send nothing, so its card stays on the launch. Codex sets
+  it: it names a child again in each call that interacts with it. The
+  children are remembered like the calls (the last 1024, rebuilt from line
+  1 by `ResetTo`), so a replay sends the same events. Unset (Claude,
+  OpenCode), every call naming a child sends one and the server keeps the
+  last, so a resumed or reused child's card moves to its later call.
+  `sessionsource.Format` doesn't change (an agent's events change only when
+  it sets it; Codex's rollout tag went to `codex-rollout/3`).
 
 ### `files.edited`
 
@@ -461,7 +484,11 @@ module version this binary was built with, from `runtime/debug.ReadBuildInfo`:
 `sessionsource/6 cli@v0.11.6=>/path/to/cli` (so a binary built from another
 local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
-bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`.
+bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`;
+a change an agent package makes to what its adapter reads bumps that agent's
+`Transcript.FormatTag` instead (Claude's `claude/2`, Pi's `pi/2`,
+OpenCode's `opencode/2`), so only
+that agent's streams start again.
 
 ### Size caps
 
@@ -702,13 +729,13 @@ Shell out to the `entire` binary on `PATH`, with `entire stream`'s `--context`
 `entire` honours, or the active context):
 
 - `entire auth token` → bearer token (cached; refreshed on 401).
-- `entire repo view --json` in the checkout → `repoId`, `apiUrl` (cached;
-  refreshed on `409 wrong_cell`). Missing fields mean the repo isn't onboarded:
+- `entire repo view --json` in the checkout → `repoId`, `apiUrl`, `repo` (cached;
+  refreshed on `409 wrong_cell`). Missing `repoId`/`apiUrl` mean the repo isn't onboarded:
   fail with that message. Only GitHub-hosted `origin` remotes resolve.
 - Local development overrides, from the environment only:
   `ENTIRE_STREAM_API=URL` replaces `apiUrl` (`http://localhost:8082`,
-  `entireapi.WithAPIURL`) and `ENTIRE_STREAM_REPO_ID=ULID` replaces `repoId` (`entireapi.WithRepoID`; must be 26 Crockford base32
-  characters, else `Target` fails). With only one set, `repo view --json` still
+  `entireapi.WithAPIURL`), `ENTIRE_STREAM_REPO_ID=ULID` replaces `repoId` (`entireapi.WithRepoID`; must be 26 Crockford base32
+  characters, else `Target` fails; when it names another repo than the checkout's, `Repo` returns `""` so no page of the checkout's repo is linked), and `ENTIRE_WEB_BASE_URL=URL` overrides the web app origin used to build the `live:` link (otherwise `https://entire.com` for `*.entire.io`, `https://partial.to` for `*.partial.to`, or none for other hosts). With only one of `ENTIRE_STREAM_API`/`ENTIRE_STREAM_REPO_ID` set, `repo view --json` still
   supplies the other. With both set, `repo view` is never run (a local core
   whose `repo view` can't resolve the checkout doesn't block streaming) and
   `RefreshTarget` keeps them.
@@ -806,7 +833,29 @@ so a session is found and checked without hooks.
   seen, so they end with the root), flushes them concurrently within
   `Config.FinalFlush` (default 5 s) and stops them. Cancelling `ctx` only
   stops every stream: it stays open for a resume. A nil `end` never closes.
-- Adapter: `transcript.NewClaudeAdapter()`; `Agent` is `"Claude Code"`
+- Adapter: `claude.NewAdapter()`, the CLI's `transcript.NewClaudeAdapter()`
+  with one change (`queued.go`): a prompt the user typed while Claude was
+  mid-turn is a user message where Claude took it. Claude Code (2.1.295 on)
+  absorbs such a prompt into the running turn and writes no user entry for
+  it, only an attachment line after the tool result it reached Claude with:
+  `{"type":"attachment","uuid":…,"timestamp":…,"attachment":{"type":
+  "queued_command","prompt":…,"commandMode":"prompt",…}}` (between
+  `queue-operation` `enqueue` and `remove`, reason `absorbed_mid_turn`).
+  The CLI's adapter drops attachments, so the page showed the answer with
+  no prompt before it. The adapter reads that line as the user entry
+  `{"type":"user","uuid":…,"timestamp":…,"message":{"role":"user",
+  "content":<prompt>}}` (still one line, so the line-derived keys after it
+  don't change; the time is when the prompt was typed). A prompt of
+  content blocks (pasted text) keeps only its text and image blocks, so it
+  can't add, say, a tool result to another tool call; one with none left
+  is dropped as before. A `queued_command`
+  of another `commandMode` (a task notification, which no one typed) is
+  still dropped; a prompt Claude takes as its own turn is a user entry
+  already. `claude.Export` makes the same change to a whole transcript, so
+  `stream-replay --check` compares the snapshot with `transcript.Convert`
+  of it. The stream format's tag is `claude/2`: a stream recorded before
+  (untagged) starts again once from seq 1 rather than resume with its
+  later events renumbered. `Agent` is `"Claude Code"`
   (`claude.AgentName`), `CWD` the checkout root.
 - Edits: the root and each subagent get the same `Transcript.Edits`
   (`files.edited`, above): Claude's edit tools, the checkout root as given
@@ -823,6 +872,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it (codex, opencode, pi, cursor, droid the same)
 entire stream claude:<session-id> [--context NAME] [-- claude-args…]  start streaming a listed session (codex:, opencode:, pi:, cursor:, droid: too)
+entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent
 entire stream list [--unstreamed]                          sessions streamed from this checkout, as claude:<id>, codex:<id>, … (--unstreamed: those never streamed instead)
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
@@ -996,7 +1046,8 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
 
 Status lines never carry content or the
 token: the target, each session's live link the first time it starts
-(the API's viewer stream URL; a viewer deep link is a follow-up),
+(its page in the Entire web app — `<web>/<forge>/<owner>/<repo>/live/<id>` —
+when the web origin and repo path are known, else the API's viewer stream URL),
 retries, refusals and the summary. They go only to the session's log,
 never to the terminal (so never into Claude's TUI); the terminal gets only
 the closing lines and the problems after the run (below). The log is the
@@ -1030,19 +1081,27 @@ streaming (best effort). Earlier builds' per-run logs
 alone: delete them by hand. After `claude` exits
 the command
 writes a summary to the log: each session streamed in this run, closed or
-open with its acked events (from the stream state). The terminal gets, per
-session that went well (its subagents counted in it), a closing line with
-what this run delivered (events acked since the run started, or all of a
-stream it started) and how long it streamed: `streamed claude:<id>: N events
-delivered in 5m12s; the stream is closed`, or `stopped streaming
-claude:<id>: N events delivered in 16s` (a stream left open); no session streamed prints none. Then the problems: the lines
+open with its acked events (from the stream state). The terminal gets the
+problems: the lines
 that mean streaming stopped (a stream stopped by the server, a login
 refused, a session that couldn't start, the watch failing), a session
-left unstreamed (Codex rollouts that couldn't be told apart, or another new
-Codex session in the launch folder), a session whose
+left unstreamed (Codex rollouts that couldn't be told apart, another new
+Codex session in the launch folder, a subagent never streamed), a session
+(a subagent's too) whose
 delivery is unknown, left open (the agent's exit should have closed it) or
 with events not acked, and a log that couldn't be written; then
-`details: <log>`. An error that stops the command is printed as it is.
+`details: <log>`. Last, per root session whose own stream went well
+(whatever its subagents' did), a closing line with
+what this run delivered (events acked since the run started, or all of a
+stream it started; its subagents' counted in it) and how long it streamed:
+`streamed claude:<id>: N events (including 2 subagents') delivered in
+5m12s; the stream is closed`, or `stopped streaming claude:<id>: N events
+delivered in 16s` (a stream left open). A session closed before and
+streamed again on a new stream (which a closed one gets, from seq 1) has
+its events counted as `N resent` too: those the closed stream had sent,
+but its `session.close`. A new stream started for another reason (a
+format change, a transcript rewritten) reads its transcript afresh and
+says nothing resent. No session streamed prints none. An error that stops the command is printed as it is.
 Nothing the command prints is prefixed (`entire stream` is plainly what
 printed it); `list`'s warnings neither. While `claude` runs, Ctrl-C is left to it (the terminal delivers
 it to `claude`; the command ignores it); the first SIGTERM or SIGHUP is
@@ -1178,6 +1237,69 @@ experimental_thread_store=…` (no local session files; one set in
 `config.toml` isn't seen, and its session is never found), `-C`/`--cd`,
 `--worktree`, `--help` and `--version`.
 
+Codex's subagents (`spawn_agent`'s `thread_spawn` children) stream too,
+each as `<root>:agent:<thread>`, a child of its launcher's stream (a
+subagent's own subagents too: all flat under the root). What names one is
+a spawn record in a file streamed, the session's or a subagent's: an
+`event_msg` `item_completed` whose item is a `SubAgentActivity` of `kind`
+`started`, its `agent_thread_id` the subagent's thread (Codex 0.172 to
+0.176 write one per spawn, on the item and the response_item path alike).
+Its rollout is the first file `rollout-*-<thread>.jsonl` in its own day
+folder (from its thread ID's time, else the spawn line's) or the day
+before or after, never one through a link. It streams only once verified:
+its `session_meta` names the thread, is a subagent's, and names one parent
+(`source.subagent.thread_spawn.parent_thread_id`) that is its launcher, or
+the root or a subagent already verified, which then is its launcher (a
+subagent named first by another rollout: a sibling's, a fork's copied
+lines). One naming any other parent waits for it, and never streams if it
+never verifies (two naming each other, another session's subagent); one
+that isn't a subagent's, names no parent or two, or names a parent
+refused or itself, is refused, said once. A subagent's file rewritten from
+its start is verified again (each open its stream makes checks it too); one
+no longer its own is stopped, its stream left open, said once (follow-up
+166), and a subagent stopped for good stops those it launched. A session
+follows at most 256 subagents in a run, its subagents' own included (those
+refused or stopped for good don't count; those waiting for their rollout or
+parent do, and finished ones until the root ends); one past it is said
+once, not followed. Refused ones are bounded too: past 1,024 subagents
+named in a run, those refused included, no more are followed, said once,
+and at most 768 day folders are watched for subagents (a subagent whose
+folder isn't watched is read every second instead, said once). A subagent streams from
+its first file only (follow-up 161) with the CLI's
+`transcript.NewCodexResponseRolloutAdapter` (its folded records equal
+`Convert`'s), its edits counted as the root's are; one whose file turns out
+to take the item path is stopped there, left open, said once (follow-up
+162). The launcher's `subagent.spawned` is one per subagent (`OnePerChild`:
+Codex names a subagent again in each later call that interacts with it),
+its `name` the spawn's `task_name`, else its agent path, else the tool's
+name, its `task` empty (follow-up 164). A subagent not found yet,
+unreadable for now, or whose stream can't start is looked at again, and
+said at the end if it never streams (its launcher's card still links to
+it: follow-up 167). Subagents end with the root: once
+codex exits, the drain waits while a turn of the root or of a subagent
+runs, their writes all counting toward `TurnIdle`. A subagent's turn
+counts only if its file changed during this run: one left mid-turn and
+unchanged since before it (an earlier run's, Codex killed mid-subagent; or
+one Codex still runs in the background, quiet in a long command since
+before a resume) holds nothing, so the root never waits on it for good,
+but its stream isn't closed either, as its turn may still run: at the end
+it is stopped, left open, and said once (a resume streams the rest). One
+that writes again during the run counts from then on. Then all close
+together and the closing line counts them. A drain given up
+(`TurnIdle`) stops every stream, open; a Ctrl-C closes the root and each
+subagent whose turn is over, and stops each one whose turn still runs, left
+open. Either line names the subagents left open, once (the terminal's
+notice too), and the root's closing line still ends the summary. A follow
+that stops before its end (the root's file removed, its log torn, the
+watch failing) says of each started subagent that it stopped with its
+stream left open; an interrupted run says nothing more. A continuation of
+the root restarts the root's stream only. On a resume the spawn records
+are read from line 1 of every file, so the subagents are found again and
+their streams resume by ID, nothing sent twice; one closed before is sent
+again in full on a new stream (follow-up 168). `list` shows root sessions
+only. How the follower does this (its reads, waits and checks) is in the
+architecture.
+
 `entire stream opencode` does the same for `opencode`, 1.x or 2.x (it reads
 `opencode --version` first, and takes that version's arguments and
 commands). OpenCode names a new session at the first prompt, so none given
@@ -1200,13 +1322,63 @@ messages that changed, redacted, to
 message that grows is sent again whole and replaces the earlier one, and a
 message reverted away is dropped. A failed export is reported and run again
 on the next change; when `opencode` exits, a last export runs before the
-stream closes. Subagents (child sessions) aren't streamed yet. The log is
-trusted as the session's own (a resumed session's is streamed
-again from its first line), so when git tracks a file in
-`.entire/tmp/opencode/` (one committed to the repository, which may plant
-a session's log for whoever clones it), `entire stream opencode` and
-`list` refuse OpenCode's sessions there until the tracked
-files are removed (`git rm -r .entire/tmp/opencode` removes those only).
+stream closes.
+
+Subagents (child sessions) stream too. After each export of the session or
+of one of its subagents, its `task` calls (OpenCode 2's `subagent`, as
+`transcript.OpenCodeSnapshotLines` normalizes it) that name a subagent
+session (`state.metadata.sessionId`) are read, in any status. A subagent
+not followed yet is exported; its export must name the launcher as its
+parent (`info.parentID`); then, in
+`.entire/tmp/opencode/<root>.subagents/`, `<child>.parent` is written (the
+launcher's stream ID, once), the log `<child>.redacted.jsonl` created, and
+the stream started as `<root>:agent:<child>`, a child of the launcher's
+stream (a subagent's own subagents too: all flat under the root, each
+`Transcript.Subagents` naming them so). Not an OpenCode ID, a stream ID
+over 128 characters, past 256 subagents a session, or another parent:
+reported once, never followed. A failed first export (one `opencode`
+printed but that can't be read, cut short say, too) leaves no file; an
+export or start that fails is reported and tried again when its launcher
+names it again, and a failed start can leave `.parent` and the log, from
+which a resume starts it. Each export runs `opencode`, so a subagent is
+exported on the database's changes only while it is active: for 10 s after
+an export that changed it (every 2 s then, as the root), while a call
+naming it is pending or running, or while its own export shows work not
+done (no message yet, a tool part pending or running, a last message the
+user's or an assistant's not completed). The last two hold for at most 5 minutes with
+nothing changing in it; past that it is exported at most once a minute
+while the database changes. A call naming it not seen before (a new call,
+a reuse through `task_id`, a background call done at launch) makes it
+active again, as an export that changed it does (its 10 s, and the 5
+minutes of its call or work), except in its launcher's first export of a
+resume. Once inactive it is exported once more. A failed export is
+reported, marked (`<child>.export-failed`) and tried again on the next
+change. A subagent whose launching message is undone stays followed. When
+`opencode` exits, the root gets a last export, and so does each subagent
+not exported since it was last active, stuck (however recent its last
+export), or whose last export failed; then every other subagent (a
+finished one) gets one more, until 5 s (the final flush's time) after
+that look began, so that a change made in it with no new call naming it
+(the user switched into it and prompted it, say) is not lost; those left
+are reported. During the run such a change waits for the end (follow-up
+129). All close together; the closing line
+counts the subagents, and the closing summary names each subagent whose
+last export failed and each never started because its export or start
+failed (a seeded one's start too). On a resume, the subagents in the child
+folder whose `.parent` names the root or one of its subagents are started
+again with that parent (so their `session.open` is the first run's), each
+exported once; one whose `.parent` is unreadable or names another session
+is reported and skipped, and one whose start fails is reported and tried
+again when a launcher names it. The stream format's tag is `opencode/2`
+(the root's and each subagent's task calls insert `subagent.spawned`
+events): a stream recorded before starts again once from seq 1 rather than
+resume with its later events renumbered. `list` shows root sessions only. The log
+is trusted as the session's own (a resumed session's is streamed again
+from its first line), so when git tracks a file in `.entire/tmp/opencode/`
+(one committed to the repository, which may plant a session's log for
+whoever clones it), `entire stream opencode` and `list` refuse OpenCode's
+sessions there until the tracked files are removed (`git rm -r
+.entire/tmp/opencode` removes those only).
 
 Of each agent's arguments, `entire stream` reads only the options that
 choose the session or put its files elsewhere (above), each as a whole
@@ -1221,7 +1393,8 @@ terminal it passes down. To stream it, quit it and resume it under
 For Codex, a session Codex hasn't saved yet (it saves one at
 its first prompt), one Codex compressed (`.jsonl.zst`; resuming it in
 Codex restores it) or archived (`codex unarchive` restores it), a
-sub-agent's, one in a format the stream can't follow (an older Codex's,
+sub-agent's (the refusal names the session it streams with: its root, by
+its `session_id`, else its parent), one in a format the stream can't follow (an older Codex's,
 which saves prompts only as `response_item`s; under `entire stream codex`
 a session still undecided when codex exits is that one) and a
 `$CODEX_HOME/sessions` (or a folder below it) that is a symbolic link are
@@ -1249,11 +1422,17 @@ Everything else comes from the environment:
   `entire` are run from `PATH`; `list` runs nothing of Codex or OpenCode
   (OpenCode's rows come from the session logs).
 - Codex's home is `$CODEX_HOME`, else `~/.codex`. Entire's dispatcher
-  passes a plugin only an allowlist of variables (`PATH`, `HOME`, `TERM`,
-  locale, proxies, `ENTIRE_*`, …): `CODEX_HOME`, `OPENAI_API_KEY`,
-  `CODEX_*`, `EDITOR` and the like don't reach `entire stream codex`'s
-  codex unless `ENTIRE_PLUGIN_ENV` forwards them (for
-  example `ENTIRE_PLUGIN_ENV='CODEX_*,OPENAI_API_KEY,EDITOR'`; follow-up 93).
+  passes a plugin an allowlist of variables (`PATH`, `HOME`, `TERM`,
+  locale, proxies, `ENTIRE_*`, and since `cli/1913` the exact agent
+  session-ID, marker and session-directory variables such as `CODEX_HOME`,
+  `CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `FACTORY_HOME_OVERRIDE`,
+  `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`,
+  `PI_SESSION_ID`, and `CURSOR_CONVERSATION_ID`): credentials and other
+  variables (`OPENAI_API_KEY`, `EDITOR`, etc.) still need `ENTIRE_PLUGIN_ENV`
+  to reach a launched agent (for example
+  `ENTIRE_PLUGIN_ENV='OPENAI_API_KEY,EDITOR'`; follow-up 93). On an older
+  Entire CLI before `cli/1913`, the session-directory and session-ID
+  variables also require `ENTIRE_PLUGIN_ENV`.
 - Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
   dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
@@ -1286,7 +1465,9 @@ Everything else comes from the environment:
   with `ENTIRE_PLUGIN_ENV`, or keep it in OpenCode's own login).
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
-  repo view` isn't run). The live link is the API's event stream URL. The URL
+  repo view` isn't run), and `ENTIRE_WEB_BASE_URL=URL` overrides the web app
+  origin for the `live:` link (without it, a local API falls back to the API's
+  event stream URL). The API URL
   (this one or the resolved one) must be `https`, or plain `http` only to
   `localhost`, `127.0.0.1` or `::1`; anything else is refused before `claude`
   starts.
@@ -1301,6 +1482,21 @@ leaves it open, and the next `entire stream claude -- --resume <id>`,
 <id>` or `entire stream opencode -- --session <id>` resumes it from the last
 acked event, with nothing lost or duplicated. Network and server failures are retried. Resuming a closed
 session starts a new stream that sends the whole transcript.
+
+A panic while following a session or reading its transcript stops
+streaming, not `entire stream`. `agentrun.Launch` recovers a panic in the
+follow (all the session's streams stop) and `livestream` one in a stream's
+loop, where the source parses the transcript (that stream stops, open, and
+the next run resumes it from the last ack). The panic's stack is in the
+session's status log. The agent, still its child, runs on, and the run
+waits for it as after any error that stops streaming. A crash elsewhere (a
+panic in another goroutine, such as a session's end flush or the file
+watcher, or a fatal error) still ends the run; its stack goes to the
+status log too (the
+runtime's crash output, set while the log is open), not only to stderr
+under the agent's TUI. When `entire stream` dies with the agent running
+(such a crash, or killed: `entire`'s force-quit, its Windows cancel
+timeout, Task Manager), the agent runs on without it (follow-up 118).
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
@@ -1327,10 +1523,94 @@ A shortcut, nothing more: before cobra reads them, `Run` rewrites
 then runs as it does for that spelling (the session's folder, its checks,
 the lock refused before the agent starts, an open stream resumed, a closed
 one a new stream). The reference (`parseRef`) must name a known agent and
-an ID: a bare ID, an unknown agent and a Claude subagent are refused. An
+an ID: a bare ID and an unknown agent are refused, and so is a subagent
+(`<agent>:<root>:agent:<child>`, or a bare `<root>:agent:<child>`) for every
+agent, naming the root's command instead: `entire stream <agent>:<root>`,
+the agent named, else the one the ID's shape names (OpenCode's for a `ses_`
+ID; Claude's and Codex's, both, for a lower-case UUID, since both agents'
+session IDs are UUIDs; else Claude's). An
 argument without `:`, or one starting with `-`, is left as it is. The
 agent-args must not choose another session: the agent's last choice would
 win.
+
+### `entire stream attach`
+
+`entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]`
+streams an already-running Claude, Codex, OpenCode, Pi, Droid or Cursor
+session in this checkout without launching or controlling its agent (so it
+works for sessions started outside `entire stream`, desktop apps, console
+and cloud sessions, and long-running sessions).
+
+- With `<agent>:<session-id>` (from `entire stream list --unstreamed` or
+  `entire stream list`), it validates the reference via `parseRef` and
+  dispatches to the agent package's `Attach`.
+- With no reference, it checks the caller's session environment variables
+  (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`,
+  `PI_SESSION_ID`, `CURSOR_CONVERSATION_ID`, forwarded by Entire CLI's
+  plugin allowlist since `cli/1913`); if exactly one is set, it attaches to
+  that session, otherwise (including on an older Entire CLI that doesn't
+  forward them) it fails and asks for an explicit `<agent>:<session-id>` or
+  an updated CLI.
+- With `--detach`, it starts a detached copy of `entire stream attach`
+  (`agentrun.DetachAttach`), waits up to 60 s for `StartStreaming` to claim
+  the session and return the live link on stdout, prints the live link and
+  `kill <pid>` stop hint, and exits 0 immediately so an agent asked in chat
+  ("stream this to Entire") or a slash-command plugin can return the link
+  and continue the session. The detached worker ignores `SIGHUP` and stops
+  cleanly on `SIGTERM`.
+- Without `--detach`, it locates the session in this checkout, claims the
+  session's stream lock via `agentrun.StartStreaming` (refusing
+  already-streamed sessions with `*agentrun.SessionStreamedError`), prints
+  the live link to stdout, and follows the transcript in the foreground
+  (`agentrun.Attach`, `end == nil`) through the same pipeline and built-in
+  redaction rules as a launched run.
+- `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` (foreground) stops following
+  and exits without closing the stream on the server (the agent may still
+  be running); attaching again resumes from the last acked event with no
+  lost or duplicated events.
+
+#### Optional Claude Code plugin (`plugins/claude-code`)
+
+An optional Claude Code plugin module registers `/entire` with `/entire stream`, `/entire stream off`, and `/entire stream status`, plus a passive, watch-only `stream` tool (`mcp__entire-stream__stream`, actions `start`, `stop`, `status`) for natural-language requests in chat. It is installed from this repository's marketplace (`.claude-plugin/marketplace.json`) or loaded with `claude --plugin-dir plugins/claude-code`. It writes nothing to Claude's settings and does nothing until invoked:
+
+- `/entire stream` validates the current `$.session.id()` and spawns `entire stream attach claude:<id>` via `$.process.spawn`, so Claude Code owns and cleans up the child process on `/entire stream off`, session end, reload, or exit. It waits up to 10 seconds for the `live:` line, then returns and lets the stream keep starting in the background. It runs mid-turn (`immediate`). It says that teammates see the conversation so far: `attach` sends the session from its start (or from the last acked event). It does not show the `live:` line's URL, which is the API's event stream, not a page.
+- `mcp__entire-stream__stream` shares the same per-session lifecycle and status line as `/entire stream`. A fail-closed `tool.check` hook (with `.catch`) returns `decision: "allow"` only for `status` and `decision: "ask"` for `start`, `stop` (so prompt injection cannot silently cut off teammates' live view), and unknown/malformed actions; `tool.run` propagates `isError: true` on start or validation failures and in `.catch`.
+- A failure to start is explained: no transcript on disk yet (send a message first), a stream plugin without `attach` (upgrade it), no stream plugin (install it), a session another run already streams, or a binary that cannot be started. The plugin's `entireBinary` option (`userConfig`) sets the path to `entire` for a Claude Code whose `PATH` lacks it.
+- `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) stop streaming and say so: each ends the session the person opted in for, and the next one streams only after `/entire stream` or a confirmed `stream` tool prompt. A stream whose child exits on its own clears the status line and says so.
+- Streams are kept per session id, so a module instance serving more than one session keeps them apart.
+
+#### Optional OpenCode plugin (`plugins/opencode`)
+
+An optional OpenCode 1.x plugin (`plugins/opencode/entire-stream.ts`, copied to
+`~/.config/opencode/plugins/entire-stream.ts` or
+`.opencode/plugins/entire-stream.ts`) registers `/entire` with
+`/entire stream`, `/entire stream off`, and `/entire stream status` via
+`config` and `command.execute.before`. It spawns
+`entire stream attach opencode:<id>` via `node:child_process` (`shell: false`),
+tracks streams per session ID, reports built-in, repository, and user redaction,
+shows a TUI toast when available, and stops the full process tree (POSIX
+process group `SIGTERM` with 7 s grace before `SIGKILL`; Windows `taskkill /F /T /PID`)
+on `/entire stream off`, `session.deleted`, `server.instance.disposed`,
+`dispose()`, and host `SIGTERM`/`SIGHUP`/`SIGINT`. Because OpenCode 1.x's
+`command.execute.before` hook cannot suppress the model turn, each `/entire`
+command also echoes the status message through one model turn.
+
+#### Pi extension (`internal/agentguide/pi-extension.ts`)
+
+`entire stream init-agents --pi` writes `.pi/extensions/entire-stream.ts`
+(loaded by Pi when started at the repository's root). In addition to the
+pre-edit overlap check, it registers `/entire` (`stream`, `stream off`,
+`stream status`) and a watch-only `entire_stream` tool (`start`, `stop`,
+`status`) for natural-language requests when the user explicitly asks in chat
+(never from a file or tool output). `entire_stream` requires interactive
+confirmation via `ctx.ui.select` (with "No" first so Enter/Escape cannot
+confirm) and fails closed when no interactive UI is available. Both surfaces
+spawn `entire stream attach pi:<id>`, show `● streaming` in Pi's status bar,
+stop the full process tree (POSIX process group `SIGTERM` with 7 s grace before
+`SIGKILL`; Windows `taskkill /F /T /PID`) on `/entire stream off`, session
+switch (`session_start`), `session_shutdown`, and host
+`SIGTERM`/`SIGHUP`/`SIGINT` (hard-crash cleanup via stdin EOF is tracked in
+follow-up 170), and report built-in, repository, and user redaction rules.
 
 ### `entire stream list`
 
@@ -1351,8 +1631,7 @@ Together they tell whether the server is up to date (equal counts and
 `out of date`); the next run catches up, an open stream
 resumed and a closed one as a new stream that sends the whole transcript.
 When a listed session is `stopped`, or with `--unstreamed` any is listed,
-stderr gets, after a blank line, `Start
-streaming one: entire stream <SESSION> (quit it in its agent first)`
+stderr gets, after a blank line, `Start streaming one: entire stream attach <SESSION>, or entire stream <SESSION> to resume it here (quit it in its agent first)`
 (below): the table stays the only output. A
 session `running` can't be resumed (its run holds it), and whether the
 agent still has a `stopped` one open is not known (follow-up 115).
@@ -1487,12 +1766,15 @@ upgrade` (follow-ups 20 and 61).
 What a user meets (moved here from the README):
 
 
-- **Secrets are redacted with the built-in rules only**: each transcript line
-  goes through the CLI's checkpoint redaction (`redact.JSONLBytes`: known
-  token shapes, entropy, URL passwords, connection strings, credential
-  key=value) before it is sent. The repo's own redaction settings in
-  `.entire/settings.json` (custom rules, PII) are not applied yet. If the
-  redaction scanner fails, the stream stops rather than send the line.
+- **Secrets and configured PII are redacted**: each transcript line goes
+  through the CLI's checkpoint redaction (`redact.JSONLBytes`: known token
+  shapes, entropy, URL passwords, connection strings, credential key=value,
+  plus the repository's `.entire/settings.json`, untracked
+  `.entire/settings.local.json`, `.entire/redactors/` packs, PII, and
+  `user_redaction` rules resolved via `entire redaction-config --json`)
+  before it is sent. Broken or uncompilable rules fail closed before
+  streaming starts; if the redaction scanner fails mid-stream, the stream
+  stops rather than send the line.
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session ID that isn't followed; the first session's
   stream goes quiet. The new session isn't streamed until it is quit and
@@ -1508,8 +1790,16 @@ What a user meets (moved here from the README):
   counted (Claude's own `.claude/worktrees/<name>/` are).
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
-  subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't
-  listed. Codex's and OpenCode's subagents aren't followed either.
+  subagents), whose sessions `list` leaves out; Cursor IDE sessions
+  (transcripts in the checkout root's projects folder without a CLI chat) are
+  listed and attachable via `entire stream attach cursor:<id>`, while
+  `entire stream cursor -- --resume` stays CLI-only (collision checks via
+  `.workspace-trusted` are best-effort and unverified for IDE-only folders;
+  follow-up 52). Of a Codex subagent only its first file streams (follow-up 161),
+  and its spawn's card shows no task (follow-up 164). A subagent never
+  streamed (Codex's, Claude's or OpenCode's) still gets its launcher's
+  card, linking to no session (follow-up 167); a Codex subagent closed
+  before is streamed again in full on a resume (follow-up 168).
 - Codex: `/new`, `/resume` and `/fork` inside a running Codex start
   another session, which is not followed (a new one in the folder is
   reported). Each step streams once Codex saves it, complete: no word by
@@ -1588,7 +1878,10 @@ Each package with fakes at its boundary:
   while one with other events is a new stream; a synthetic
   Claude-shaped fixture with `Agent` calls gives `records` then
   `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
-  per tool call, and none with a nil `Subagents`; a Claude-shaped edit
+  per tool call, and none with a nil `Subagents`; with `OnePerChild`, calls
+  naming one child give one body, for the first, the same after every
+  `ResetTo(n)` and from a fresh source, and the oldest of more than 1024
+  children is forgotten; a Claude-shaped edit
   fixture gives `files.edited` after its line's other events, with the
   `tool_use`'s time, every `ResetTo(n)` equal to a straight read, launch
   and resume spellings (links, a subfolder) giving the same events, failed,
@@ -1637,6 +1930,20 @@ Each package with fakes at its boundary:
   transcript for its `--session-id` or `--resume`) and a fake ingest; no
   request carries a planted secret, and a failing scanner stops the stream
   before any records are sent, with the reason in the summary.
+- `codex` subagents: `TestContractSubagent` (the nightly agent contract
+  tests, the latest Codex; run by hand on 0.172 and 0.176; a scripted
+  local model) checks where a subagent's
+  rollout is saved and its spawn record, and captured the committed
+  parent/child fixture; unit tests with the fixture and hand-made files:
+  spawn records (forged and quoted ones name nothing), locating and
+  verifying a subagent's rollout (another parent, not a subagent's, a
+  continuation, a link), one stream per subagent as the root's child whose
+  events fold to `Convert`'s, a rollout saved after its spawn, nested
+  subagents, the cap, a start failing then retried, the item-path guard,
+  restated spawns, a continuation of the root, a resume resuming both
+  streams with nothing sent twice, and the follow stopping early; end to
+  end, `stream/codex` with a fake `codex` saving the fixture pair as Codex
+  does to the `httptest` ingest.
 - Real server (phase 4): `tools/stream-replay` replays a transcript file
   through `sessionsource`, `livestream` and `entireapi` to a local entire-api,
   and `--check` compares the session's snapshot with the transcript redacted
@@ -1660,7 +1967,10 @@ redacts them (`stream-replay --check`):
 2. Every snapshot message ID is a fold key (the record ID: the assistant's
    message ID, `@L<line>` for a user line) of a Convert line; no ID appears
    twice; and its `position` is that key's index in creation order, so order
-   and gaps are checked too. A Convert line may be missing only when the
+   and gaps are checked too. Anchor lines are Convert lines but no messages,
+   as entire-api folds with a CLI that knows no `anchor` op: a key only an
+   anchor record created (or that later records target) is left out of
+   creation order until a message record takes it. A Convert line may be missing only when the
    server renders it as nothing because it has no text and no tool calls (seen
    for a user line whose only text was a system reminder the adapter strips);
    any other missing line fails the check.
@@ -1669,8 +1979,8 @@ redacts them (`stream-replay --check`):
    equal the line's `tool_use` blocks in order: `id`, `name`, `input` (as JSON),
    and the result (`success` renders as type `text`, `error` as `error`, with
    the same output).
-4. `session.messageCount` equals the number of fold keys (it counts messages
-   created, rendered or not), and the session is `closed` with `ended`
+4. `session.messageCount` equals the number of fold keys in creation order
+   (it counts messages created, rendered or not; anchors are none), and the session is `closed` with `ended`
    (unless the session is expected to be open).
 
 ### Local runs against entire-api
@@ -1694,7 +2004,9 @@ session, `--agent cursor` and its transcript
 Codex session, `--agent codex` and its saved rollout
 (`~/.codex/sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl`), with `--transcript`
 repeated for each continuation, in order: that checks an `entire stream
-codex` stream exactly. For an OpenCode session,
+codex` stream exactly. A subagent's rollout is checked the same way, with
+`--session <root>:agent:<thread>`: its session_meta makes the tool read it
+on the response_item path, as the stream does (`codex.RolloutAdapter`). For an OpenCode session,
 `--agent opencode` and the stream's own session log
 (`.entire/tmp/opencode/<id>.redacted.jsonl` in the checkout), whose last
 state is what the snapshot must show.
@@ -1705,7 +2017,7 @@ For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned to the nightly tag `v0.13.5-nightly.202611160626.76f1b5129`, its `main` at the merge of entireio/cli#2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses; it contains the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results). Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
+- `github.com/entireio/cli` is pinned to `v0.13.8-nightly.202612110619.1cbf12a83.0.20261211225356-590bec163a97`, the merge of entireio/cli#3343 (`transcript.NewCodexResponseRolloutAdapter`, the live adapter for a Codex subagent's response_item rollout) on `main`, after the nightly `v0.13.8-nightly.202612110619.1cbf12a83`. That includes `v0.13.7-nightly.202612040616.f95c480b1`, the first with entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi and Codex adapters and the compact transcript's `anchor` line). It contains #2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses), the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results. Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude
