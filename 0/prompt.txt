@@ -1,0 +1,11 @@
+which trail was it on
+
+---
+
+::error::internal/store/migrations/repo: highest migration version drops from 20261215110000 (on FETCH_HEAD) to 20261215072200. Removing an already-applied migration does not roll any database back, so this lowers the version floor below what is still applied and lets a later migration land underneath it. Re-stamp the migration forward instead of deleting it, or pair the removal with a goose Down that has actually run in every environment and set ALLOW_MIGRATION_MAX_DECREASE=1.
+::error::internal/store/migrations/repo/20261215072000_console_host.sql: version 20261215072000 is <= the latest on FETCH_HEAD (20261215110000); goose would treat it as out-of-order and refuse to migrate. Recreate it with scripts/new-migration.sh.
+::error::internal/store/migrations/repo/20261215072100_console_commands.sql: version 20261215072100 is <= the latest on FETCH_HEAD (20261215110000); goose would treat it as out-of-order and refuse to migrate. Recreate it with scripts/new-migration.sh.
+::error::internal/store/migrations/repo/20261215072200_console_prompts.sql: version 20261215072200 is <= the latest on FETCH_HEAD (20261215110000); goose would treat it as out-of-order and refuse to migrate. Recreate it with scripts/new-migration.sh.
+::error::internal/store/migrations/user: highest migration version drops from 20261215140000 (on FETCH_HEAD) to 20261214143012. Removing an already-applied migration does not roll any database back, so this lowers the version floor below what is still applied and lets a later migration land underneath it. Re-stamp the migration forward instead of deleting it, or pair the removal with a goose Down that has actually run in every environment and set ALLOW_MIGRATION_MAX_DECREASE=1.
+🚨 Error: The command exited with status 1
+user command error: exit status
