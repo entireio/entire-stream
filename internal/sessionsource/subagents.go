@@ -26,16 +26,26 @@ type SubagentNaming struct {
 	// name and input. It is called once per tool call, when its block is
 	// first seen, whether or not the call turns out to launch a subagent.
 	Describe func(toolName string, input json.RawMessage) (name, task string)
+	// OnePerChild sends one subagent.spawned per child, for the first tool
+	// call whose result names it; later calls naming the same child (Codex
+	// names it again in each interaction with it) send nothing, so its card
+	// stays on the call that launched it. Unset, every call naming a child
+	// sends one, and the server keeps the last: Claude's and OpenCode's
+	// cards move to a resumed or reused child's later call.
+	OnePerChild bool
 }
 
 // Bounds of the spawn state, which is per stream and rebuilt from line 1 by
 // ResetTo.
 const (
 	// maxToolCalls caps the tool calls remembered by ID (their description,
-	// or that their launch was emitted). The oldest is forgotten first: a
-	// launching call's result follows its call closely, so only a launch
-	// restated after more calls than this could be emitted again (the
-	// server replaces it: it keeps one per childSessionId).
+	// or that their launch was emitted), and with OnePerChild the children
+	// spawned. The oldest is forgotten first: a launching call's result
+	// follows its call closely, so only a launch restated after more calls
+	// than this, or a child named again after more children than this,
+	// could be emitted again. The server keeps the last one per
+	// childSessionId, so with OnePerChild that child's card then moves to
+	// its last call, off the one that spawned it.
 	maxToolCalls = 1024
 	// maxSpawnText caps the name and task of a subagent.spawned body.
 	maxSpawnText = 4 << 10
@@ -62,6 +72,10 @@ type spawns struct {
 	naming *SubagentNaming
 	calls  map[string]*toolCall // by tool_use ID
 	order  []string             // keys of calls, oldest first
+	// children are the child session IDs spawned, with OnePerChild; nil
+	// without.
+	children   map[string]bool
+	childOrder []string // keys of children, oldest first
 	// last is the last tool_use block of the message lastMsg, which a
 	// result without a ToolUseID targets.
 	lastMsg, last string
@@ -71,7 +85,11 @@ func newSpawns(naming *SubagentNaming) *spawns {
 	if naming == nil || naming.ChildSessionID == nil {
 		return nil
 	}
-	return &spawns{naming: naming, calls: make(map[string]*toolCall)}
+	p := &spawns{naming: naming, calls: make(map[string]*toolCall)}
+	if naming.OnePerChild {
+		p.children = make(map[string]bool)
+	}
+	return p
 }
 
 // toolUseBlock is the part of a compact tool_use block spawns and edits
@@ -163,7 +181,8 @@ func (p *spawns) describe(id, toolName string, input json.RawMessage) {
 }
 
 // spawn appends the subagent.spawned body for tool call id launching
-// agentID, unless it was produced already.
+// agentID, unless it was produced already, for this call or, with
+// OnePerChild, for this child.
 func (p *spawns) spawn(bodies []json.RawMessage, id, agentID string) []json.RawMessage {
 	if agentID == "" {
 		return bodies
@@ -178,9 +197,10 @@ func (p *spawns) spawn(bodies []json.RawMessage, id, agentID string) []json.RawM
 		return bodies
 	}
 	child := p.naming.ChildSessionID(agentID)
-	if child == "" {
+	if child == "" || p.children[child] {
 		return bodies
 	}
+	p.rememberChild(child)
 	// Plain strings: the encoding never fails.
 	body := mustMarshal(spawnBody{ChildSessionID: child, ToolCallID: id, Name: c.name, Task: c.task}, nil)
 	c.spawned, c.name, c.task = true, "", ""
@@ -194,6 +214,19 @@ func (p *spawns) remember(id string, c *toolCall) {
 	}
 	p.calls[id] = c
 	p.order = append(p.order, id)
+}
+
+// rememberChild remembers child as spawned, with OnePerChild.
+func (p *spawns) rememberChild(child string) {
+	if p.children == nil {
+		return
+	}
+	if len(p.childOrder) >= maxToolCalls {
+		delete(p.children, p.childOrder[0])
+		p.childOrder = p.childOrder[1:]
+	}
+	p.children[child] = true
+	p.childOrder = append(p.childOrder, child)
 }
 
 // capText cuts s to maxSpawnText bytes on a rune boundary, with the marker.
