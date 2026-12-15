@@ -75,11 +75,14 @@ function formatAttachError(output: string, code: number | null): string {
 	if (/already being streamed|ErrSessionLocked/i.test(msg)) {
 		return `This session is already being streamed (${clean(msg.split("\n").pop() || msg)}).`;
 	}
-	if (/unknown command "stream"|plugin.*not installed/i.test(msg)) {
+	if (/unknown command "stream"|plugin.*not installed/i.test(msg) || /^Usage:\s*\n\s*entire \[flags\]/.test(msg)) {
 		return "The entire-stream plugin is not installed. Run `entire plugin install stream` and try again.";
 	}
 	if (/unexpected argument "attach"|unknown command "attach"/i.test(msg)) {
 		return "Your entire-stream plugin is too old for /entire stream. Run `entire plugin upgrade stream` and try again.";
+	}
+	if (/does not support 'entire redaction-config'/i.test(msg)) {
+		return "Your Entire CLI is too old for repository/user redaction rules: upgrade `entire` to v0.14.1 or later (or set ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION=1 to stream with built-in rules only).";
 	}
 	return `Could not start streaming: ${clean(msg.split("\n").pop() || `exited with code ${code ?? "unknown"}`)}`;
 }
@@ -91,7 +94,9 @@ function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL", sync = fals
 	const pid = child.pid;
 	if (!pid) return;
 	if (IS_WIN) {
-		const args = sig === "SIGKILL" ? ["/F", "/T", "/PID", String(pid)] : ["/T", "/PID", String(pid)];
+		// Console children spawned with windowsHide have no window to receive a
+		// non-forced taskkill close message, so terminate the tree directly.
+		const args = ["/F", "/T", "/PID", String(pid)];
 		try {
 			if (sync) {
 				spawnSync("taskkill", args, { stdio: "ignore", windowsHide: true });
@@ -194,6 +199,33 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		streams.clear();
 	};
 	process.once("exit", onProcessExit);
+
+	const signals: NodeJS.Signals[] = IS_WIN ? ["SIGTERM", "SIGINT"] : ["SIGTERM", "SIGHUP", "SIGINT"];
+	const signalHandlers = new Map<NodeJS.Signals, () => void>();
+	const removeSignalHandlers = () => {
+		for (const [sig, handler] of signalHandlers) {
+			process.off(sig, handler);
+		}
+		signalHandlers.clear();
+	};
+	for (const sig of signals) {
+		const handler = () => {
+			onProcessExit();
+			removeSignalHandlers();
+			process.off("exit", onProcessExit);
+			// Re-raise only when no other listener (e.g. OpenCode itself) is
+			// handling the signal so we don't cut short the host's own cleanup.
+			if (process.listenerCount(sig) === 0) {
+				try {
+					process.kill(process.pid, sig);
+				} catch {
+					process.exit(1);
+				}
+			}
+		};
+		signalHandlers.set(sig, handler);
+		process.on(sig, handler);
+	}
 
 	const startSession = async (sessionId: string): Promise<{ message: string; variant: ToastVariant }> => {
 		if (disposed) {
@@ -303,15 +335,15 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		if ("timeout" in res) {
 			return {
 				message:
-					"Still starting the stream in the background (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream status to check, or /entire stream off to stop.",
+					"Still starting the stream in the background (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream status to check, or /entire stream off to stop.",
 				variant: "info",
 			};
 		}
 		if (res.ok) {
 			return {
 				message: res.link
-					? `Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): ${res.link}. Run /entire stream off to stop.`
-					: "Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream off to stop.",
+					? `Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): ${res.link}. Run /entire stream off to stop.`
+					: "Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream off to stop.",
 				variant: "success",
 			};
 		}
@@ -319,7 +351,7 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 	};
 
 	const handleCommand = async (sessionId: string, rawArgs: string): Promise<{ message: string; variant: ToastVariant }> => {
-		const arg = rawArgs.trim().replace(/^["']|["']$/g, "").trim().toLowerCase();
+		const arg = rawArgs.trim().replace(/^["']|["']$/g, "").trim().replace(/\s+/g, " ").toLowerCase();
 		if (arg === "stream off" || arg === "off") {
 			if (!(await stopSession(sessionId))) {
 				return { message: "This session is not currently streaming.", variant: "info" };
@@ -389,6 +421,7 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		dispose: async () => {
 			disposed = true;
 			process.off("exit", onProcessExit);
+			removeSignalHandlers();
 			await stopAll();
 		},
 	};

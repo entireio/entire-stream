@@ -56,7 +56,7 @@ test("registers /entire command, starts streaming, reports status, and stops cle
 
   const out1 = { parts: [{ type: "text", text: "placeholder" }] };
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: '"stream"' }, out1);
-  assert.match(out1.parts[0].text, /built-in secret redaction/);
+  assert.match(out1.parts[0].text, /built-in, repository, and user redaction/);
   assert.doesNotMatch(out1.parts[0].text, /\/api\/v0\//);
   assert.equal(toasts.at(-1).variant, "success");
 
@@ -67,11 +67,11 @@ test("registers /entire command, starts streaming, reports status, and stops cle
   assert.equal(env.readArgs().trim().split("\n").length, 1);
 
   const outStatus = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream status" }, outStatus);
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream   status" }, outStatus);
   assert.match(outStatus.parts[0].text, /Streaming session ses_1/);
 
   const outOff = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream off" }, outOff);
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream  off" }, outOff);
   assert.match(outOff.parts[0].text, /Stopped streaming/);
 
   const outAfter = { parts: [] };
@@ -115,6 +115,22 @@ test("explains missing session and refuses invalid session ID", async (t) => {
   const missing = { parts: [] };
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, missing);
   assert.match(missing.parts[0].text, /Waiting for the first message/);
+});
+
+test("explains missing stream plugin (usage output) and older CLI without redaction-config", async (t) => {
+  const envUsage = withFakeEntire(t, `printf 'Usage:\n  entire [flags]\n  entire [command]\n' >&2; exit 1\n`);
+  const hooksUsage = await EntireStreamPlugin({ directory: envUsage.dir });
+  const outUsage = { parts: [] };
+  await hooksUsage["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, outUsage);
+  assert.match(outUsage.parts[0].text, /entire plugin install stream/);
+  await hooksUsage.dispose();
+
+  const envOld = withFakeEntire(t, `echo "start the live stream: load redaction config: your entire CLI does not support 'entire redaction-config'; upgrade entire" >&2; exit 1\n`);
+  const hooksOld = await EntireStreamPlugin({ directory: envOld.dir });
+  const outOld = { parts: [] };
+  await hooksOld["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, outOld);
+  assert.match(outOld.parts[0].text, /upgrade `entire` to v0\.14\.1/);
+  await hooksOld.dispose();
 });
 
 test("explains missing entire binary cleanly without a second close toast", async (t) => {

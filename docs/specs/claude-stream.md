@@ -1586,10 +1586,13 @@ An optional OpenCode 1.x plugin (`plugins/opencode/entire-stream.ts`, copied to
 `/entire stream`, `/entire stream off`, and `/entire stream status` via
 `config` and `command.execute.before`. It spawns
 `entire stream attach opencode:<id>` via `node:child_process` (`shell: false`),
-tracks streams per session ID, reports built-in secret redaction, shows a TUI
-toast when available, and stops the full process tree (POSIX process group or
-Windows `taskkill /T`, escalating after 7 s) on `/entire stream off`,
-`session.deleted`, `server.instance.disposed`, and `dispose()`.
+tracks streams per session ID, reports built-in, repository, and user redaction,
+shows a TUI toast when available, and stops the full process tree (POSIX
+process group `SIGTERM` with 7 s grace before `SIGKILL`; Windows `taskkill /F /T /PID`)
+on `/entire stream off`, `session.deleted`, `server.instance.disposed`,
+`dispose()`, and host `SIGTERM`/`SIGHUP`/`SIGINT`. Because OpenCode 1.x's
+`command.execute.before` hook cannot suppress the model turn, each `/entire`
+command also echoes the status message through one model turn.
 
 ### `entire stream list`
 

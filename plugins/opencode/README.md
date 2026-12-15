@@ -5,7 +5,7 @@ Adds `/entire stream`, `/entire stream off`, and `/entire stream status` to Open
 ## Prerequisites
 
 - OpenCode 1.x (this plugin uses the OpenCode 1.x plugin hook API; OpenCode 2.x's v2 plugin entry point is not yet supported)
-- `entire` CLI and the `entire-stream` plugin (`entire stream attach`) on `PATH`
+- `entire` CLI (`>= v0.14.1`) and the `entire-stream` plugin (`entire stream attach`) on `PATH`
 
 ## Install
 
@@ -20,11 +20,13 @@ cp plugins/opencode/entire-stream.ts ~/.config/opencode/plugins/entire-stream.ts
 
 Inside an OpenCode session (after at least one message has been saved):
 
-- `/entire stream` — start streaming the current session live to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet)
+- `/entire stream` — start streaming the current session live to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied)
 - `/entire stream status` — show whether this session is streaming (and its web link when available)
 - `/entire stream off` — stop streaming (the session remains resumable)
 
-Streams are tracked per session ID and stopped automatically (signaling the process tree on both POSIX and Windows, escalating after 7 s so `entire` can finish its 5 s graceful shutdown) on `/entire stream off`, `session.deleted`, `server.instance.disposed`, and plugin `dispose()`.
+Note: OpenCode 1.x's `command.execute.before` hook cannot end a slash command without running a model turn, so each `/entire` command shows a TUI toast and echoes the status message through one model turn (which also appears in the session transcript).
+
+Streams are tracked per session ID and stopped automatically on `/entire stream off`, `session.deleted`, `server.instance.disposed`, `dispose()`, and host termination signals (`SIGTERM`, `SIGHUP`, `SIGINT`): on POSIX, the detached process group receives `SIGTERM` with a 7 s grace window before `SIGKILL`; on Windows, the process tree is terminated via `taskkill /F /T /PID`.
 
 ## Tests
 
