@@ -253,8 +253,6 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
   subagent, only its first saved file: not the turns of a resumed one).
 - Codex streams each step once Codex saves it: no word-by-word text or live
   command output.
-- The server caps a session at 32 MiB; past it the stream stops, and the
-  checkpoint keeps the full record.
 
 The full list is in [the spec](docs/specs/claude-stream.md#limits).
 

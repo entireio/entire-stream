@@ -53,7 +53,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 | --- | --- | --- |
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
-| Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
+| Image externalization | Images stream inline as base64 (see the size caps) | The CLI's image externalization in its adapters (follow-up 7) |
 | Other agents (ACP-driven) | One provider first; Pi, Droid, Cursor, Codex and OpenCode have since come back this way | One new agent package next to `claude`; nothing else changes (Codex's package hands over the session's saved rollout file, or, for a session Codex saved in more than one file, a redacted log of their lines in order, as the transcript; OpenCode's a redacted log of its exports' messages, with a drop line for each message the session no longer has) |
 
 ## Architecture
@@ -590,7 +590,7 @@ Responses:
 | `409 seq_gap {ack}` (incl. `ack: 0`) | `lastSeq = ack`, drop buffer, `ResetTo(ack+1)`, resend |
 | `409 session_closed` | Stream finished, when the server's ack covers this run's `session.close`; else (an earlier run's close was stored but its ack lost, and the session was resumed) a new stream, reported |
 | `409 stream_superseded` | Another stream owns the session; stop it with a message |
-| `413 session_too_large` | Stop that stream with a message; the checkpoint stays the full record |
+| `413 session_too_large` | Stop that stream with a message; the checkpoint stays the full record (entire-api no longer caps a session's size, so this is kept only for a server that still does) |
 | other 4xx (`400 invalid_*`, `403`, `404`, `422`, `413 batch_too_large`) | Stop that stream with the server's error (a bug or a permission problem) |
 
 The first `401`, `wrong_cell`, `seq_gap` or low ack in a row is retried at
@@ -668,7 +668,7 @@ tell).
   `seq_gap`, a low ack) or the server has its `session.close`; for an ack
   alone at most every 15 s (the first at once, then the latest when the 15 s
   are over), or at once when the event bytes acked since the last write
-  reach 16 MiB (half the server's 32 MiB per session), and when its stream
+  reach 16 MiB, and when its stream
   ends or stops (`Stop`, `Close`). A rename
   costs about 7 ms on Windows with Defender, once per ack before. It is
   not fsynced: a kill leaves the old or the new file; after a power loss it
@@ -1844,8 +1844,6 @@ What a user meets (moved here from the README):
   `ENTIRE_STREAM_REPO_ID`).
 - Open sessions idle for 1 h drop off the session list (no heartbeat yet);
   they stay reachable by ID.
-- The server caps a session at 32 MiB: past it that stream stops
-  (`session_too_large`), and the checkpoint keeps the full record.
 - A transcript line over 64 MiB is not streamed (it is reported in the status:
   the session's log in `.entire/tmp/logs/`); the stream goes on after it, and the checkpoint keeps it.
 - Images stream inline. One that would put its message over 1 MiB is
@@ -2018,10 +2016,3 @@ For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
 - `github.com/entireio/cli` is pinned to `v0.13.8-nightly.202612110619.1cbf12a83.0.20261211225356-590bec163a97`, the merge of entireio/cli#3343 (`transcript.NewCodexResponseRolloutAdapter`, the live adapter for a Codex subagent's response_item rollout) on `main`, after the nightly `v0.13.8-nightly.202612110619.1cbf12a83`. That includes `v0.13.7-nightly.202612040616.f95c480b1`, the first with entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi and Codex adapters and the compact transcript's `anchor` line). It contains #2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses), the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results. Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
-- The 32 MiB per-session server cap is a v0 guess; report real session sizes
-  if they get close. Seen so far (phase 7): the end-to-end sessions'
-  transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude
-  transcripts on the developer's machine is 15.3 MiB (the streamed records
-  are smaller than the transcript: the adapter drops Claude's metadata, and
-  Claude itself keeps a tool result's transcript copy at 150 000 bytes of
-  stdout and a 2 KiB preview, persisting larger outputs to a file).

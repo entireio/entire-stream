@@ -205,7 +205,7 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
    content, so a session with a huge tool output renders differently live and
    stored. Decide: apply the same caps in the CLI library when it writes
    checkpoints (identical by construction), or have entire-api raise its
-   per-record and 32 MiB per-session limits. Where: the CLI's transcript
+   per-record limit (it no longer caps a session's size). Where: the CLI's transcript
    library, or entire-api's ingest limits.
 
 - **20. Distribution.** _(Dependencies, release and cleanup)_ What exists: a `v*` tag runs
@@ -393,8 +393,7 @@ Missing features, gaps for less common options, and robustness.
 
 - **7. Image externalization.** _(Protocol and content)_ What: stream images as references, not
    inline base64. Why: the CLI's adapters pass images through inline, so
-   each one counts toward the server's 32 MiB per session, and one that
-   would put its message over 1 MiB is replaced by a note
+   one that would put its message over 1 MiB is replaced by a note
    (`sessionsource`'s caps) instead of shown. Where: the CLI's image
    externalization in its adapters, then entire-api to serve them;
    `sessionsource` only if the records change shape.
@@ -1511,17 +1510,6 @@ Edge cases, checks and tidying.
     session. Why: each refusal names its subagent, so `reportOnce` says the
     cap again for every subagent past it. Where: `opencode` (`follow.go`,
     `follow` and `seed`, through `skip`).
-
-- **128. OpenCode sessions and the 32 MiB cap.** _(OpenCode)_ What:
-    check how entire-api counts a replaced message toward its 32 MiB per
-    session, and send less of a message that grows if it counts every
-    copy. Why: a message that changes is sent again whole each time (at
-    most once a second while it streams), so a long reply, or a subagent
-    that works long, may reach the cap, past which its stream stops, well
-    before its transcript is that large (each subagent is a stream of its
-    own, with its own cap). Where: entire-api's ingest count, else
-    `opencode` (the log's lines: a growing message's parts apart); see 3
-    and 102.
 
 - **164. A Codex spawn's task isn't shown.** _(Codex)_ What: send the
     spawn's task (its `message` argument) as `subagent.spawned`'s `task`.
