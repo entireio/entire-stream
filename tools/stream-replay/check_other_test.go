@@ -204,7 +204,7 @@ func TestCheckMatchesACodexSubagentReplay(t *testing.T) {
 			_, api := newServer(t, "codex")
 			dir := t.TempDir()
 			entire := filepath.Join(dir, "entire")
-			if err := os.WriteFile(entire, []byte("#!/bin/sh\necho tok-123\n"), 0o700); err != nil {
+			if err := os.WriteFile(entire, []byte("#!/bin/sh\ncase \"$1\" in redaction-config) echo '{\"scanners\":{\"betterleaks\":true,\"goredact\":false},\"pii\":{\"enabled\":false},\"user_rules_checked\":true}'; exit 0;; esac\necho tok-123\n"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			common := append([]string{"--agent", "codex", "--transcript", filepath.Join(fixtures, c.name), "--session", c.session,
