@@ -132,6 +132,10 @@ release() {
 	echo "released v$v"
 }
 
+# The self-update e2e test runs against the latest released entire CLI binary,
+# which may predate `entire redaction-config`.
+export ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION=1
+
 # run_stream: `entire stream claude` in a scratch checkout; its stderr goes
 # to $work/stderr. The result doesn't matter (no ingest here), only that the
 # command ran: the self-update runs before it does anything.

@@ -53,7 +53,8 @@ func TestAttachArgErrors(t *testing.T) {
 		{"too many args", []string{attachCmd, "claude:a", "claude:b"}, "at most one"},
 		{"bad agent", []string{attachCmd, "bogus:123"}, "unknown agent"},
 		{"missing id", []string{attachCmd, "claude:"}, "missing the session ID: use claude:"},
-		{"subagent ref", []string{attachCmd, "claude:root:agent:sub"}, "is a subagent"},
+		{"subagent ref", []string{attachCmd, "claude:root:agent:sub"}, "is a subagent, which streams with its root session: entire stream attach claude:root"},
+		{"bare UUID subagent ref", []string{attachCmd, "01a275f6-29e0-7ca1-8564-c9c4db0bbaef:agent:sub"}, "entire stream attach claude:01a275f6-29e0-7ca1-8564-c9c4db0bbaef or entire stream attach codex:01a275f6-29e0-7ca1-8564-c9c4db0bbaef"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -262,6 +263,16 @@ func TestAttachAllOtherAgents(t *testing.T) {
 		const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 		cursorHome := filepath.Join(os.Getenv("HOME"), ".cursor")
 		_ = streamtest.CursorChat(t, cursorHome, e.repo, id, 1000, streamtest.CursorU1, streamtest.CursorA1)
+		verifyAttach(t, e.in, "cursor:"+id, id, "Cursor")
+	})
+
+	t.Run("cursor ide", func(t *testing.T) {
+		clearCallerSessionEnvs(t)
+		e := newListEnv(t)
+		streamtest.CursorEnv(t)
+		const id = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+		cursorHome := filepath.Join(os.Getenv("HOME"), ".cursor")
+		_ = streamtest.CursorTranscript(t, cursorHome, e.repo, id, streamtest.CursorU1, streamtest.CursorA1)
 		verifyAttach(t, e.in, "cursor:"+id, id, "Cursor")
 	})
 

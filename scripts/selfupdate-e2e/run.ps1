@@ -135,6 +135,10 @@ try {
         Write-Host "released v$v"
     }
 
+    # The self-update e2e test runs against the latest released entire CLI binary,
+    # which may predate `entire redaction-config`.
+    $env:ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION = '1'
+
     $checkout = Join-Path $work 'checkout'
     Native git init -q $checkout
     Native git -C $checkout -c user.email=e2e@example.invalid -c user.name=e2e -c commit.gpgsign=false commit -q --allow-empty -m init

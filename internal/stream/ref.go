@@ -38,14 +38,18 @@ func parseRefFor(ref, cmdPrefix string) (agent, id string, err error) {
 			}
 			return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", use)
 		}
-		named := agent
-		if !known { // by the ID's shape: OpenCode's, else Claude's (the first with subagents)
-			named = claude.Name
-			if opencode.IsSessionID(root) {
-				named = opencode.Name
+		use := cmdPrefix + " " + agent + ":" + root
+		if !known { // by the ID's shape: OpenCode's; a UUID, Claude's or Codex's; else Claude's
+			switch {
+			case opencode.IsSessionID(root):
+				use = cmdPrefix + " " + opencode.Name + ":" + root
+			case codex.IsSessionID(root):
+				use = cmdPrefix + " " + claude.Name + ":" + root + " or " + cmdPrefix + " " + codex.Name + ":" + root
+			default:
+				use = cmdPrefix + " " + claude.Name + ":" + root
 			}
 		}
-		return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: %s %s:%s", ref, cmdPrefix, named, root)
+		return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: %s", ref, use)
 	}
 	switch {
 	case !ok:

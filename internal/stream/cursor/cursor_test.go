@@ -302,3 +302,19 @@ func TestCursorExitCode(t *testing.T) {
 		t.Fatalf("err = %v, want cursor-agent's exit code 4", err)
 	}
 }
+
+func TestCursorResumeIDESessionSuggestsAttach(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, api := streamtest.NewIngest(t)
+	r := streamtest.WritingCursor(t, dir, api, "exit 0\n")
+	ideID := "55555555-5555-4555-8555-555555555555"
+	streamtest.CursorTranscript(t, filepath.Join(os.Getenv("HOME"), ".cursor"), realDir, ideID, streamtest.CursorU1)
+	err = Run(t.Context(), append(append([]string(nil), r.Args...), "--", "--resume", ideID), strings.NewReader(""), io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "entire stream attach cursor:"+ideID) {
+		t.Fatalf("err = %v, want error pointing to entire stream attach cursor:%s", err, ideID)
+	}
+}

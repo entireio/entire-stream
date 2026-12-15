@@ -253,13 +253,15 @@ func (s *source) endState() bool {
 // Ready implements livestream.Source.
 func (s *source) Ready() <-chan struct{} { return s.ready }
 
-// Format implements livestream.Source: the event rules and the CLI library
-// version (see streamFormat), plus "+<tag>" for a Transcript.FormatTag.
+// Format implements livestream.Source: the event rules, the CLI library
+// version (see streamFormat), and the active redaction config fingerprint,
+// plus "+<tag>" for a Transcript.FormatTag.
 func (s *source) Format() string {
+	f := streamFormat() + " redact@" + redact.ConfigFingerprint()
 	if s.t.FormatTag == "" {
-		return streamFormat()
+		return f
 	}
-	return streamFormat() + "+" + s.t.FormatTag
+	return f + "+" + s.t.FormatTag
 }
 
 // Position implements livestream.Positioner: the transcript's bytes read
@@ -657,13 +659,13 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody, Pos: s.consumed()}, true, nil
 }
 
-// redact returns line with the secrets the CLI's checkpoint redaction finds
-// (redact.JSONLBytes with its built-in rules) replaced by its placeholder,
-// so nothing the adapter reads, and nothing sent, holds them. A line is
-// redacted alone, as checkpoints redact a transcript line by line, so the
-// stream's records fold to transcript.Convert of the redacted transcript. An
-// error (the scanner degraded, a replacement that did not land) stops the
-// stream: the line is never sent unredacted.
+// redact returns line with the secrets and configured PII the CLI's checkpoint
+// redaction finds (redact.JSONLBytes with the active built-in, repo, and user
+// rules) replaced by its placeholder, so nothing the adapter reads, and nothing
+// sent, holds them. A line is redacted alone, as checkpoints redact a
+// transcript line by line, so the stream's records fold to transcript.Convert
+// of the redacted transcript. An error (the scanner degraded, a replacement
+// that did not land) stops the stream: the line is never sent unredacted.
 //
 // Redaction depends only on the line, so a line found clean is remembered
 // by its digest: rereading the transcript (ResetTo, a rewrite's replay)

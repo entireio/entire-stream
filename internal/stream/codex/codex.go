@@ -31,6 +31,11 @@ const codexBinName = "codex"
 // its sessions' references (codex:<id>).
 const Name = codexBinName
 
+// IsSessionID reports whether id is shaped as a Codex session (thread) ID,
+// a lower-case UUID, so a reference without an agent can be told it may be
+// Codex's (Claude's session IDs are UUIDs too).
+func IsSessionID(id string) bool { return agent.ValidID(id) }
+
 // Command is entire stream codex.
 func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	return agentrun.Command(Name, "Codex", func(ctx context.Context, args []string) error {
@@ -47,7 +52,8 @@ step appears once it completes. Exits with Codex's exit code. Arguments
 after -- go to codex unchanged: resume <id> and resume --last resume a
 session (the resume picker, resume by name, other subcommands, --remote,
 -C/--cd, --worktree, -h and -V aren't supported). A new session is found
-once Codex saves it, at the first prompt.
+once Codex saves it, at the first prompt. Subagents stream as child
+sessions of the session, from the files Codex saves for them.
 
 Examples:
   entire stream codex

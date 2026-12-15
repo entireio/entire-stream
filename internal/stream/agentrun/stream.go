@@ -63,6 +63,10 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 	if err := project.ExcludeState(ctx); err != nil {
 		return nil, err
 	}
+	redactionStatus, err := ConfigureRedaction(ctx, entireBin, project.Repo, status.Line)
+	if err != nil {
+		return nil, fmt.Errorf("start the live stream: %w", err)
+	}
 	creds := newCredentials(o, project.Repo)
 	client := livestream.NewClient(livestream.Config{
 		Credentials: creds,
@@ -93,7 +97,7 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 	var repo string
 	if apiURL != "" {
 		repo, _ = creds.Repo(ctx) //nolint:errcheck // best effort: Target already cached it; empty falls back to the API URL
-		status.Printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", status.agent, project.Repo, apiURL, repoID)
+		status.Printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (%s)", status.agent, project.Repo, apiURL, repoID, redactionStatus.Summary())
 	}
 	lt := linkTarget{apiURL: apiURL, repoID: repoID, repo: repo, web: os.Getenv(webURLEnv)}
 	starter := &LinkStarter{
