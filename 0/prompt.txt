@@ -1,0 +1,99 @@
+can i test the console now after all these changes
+
+---
+
+okay do this please
+
+---
+
+Worker "partial-website" not found. Make sure it is running locally.
+
+---
+
+its not loading
+
+---
+
+okay works where do i run the claude session?
+
+---
+
+its not letting me type
+
+---
+
+in web
+
+---
+
+see the bugs in Screen Recording 2026-12-15 at 12.35.54 AM i don't like how your prompts persist in the prompt box, and you have to jump to bottom this is not good.
+
+---
+
+just automatically fix when you're done with live tests
+
+---
+
+okay i still see the live session. i still think the input box is stil pretty large
+
+---
+
+what / commands can be sused in the console
+
+---
+
+yes can you add that? the /model
+Not sent: Claude didn't take it
+/usage
+Not sent: the console doesn't run that command
+
+---
+
+the session's input box has all the previous input prompts from before
+
+---
+
+i see the /model but i can't actually choose a model
+
+---
+
+did you check the other slash commands?
+
+---
+
+can you close the gaos
+
+---
+
+okay teh cost persists
+
+---
+
+okay teh cost persists, is that expected?
+
+---
+
+okay that's fine
+
+---
+
+have you pushed all the updates you've made so far?
+
+---
+
+the model switch doesn't work still
+
+---
+
+This conversation is cached for the current model. Switching to Sonnet 5.5 means the full history gets re-read.
+
+  ❯ 1. Yes, switch to Sonnet 5.5
+    2. No, go back
+
+---
+
+okay now is everything pushed?
+
+---
+
+can you push all the local changes please?
