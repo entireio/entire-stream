@@ -49,6 +49,7 @@ import (
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/opencode"
 	"github.com/entireio/entire-stream/internal/sessionsource"
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
 )
 
 // agent is what --agent selects: the transcript's adapter, the agent name
@@ -200,6 +201,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("current directory: %w", err)
 		}
+		if _, err := agentrun.ConfigureRedaction(ctx, o.entire, cwd, func(line string) { fmt.Fprintln(stderr, line) }); err != nil {
+			return err
+		}
 		return checkSnapshot(ctx, o, resolver(o, cwd), stdout)
 	}
 	return replay(ctx, o, stdout)
@@ -253,6 +257,9 @@ func replay(ctx context.Context, o options, out io.Writer) error {
 
 	logf := func(format string, args ...any) {
 		fmt.Fprintf(out, "%s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, args...)...)
+	}
+	if _, err := agentrun.ConfigureRedaction(ctx, o.entire, cwd, func(line string) { logf("%s", line) }); err != nil {
+		return err
 	}
 	client := livestream.NewClient(livestream.Config{
 		Credentials: resolver(o, cwd),

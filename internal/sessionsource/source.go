@@ -253,13 +253,15 @@ func (s *source) endState() bool {
 // Ready implements livestream.Source.
 func (s *source) Ready() <-chan struct{} { return s.ready }
 
-// Format implements livestream.Source: the event rules and the CLI library
-// version (see streamFormat), plus "+<tag>" for a Transcript.FormatTag.
+// Format implements livestream.Source: the event rules, the CLI library
+// version (see streamFormat), and the active redaction config fingerprint,
+// plus "+<tag>" for a Transcript.FormatTag.
 func (s *source) Format() string {
+	f := streamFormat() + " redact@" + redact.ConfigFingerprint()
 	if s.t.FormatTag == "" {
-		return streamFormat()
+		return f
 	}
-	return streamFormat() + "+" + s.t.FormatTag
+	return f + "+" + s.t.FormatTag
 }
 
 // Position implements livestream.Positioner: the transcript's bytes read

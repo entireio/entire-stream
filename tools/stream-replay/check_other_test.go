@@ -36,7 +36,7 @@ func TestCheckMatchesARedactedReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	entire := filepath.Join(dir, "entire")
-	if err := os.WriteFile(entire, []byte("#!/bin/sh\necho tok-123\n"), 0o700); err != nil {
+	if err := os.WriteFile(entire, []byte("#!/bin/sh\ncase \"$1\" in redaction-config) echo '{\"scanners\":{\"betterleaks\":true,\"goredact\":false},\"pii\":{\"enabled\":false},\"user_rules_checked\":true}'; exit 0;; esac\necho tok-123\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	common := []string{"--transcript", file, "--session", "s1", "--api", api, "--repo-id", testRepoID, "--entire", entire}
@@ -92,7 +92,7 @@ func TestCheckMatchesARedactedCodexReplay(t *testing.T) {
 	for path, content := range map[string]string{
 		first:                        turn(id, "1", "deploy with "+fakeAWSKey+" to "+fakeDBURL),
 		next:                         turn(window, "2", "and again"),
-		filepath.Join(dir, "entire"): "#!/bin/sh\necho tok-123\n",
+		filepath.Join(dir, "entire"): "#!/bin/sh\ncase \"$1\" in redaction-config) echo '{\"scanners\":{\"betterleaks\":true,\"goredact\":false},\"pii\":{\"enabled\":false},\"user_rules_checked\":true}'; exit 0;; esac\necho tok-123\n",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
 			t.Fatal(err)
@@ -163,7 +163,7 @@ func TestCheckMatchesAnAnchoredReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	entire := filepath.Join(dir, "entire")
-	if err := os.WriteFile(entire, []byte("#!/bin/sh\necho tok-123\n"), 0o700); err != nil {
+	if err := os.WriteFile(entire, []byte("#!/bin/sh\ncase \"$1\" in redaction-config) echo '{\"scanners\":{\"betterleaks\":true,\"goredact\":false},\"pii\":{\"enabled\":false},\"user_rules_checked\":true}'; exit 0;; esac\necho tok-123\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	common := []string{"--transcript", file, "--session", "s1", "--api", api, "--repo-id", testRepoID, "--entire", entire}

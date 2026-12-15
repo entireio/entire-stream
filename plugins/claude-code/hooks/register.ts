@@ -182,8 +182,8 @@ async function start($: EngineInterface, ctx: Ctx, id: string): Promise<CommandR
     return {
       text:
         `Streaming this session (${id}) to Entire: teammates can follow it live, ` +
-        "starting with the conversation so far (built-in secret redaction; " +
-        "repo redaction settings are not applied yet). " +
+        "starting with the conversation so far (with built-in, repository, and " +
+        "user redaction rules applied). " +
         "Run `/entire stream off` to stop.",
     };
   }

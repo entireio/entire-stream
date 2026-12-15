@@ -63,6 +63,7 @@ func TestDroidSkipsASessionWrittenBeforeLaunch(t *testing.T) {
 	// The fake entire writes it when the stream asks for a token.
 	entire := streamtest.Script(t, "entire", `mkdir -p '`+folder+`'
 [ -f '`+foreign+`' ] || printf '%s\n%s\n' '`+streamtest.DroidHeader(foreignID, repo, "")+`' '`+streamtest.DroidUserLine+`' > '`+foreign+`'
+case "$1" in redaction-config) echo '{"scanners":{"betterleaks":true,"goredact":false},"pii":{"enabled":false},"user_rules_checked":true}'; exit 0;; esac
 for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2
 `)
 	t.Setenv("PATH", filepath.Dir(entire)+string(os.PathListSeparator)+os.Getenv("PATH"))
