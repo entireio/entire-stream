@@ -404,6 +404,8 @@ for (const s of steps) {
     await on[s.event]?.({}, ctx);
   } else if (s.kind === "sleep") {
     await new Promise((r) => setTimeout(r, Number(s.args || 50)));
+  } else if (s.kind === "race") {
+    await Promise.all((s.args ?? "").split(",").map((a) => cmds.entire.handler(a, ctx)));
   }
   out.push(step);
 }
@@ -582,22 +584,6 @@ exec sleep 30
 		}
 	})
 
-	t.Run("unexpected exit after start notifies and clears status", func(t *testing.T) {
-		t.Parallel()
-		exitSoon := `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
-sleep 0.05
-exit 2
-`
-		got, _ := runPiCommand(t, exitSoon,
-			piCmdStep{Kind: kindCmd, Args: streamArg},
-			piCmdStep{Kind: "sleep", Args: "150"},
-			piCmdStep{Kind: kindCmd, Args: streamStatus},
-		)
-		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Not streaming") {
-			t.Fatalf("after unexpected exit status = %+v", got[2].Notes)
-		}
-	})
-
 	t.Run("entire_stream tool requires confirmation and works in-process", func(t *testing.T) {
 		t.Parallel()
 		const startAct = "start"
@@ -625,6 +611,93 @@ exit 2
 		}
 		if len(got[4].Asked) != 1 || !strings.Contains(got[4].Notes[0].Msg, "Stopped streaming") {
 			t.Fatalf("confirmed stop = %+v", got[4].Notes)
+		}
+	})
+}
+
+func TestPiExtensionStreamLifecycle(t *testing.T) {
+	t.Parallel()
+	const (
+		kindCmd      = "cmd"
+		streamArg    = "stream"
+		streamStatus = "stream status"
+	)
+
+	t.Run("unexpected exit after start notifies with last output line and clears status", func(t *testing.T) {
+		t.Parallel()
+		exitSoon := `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
+sleep 0.05
+echo "connection reset by peer" >&2
+exit 2
+`
+		got, _ := runPiCommand(t, exitSoon,
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: "sleep", Args: "150"},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
+		)
+		var sawExitReason bool
+		for _, step := range got[:2] {
+			for _, n := range step.Notes {
+				if strings.Contains(n.Msg, "stopped unexpectedly (exit 2)") && strings.Contains(n.Msg, "connection reset by peer") {
+					sawExitReason = true
+				}
+			}
+		}
+		if !sawExitReason {
+			t.Fatalf("expected unexpected-exit note with tail reason, got %+v", got[:2])
+		}
+		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Not streaming") {
+			t.Fatalf("after unexpected exit status = %+v", got[2].Notes)
+		}
+	})
+
+	t.Run("stop terminates both dispatcher and child worker via process group", func(t *testing.T) {
+		t.Parallel()
+		workerPidFile := filepath.Join(t.TempDir(), "worker.pid")
+		treeScript := `sh -c 'echo $$ > "` + workerPidFile + `"; sleep 30' &
+while [ ! -s "` + workerPidFile + `" ]; do sleep 0.01; done
+echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
+wait
+`
+		got, _ := runPiCommand(t, treeScript,
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: kindCmd, Args: "stream off"},
+		)
+		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Stopped streaming") {
+			t.Fatalf("off note = %+v", got[1].Notes)
+		}
+		raw, err := os.ReadFile(workerPidFile)
+		if err != nil {
+			t.Fatalf("read worker pid: %v", err)
+		}
+		pid := strings.TrimSpace(string(raw))
+		if err := exec.CommandContext(t.Context(), "kill", "-0", pid).Run(); err == nil {
+			t.Fatalf("child worker pid %s is still alive after /entire stream off", pid)
+		}
+	})
+
+	t.Run("pending start is cancelled when stop arrives while waiting", func(t *testing.T) {
+		t.Parallel()
+		slowStop := `trap 'sleep 0.08; exit 0' TERM
+echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
+while true; do sleep 0.02; done
+`
+		got, _ := runPiCommand(t, slowStop,
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: "race", Args: "stream off,stream,stream off"},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
+		)
+		var sawCancelled bool
+		for _, n := range got[1].Notes {
+			if strings.Contains(n.Msg, "Streaming cancelled") {
+				sawCancelled = true
+			}
+		}
+		if !sawCancelled {
+			t.Fatalf("expected pending start to be cancelled, got %+v", got[1].Notes)
+		}
+		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Not streaming") {
+			t.Fatalf("after race status = %+v, want Not streaming", got[2].Notes)
 		}
 	})
 }
