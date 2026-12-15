@@ -43,8 +43,10 @@ streams.
   before editing, and run `entire stream attach --detach` when asked by the
   user in chat) and `init-agents`' writing of it: `.entire/stream-guide.md`
   and its own block in the repo's `AGENTS.md` and `CLAUDE.md`, and with
-  `--pi` a Pi extension (`.pi/extensions/entire-stream.ts`) that runs the
-  check before Pi's edits, on the user's command only. It is entire stream's own, apart from brain's and
+  `--pi` a Pi extension (`.pi/extensions/entire-stream.ts`) that adds
+  `/entire stream` / `off` / `status`, a confirmation-gated `entire_stream`
+  tool (interactive `ctx.ui.select`, No first, fails closed without UI), and
+  the pre-edit overlap check, on the user's command only. It is entire stream's own, apart from brain's and
   graph's guide.
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 - `internal/stream/streamtest`: test support for `internal/stream`'s
@@ -94,7 +96,9 @@ stream state and the tests the spec lists are in scope.
   guide to the repo's instruction files, `AGENTS.md` and `CLAUDE.md`, never
   to an agent's settings, and with `--pi`, the user's explicit opt-in, Pi's
   project extension `.pi/extensions/entire-stream.ts`, which asks the user
-  before Pi edits a file a teammate's live session edited), session isolation,
+  before Pi edits a file a teammate's live session edited and adds `/entire
+  stream` / `off` / `status` plus the confirmation-gated `entire_stream`
+  tool), session isolation,
   no lost or duplicated events, and honest delivery status.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
