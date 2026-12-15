@@ -1194,11 +1194,13 @@ Edge cases, checks and tidying.
     root's projects folder (`projects/<folder>/agent-transcripts/<id>/<id>.jsonl`),
     while `Locate` (`entire stream cursor -- --resume`) stays CLI-only since
     `cursor-agent` requires a `chats/` `store.db`. Why: the transcript itself
-    has no folder header, so two paths that collide under `folderName` (non-ASCII
-    or punctuation mapped to `-`) cannot be told apart without the IDE's own
-    session store, and Cursor rebuilds a missing CLI `meta.json` from
-    `store.db`, which this package doesn't read. Where: `cursor` (`List`,
-    `Locate`, `LocateAttach`), with the IDE's own session store.
+    has no folder header, and `.workspace-trusted` appears to be written by
+    `cursor-agent` rather than the IDE (unverified for IDE-only folders), so
+    two paths that collide under `folderName` (non-ASCII or punctuation mapped
+    to `-`) cannot be told apart reliably without the IDE's own session store,
+    and Cursor rebuilds a missing CLI `meta.json` from `store.db`, which this
+    package doesn't read. Where: `cursor` (`List`, `Locate`, `LocateAttach`),
+    with the IDE's own session store.
 
 - **56. Verify the rest of the design against a real Cursor.** _(Cursor)_ What: check
     that `--add-dir` doesn't change the projects folder, and `--resume <id>`

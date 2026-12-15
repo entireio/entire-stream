@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -279,12 +280,16 @@ func TestWorkspaceTrustedCollision(t *testing.T) {
 		t.Errorf("List with colliding .workspace-trusted = %+v, want empty", got)
 	}
 
-	// Matching workspacePath allows both LocateAttach and List.
+	// Matching workspacePath allows both LocateAttach and List, while Locate
+	// (CLI resume) rejects it and points to `entire stream attach`.
 	if err := os.WriteFile(trusted, []byte(fmt.Sprintf(`{"workspacePath":%q}`, e.repo)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := LocateAttach(e.cfg, id1); err != nil || s.ID != id1 {
 		t.Errorf("LocateAttach with matching .workspace-trusted = %+v, %v; want %s", s, err, id1)
+	}
+	if _, err := Locate(e.cfg, id1); !errors.Is(err, ErrUnknownSession) || !strings.Contains(err.Error(), "entire stream attach cursor:"+id1) {
+		t.Errorf("Locate on IDE session = %v, want ErrUnknownSession pointing to entire stream attach cursor:%s", err, id1)
 	}
 	got, err = List(e.cfg)
 	if err != nil || len(got) != 1 || got[0].ID != id1 {

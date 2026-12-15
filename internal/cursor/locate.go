@@ -75,7 +75,7 @@ func Expect(cfg Config, dir, id string) (Session, error) {
 	if known[id] {
 		return Session{}, fmt.Errorf("cursor: %s is %w (%s); pass --resume %s to continue it, or no --new-session-id for a new one", id, ErrSessionExists, file, id)
 	}
-	err = eachBucket(cfg, false, func(bucket string, root *os.Root) error {
+	_, err = eachBucket(cfg, false, func(bucket string, root *os.Root) error {
 		if _, err := root.Lstat(id); err == nil {
 			return fmt.Errorf("cursor: %s is %w (%s); pass --resume %s to continue it, or no --new-session-id for a new one", id, ErrSessionExists, filepath.Join(cfg.ConfigDir, chatsFolder, bucket, id), id)
 		}
@@ -142,7 +142,7 @@ func locate(cfg Config, id string, allowIDE bool) (Session, error) {
 	var found []chat
 	outside := ""
 	seenInChats := false
-	err := eachBucket(cfg, true, func(bucket string, root *os.Root) error {
+	_, err := eachBucket(cfg, true, func(bucket string, root *os.Root) error {
 		info, err := root.Lstat(id)
 		if err != nil || !info.IsDir() {
 			return nil //nolint:nilerr // not in this bucket
@@ -167,11 +167,14 @@ func locate(cfg Config, id string, allowIDE bool) (Session, error) {
 		if outside != "" {
 			return Session{}, fmt.Errorf("cursor: %w: session %s ran in %s, outside %q", ErrOutsideCheckout, id, outside, cfg.Repo)
 		}
-		if allowIDE && !seenInChats {
-			if s, ok, err := locateIDE(cfg, repo, id); err != nil {
+		if !seenInChats {
+			if s, ok, err := locateIDE(cfg, repo, id, allowIDE); err != nil {
 				return Session{}, err
 			} else if ok {
-				return s, nil
+				if allowIDE {
+					return s, nil
+				}
+				return Session{}, fmt.Errorf("cursor: %w: %s is a Cursor IDE session (no CLI chat in %s for cursor-agent --resume); run 'entire stream attach cursor:%s' instead", ErrUnknownSession, id, filepath.Join(cfg.ConfigDir, chatsFolder), id)
 			}
 		}
 		return Session{}, fmt.Errorf("cursor: %w %s in %s (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", ErrUnknownSession, id, filepath.Join(cfg.ConfigDir, chatsFolder))
@@ -184,11 +187,11 @@ func locate(cfg Config, id string, allowIDE bool) (Session, error) {
 
 // locateIDE finds a Cursor IDE session transcript directly in the checkout
 // root's projects folder when no CLI chat exists in chats/.
-func locateIDE(cfg Config, repo checkout, id string) (Session, bool, error) {
+func locateIDE(cfg Config, repo checkout, id string, report bool) (Session, bool, error) {
 	for _, root := range repo.roots {
 		folder := folderName(root)
 		wp := readWorkspacePath(cfg, folder)
-		if wp != "" && !repo.contains(wp) {
+		if wp != "" && !repo.isRoot(wp) {
 			continue
 		}
 		_, ok, err := sessionPlace(cfg, folder, id).stat(id + ".jsonl")
@@ -196,7 +199,7 @@ func locateIDE(cfg Config, repo checkout, id string) (Session, bool, error) {
 			return Session{}, false, err
 		}
 		if ok {
-			if wp == "" && cfg.Report != nil {
+			if report && wp == "" && cfg.Report != nil {
 				cfg.Report(fmt.Sprintf("cursor: attaching IDE session %s via projects folder %q (no workspacePath metadata to verify checkout)", id, folder))
 			}
 			return Session{ID: id, Dir: root, File: transcriptPath(cfg, folder, id), folder: folder}, true, nil
@@ -233,7 +236,7 @@ func Latest(cfg Config, dir string) (Session, error) {
 		return Session{}, fmt.Errorf("cursor: %w", err)
 	}
 	defer root.Close()
-	chats, err := chatsIn(root, bucket.dir, bucketName(cwd), nil)
+	chats, _, err := chatsIn(root, bucket.dir, bucketName(cwd), nil)
 	if err != nil {
 		return Session{}, err
 	}
@@ -264,12 +267,14 @@ func Latest(cfg Config, dir string) (Session, error) {
 // lists: those with a store.db, not subagents, and with a conversation
 // unless their meta.json is not valid (Cursor would read it from the
 // database). When seen is non-nil, every valid chat ID directory in root is
-// recorded in it (even those skipped) in the same pass.
-func chatsIn(root *os.Root, path, bucket string, seen map[string]bool) ([]chat, error) {
+// recorded in it (even those skipped) in the same pass. truncated is true
+// when the bucket held more than maxChats entries.
+func chatsIn(root *os.Root, path, bucket string, seen map[string]bool) ([]chat, bool, error) {
 	ids, err := dirsIn(root, path, maxChats)
 	if err != nil {
-		return nil, fmt.Errorf("cursor: %w", err)
+		return nil, false, fmt.Errorf("cursor: %w", err)
 	}
+	truncated := len(ids) > maxChats
 	var chats []chat
 	for _, id := range ids[:min(len(ids), maxChats)] {
 		if !ValidID(id) {
@@ -288,7 +293,7 @@ func chatsIn(root *os.Root, path, bucket string, seen map[string]bool) ([]chat, 
 		}
 		chats = append(chats, chat{id: id, bucket: bucket, meta: m, db: db})
 	}
-	return chats, nil
+	return chats, truncated, nil
 }
 
 // chatDB is chat id's store.db in bucket root, if it is a regular file.
@@ -320,11 +325,16 @@ func List(cfg Config) ([]Listed, error) {
 	// subagents and empty chats) so the IDE transcript fallback never re-adds
 	// a CLI session that chats/ intentionally excluded.
 	seenChat := make(map[string]bool)
-	err := eachBucket(cfg, false, func(bucket string, root *os.Root) error {
+	chatsComplete := true
+	bucketsTruncated, err := eachBucket(cfg, false, func(bucket string, root *os.Root) error {
 		bucketPath := filepath.Join(cfg.ConfigDir, chatsFolder, bucket)
-		chats, err := chatsIn(root, bucketPath, bucket, seenChat)
+		chats, truncated, err := chatsIn(root, bucketPath, bucket, seenChat)
 		if err != nil {
+			chatsComplete = false
 			return nil //nolint:nilerr // an unreadable bucket is left out
+		}
+		if truncated {
+			chatsComplete = false
 		}
 		for _, c := range chats {
 			cwd := c.cwd(repo)
@@ -344,30 +354,38 @@ func List(cfg Config) ([]Listed, error) {
 	if err != nil {
 		return nil, err
 	}
-	seenIDE := make(map[string]bool)
-	for _, root := range repo.roots {
-		folder := folderName(root)
-		if wp := readWorkspacePath(cfg, folder); wp != "" && !repo.contains(wp) {
-			continue
-		}
-		ids, err := transcriptsPlace(cfg, folder).dirs(maxChats)
-		if err != nil {
-			continue
-		}
-		for _, id := range ids[:min(len(ids), maxChats)] {
-			if !ValidID(id) {
+	if bucketsTruncated {
+		chatsComplete = false
+	}
+	// Only run the IDE transcript fallback when every chats/ bucket was fully
+	// read; otherwise an unread CLI chat (including a subagent) could be
+	// misclassified as an IDE session.
+	if chatsComplete {
+		seenIDE := make(map[string]bool)
+		for _, root := range repo.roots {
+			folder := folderName(root)
+			if wp := readWorkspacePath(cfg, folder); wp != "" && !repo.isRoot(wp) {
 				continue
 			}
-			key := strings.ToLower(id)
-			if seenChat[key] || seenIDE[key] {
+			ids, err := transcriptsPlace(cfg, folder).dirs(maxChats)
+			if err != nil {
 				continue
 			}
-			info, ok, err := sessionPlace(cfg, folder, id).stat(id + ".jsonl")
-			if err != nil || !ok {
-				continue
+			for _, id := range ids[:min(len(ids), maxChats)] {
+				if !ValidID(id) {
+					continue
+				}
+				key := strings.ToLower(id)
+				if seenChat[key] || seenIDE[key] {
+					continue
+				}
+				info, ok, err := sessionPlace(cfg, folder, id).stat(id + ".jsonl")
+				if err != nil || !ok {
+					continue
+				}
+				seenIDE[key] = true
+				listed = append(listed, Listed{ID: id, Dir: root, Modified: info.ModTime(), Size: info.Size()})
 			}
-			seenIDE[key] = true
-			listed = append(listed, Listed{ID: id, Dir: root, Modified: info.ModTime(), Size: info.Size()})
 		}
 	}
 	slices.SortFunc(listed, func(a, b Listed) int {
@@ -378,25 +396,26 @@ func List(cfg Config) ([]Listed, error) {
 
 // eachBucket calls fn with each chat bucket of Cursor's session list, open.
 // A missing list has none. Past maxBuckets buckets it fails when strict and
-// stops there otherwise.
-func eachBucket(cfg Config, strict bool, fn func(bucket string, root *os.Root) error) error {
+// stops there otherwise (returning truncated=true).
+func eachBucket(cfg Config, strict bool, fn func(bucket string, root *os.Root) error) (truncated bool, err error) {
 	chats := newPlace(cfg.ConfigDir, chatsFolder)
 	root, err := chats.open()
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("cursor: %w", err)
+		return false, fmt.Errorf("cursor: %w", err)
 	}
 	defer root.Close()
 	buckets, err := dirsIn(root, chats.dir, maxBuckets)
 	if err != nil {
-		return fmt.Errorf("cursor: %w", err)
+		return false, fmt.Errorf("cursor: %w", err)
 	}
 	if len(buckets) > maxBuckets {
 		if strict {
-			return fmt.Errorf("cursor: %s has more than %d entries; not searching them", chats.dir, maxBuckets)
+			return false, fmt.Errorf("cursor: %s has more than %d entries; not searching them", chats.dir, maxBuckets)
 		}
+		truncated = true
 		buckets = buckets[:maxBuckets]
 	}
 	for _, b := range buckets {
@@ -407,10 +426,10 @@ func eachBucket(cfg Config, strict bool, fn func(bucket string, root *os.Root) e
 		err = fn(b, bucket)
 		_ = bucket.Close()
 		if err != nil {
-			return err
+			return truncated, err
 		}
 	}
-	return nil
+	return truncated, nil
 }
 
 // checkout is the directory tree Cursor sessions must have run in: the
@@ -424,6 +443,16 @@ func newCheckout(repo string) checkout {
 		c.roots = append(c.roots, resolved)
 	}
 	return c
+}
+
+// isRoot reports whether dir is one of the checkout roots (exact match after
+// cleaning), used to verify a projects folder's workspacePath.
+func (c checkout) isRoot(dir string) bool {
+	if !filepath.IsAbs(dir) {
+		return false
+	}
+	dir = filepath.Clean(dir)
+	return slices.Contains(c.roots, dir)
 }
 
 // contains reports whether dir is an absolute path, after cleaning (so ..
