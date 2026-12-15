@@ -22,6 +22,8 @@ jobs:
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
       - name: Unit tests
         run: mise run test:ci
+      - name: OpenCode plugin tests
+        run: mise exec node@22.18.0 -- node --test plugins/opencode/entire-stream.test.mjs
 
   # The Claude Code plugin's checks run on Claude Code's own engine: `plugin
   # test` loads the module as a session does, and `validate --strict`
