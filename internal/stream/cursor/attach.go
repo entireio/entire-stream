@@ -25,7 +25,7 @@ func Attach(ctx context.Context, o agentrun.Options, id string, out, errout io.W
 	if err != nil {
 		return err
 	}
-	session, err := agent.Locate(cfg, id)
+	session, err := agent.LocateAttach(cfg, id)
 	if err != nil {
 		return fmt.Errorf("the Cursor session to attach: %w", err)
 	}

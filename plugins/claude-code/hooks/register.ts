@@ -82,6 +82,12 @@ function formatStartError(output: string, outcome: Outcome, bin: string): string
   if (/^Usage:\s*\n\s*entire \[flags\]/.test(msg)) {
     return "The Entire stream plugin is not installed: run `entire plugin install stream`.";
   }
+  if (msg.includes("does not support 'entire redaction-config'")) {
+    return (
+      "Your Entire CLI is too old for repository/user redaction rules: upgrade `entire` to v0.14.1 or later " +
+      "(or set ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION=1 to stream with built-in rules only)."
+    );
+  }
   if (msg.includes("is already being streamed")) {
     return "This session is already being streamed by another run (for example `entire stream claude`).";
   }
@@ -194,8 +200,8 @@ async function start($: EngineInterface, ctx: Ctx, id: string, viaTool = false):
     return {
       text:
         `Streaming this session (${id}) to Entire: teammates can follow it live, ` +
-        "starting with the conversation so far (built-in secret redaction; " +
-        "repo redaction settings are not applied yet). " +
+        "starting with the conversation so far (with built-in, repository, and " +
+        "user redaction rules applied). " +
         (viaTool ? 'Call the stream tool with action "stop" (or run `/entire stream off`) to stop.' : "Run `/entire stream off` to stop."),
     };
   }
@@ -204,6 +210,8 @@ async function start($: EngineInterface, ctx: Ctx, id: string, viaTool = false):
   }
   return { text: formatStartError(entry.output, outcome, ctx.bin), isError: true };
 }
+
+const STREAM_TOOL = "mcp__entire-stream__stream";
 
 export const register: Register = (on, options) => {
   const ctx: Ctx = {
@@ -271,10 +279,10 @@ export const register: Register = (on, options) => {
     return { text: "Usage: `/entire stream`, `/entire stream off`, or `/entire stream status`" };
   });
 
-  on("tool.check", { tool: "mcp__entire-stream__stream" }, async ($, e, next) => {
+  on("tool.check", { tool: STREAM_TOOL }, async ($, e) => {
     const action = parseAction(e.input);
     if (action === "status") {
-      return next(e);
+      return { decision: "allow" as const };
     }
     if (action === "start") {
       let target = "this session";
@@ -288,7 +296,7 @@ export const register: Register = (on, options) => {
         decision: "ask" as const,
         reason:
           `Start streaming ${target} to Entire (for this repository)? This uploads the conversation so far ` +
-          "(built-in secret redaction; repo redaction settings are not applied yet) and follows it live.",
+          "(with built-in, repository, and user redaction rules applied) and follows it live.",
       };
     }
     if (action === "stop") {
@@ -306,7 +314,7 @@ export const register: Register = (on, options) => {
     reason: "Confirm running the Entire stream tool?",
   }));
 
-  on("tool.run", { tool: "mcp__entire-stream__stream" }, async ($, e) => {
+  on("tool.run", { tool: STREAM_TOOL }, async ($, e) => {
     // Claude Code passes tool arguments directly on `e` (no nested `e.input`).
     const action = parseAction(e);
     const id = await $.session.id();

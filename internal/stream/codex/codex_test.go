@@ -466,6 +466,7 @@ exit 0
 	file := filepath.Join(folder, "rollout-2030-01-02T03-04-05-"+foreign+".jsonl")
 	entire := streamtest.Script(t, "entire", `mkdir -p '`+folder+`'
 [ -f '`+file+`' ] || printf '%s' '`+strings.Replace(metaPayload(foreign, e.repo, codexTUIMeta), "\n", "", 1)+`' > '`+file+`' && echo >> '`+file+`'
+case "$1" in redaction-config) echo '{"scanners":{"betterleaks":true,"goredact":false},"pii":{"enabled":false},"user_rules_checked":true}'; exit 0;; esac
 for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2
 `)
 	t.Setenv("PATH", filepath.Dir(entire)+string(os.PathListSeparator)+os.Getenv("PATH"))

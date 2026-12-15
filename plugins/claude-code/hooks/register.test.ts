@@ -186,6 +186,7 @@ const EXPLAINED: [string, string, RegExp][] = [
   ["a session with no transcript yet", "the Claude session to attach: claude: no such Claude session s1 in /tmp/projects\n", /Waiting for the first message/],
   ["a stream plugin without attach", 'unknown command "attach" for "entire stream"\n', /entire plugin upgrade stream/],
   ["a missing stream plugin", "Usage:\n  entire [flags]\n  entire [command]\n", /entire plugin install stream/],
+  ["an entire CLI without redaction-config", "start the live stream: load redaction config: your entire CLI does not support 'entire redaction-config'; upgrade entire\n", /upgrade `entire` to v0\.14\.1/],
   ["a session another run streams", "entire stream: not streaming: session s1 is already being streamed by pid 42: stop that one first, or stream another session\n", /already being streamed by another run/],
 ];
 
@@ -355,7 +356,6 @@ test("stream tool starts, reports status, and stops in-process", async ($, on) =
 
 test("stream tool requires user confirmation on start and stop", async ($, on) => {
   world(on, [], "s1");
-  on("tool.check", () => ({ decision: "allow" as const }));
 
   const startCheck = await $.tool.check({
     tool: "mcp__entire-stream__stream",
@@ -365,7 +365,7 @@ test("stream tool requires user confirmation on start and stop", async ($, on) =
   expect(startCheck.decision).toBe("ask");
   expect(startCheck.reason).toMatch(/Claude session s1/);
   expect(startCheck.reason).toMatch(/conversation so far/);
-  expect(startCheck.reason).toMatch(/built-in secret redaction/);
+  expect(startCheck.reason).toMatch(/built-in, repository, and user redaction/);
 
   const stopCheck = await $.tool.check({
     tool: "mcp__entire-stream__stream",
@@ -435,19 +435,18 @@ test("stream tool handles idle status/stop, invalid session ID, and start failur
   expect(w.spawned.length).toBe(1);
 });
 
-test("tool.check error fallback fails closed with ask", async ($, on) => {
-  world(on, [], "s1");
-  on("tool.check", () => {
-    throw new Error("check failed");
+test("tool.check fails closed with ask when session lookup fails", async ($, on) => {
+  on("session.id", () => {
+    throw new Error("session unavailable");
   });
 
   const checkFallback = await $.tool.check({
     tool: "mcp__entire-stream__stream",
     tool_use_id: "tc_err",
-    input: { action: "status" },
+    input: { action: "start" },
   });
   expect(checkFallback.decision).toBe("ask");
-  expect(checkFallback.reason).toMatch(/Confirm running/);
+  expect(checkFallback.reason).toMatch(/Start streaming this session to Entire/);
 });
 
 test("tool.run error fallback returns isError when session lookup fails", async ($, on) => {

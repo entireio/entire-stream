@@ -169,7 +169,63 @@ exit 0
 	if !strings.Contains(term.String(), "the stream is closed") {
 		t.Errorf("summary does not say the stream is closed:\n%s", term.String())
 	}
-	if !strings.Contains(term.String(), "without the rest of the turn Codex still runs") {
+	if !strings.Contains(term.String(), "without the rest of the turn, which Codex still runs") {
 		t.Errorf("the terminal is not told the rest of the turn isn't streamed:\n%s", term.String())
+	}
+}
+
+// codex quits while its subagent's turn still runs, then a Ctrl-C: the
+// session closes, the subagent's stream is left open (Codex runs its turn
+// on), and the terminal says both: the subagent's stream open, then, last,
+// the session's closing line.
+func TestCodexCtrlCLeavesARunningSubagentOpen(t *testing.T) {
+	ch := make(chan os.Signal, 4) // keeps a SIGINT Launch doesn't take from killing the test
+	signal.Notify(ch, syscall.SIGINT)
+	t.Cleanup(func() { signal.Stop(ch) })
+	fixtures, err := filepath.Abs(fixtureDir) // newCodexEnv leaves this folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newCodexEnv(t, `mkdir -p "$(dirname "$FILE")"
+add "$HEAD"
+CHILD="$(dirname "$FILE")/rollout-$(date +%Y-%m-%dT%H-%M-%S)-$CHILD_ID.jsonl"
+while IFS= read -r line; do printf '%s\n' "$line" >> "$CHILD"; done < "$CHILD_LINES"
+add "$TAIL"
+sleep 0.3
+exit 0
+`)
+	child := freshCodexID(2)
+	parent := fixtureAs(t, fixtures, "parent.jsonl", e.id, child, e.repo)
+	t.Setenv("HEAD", writeLines(t, filepath.Join(e.base, "head.jsonl"), parent[:fixtureSpawnLine]))
+	t.Setenv("TAIL", writeLines(t, filepath.Join(e.base, "tail.jsonl"), parent[fixtureSpawnLine:]))
+	// The subagent's turn started, not ended: its lines before its
+	// task_complete, its last message's included.
+	midTurn := fixtureAs(t, fixtures, "child.jsonl", e.id, child, e.repo)[:15]
+	t.Setenv("CHILD_LINES", writeLines(t, filepath.Join(e.base, "child.jsonl"), midTurn))
+	t.Setenv("CHILD_ID", child)
+	var term streamtest.SyncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- run(t.Context(), []string{codexCmd}, strings.NewReader(""), &term, &term)
+	}()
+	streamtest.WaitFor(t, "the drain notice", func() bool { return strings.Contains(term.String(), "Ctrl-C ends the session now") })
+	time.Sleep(agentrun.InterruptGrace) // sooner, it is taken for a press that quit codex
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("err = %v\n%s", err, term.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("entire stream codex did not return after the Ctrl-C\n%s", term.String())
+	}
+	e.assertClosed(t, term.String())
+	out := term.String()
+	open := strings.Index(out, "session "+e.id+":agent:"+child+": open")
+	closing := strings.LastIndex(out, "streamed codex:"+e.id+": ")
+	if open < 0 || closing < open || !strings.Contains(out[closing:], "the stream is closed") || strings.Contains(out[closing:], "\nsession ") {
+		t.Fatalf("the terminal doesn't say the subagent's stream is open, then, last, the session's closing line:\n%s", out)
 	}
 }

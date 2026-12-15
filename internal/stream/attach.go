@@ -27,8 +27,8 @@ const (
 const attachAbout = `Attaches to an already-running Claude, Pi, Droid, Cursor, Codex or
 OpenCode session in this checkout and streams its transcript to Entire,
 live, without launching or controlling the agent. Attaching uploads the
-whole session so far with built-in secret redaction only (the repo's
-redaction settings are not applied yet).
+whole session so far with built-in, repository, and user redaction rules
+applied.
 
 Run 'entire stream list --unstreamed' (or 'entire stream list') to find a
 session's <agent>:<session-id> reference. With no reference given, attach
