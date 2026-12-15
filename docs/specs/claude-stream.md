@@ -1594,8 +1594,7 @@ Together they tell whether the server is up to date (equal counts and
 `out of date`); the next run catches up, an open stream
 resumed and a closed one as a new stream that sends the whole transcript.
 When a listed session is `stopped`, or with `--unstreamed` any is listed,
-stderr gets, after a blank line, `Start
-streaming one: entire stream <SESSION> (quit it in its agent first)`
+stderr gets, after a blank line, `Start streaming one: entire stream attach <SESSION>, or entire stream <SESSION> to resume it here (quit it in its agent first)`
 (below): the table stays the only output. A
 session `running` can't be resumed (its run holds it), and whether the
 agent still has a `stopped` one open is not known (follow-up 115).
@@ -1751,8 +1750,12 @@ What a user meets (moved here from the README):
   counted (Claude's own `.claude/worktrees/<name>/` are).
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
-  subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't
-  listed. Of a Codex subagent only its first file streams (follow-up 161),
+  subagents), whose sessions `list` leaves out; Cursor IDE sessions
+  (transcripts in the checkout root's projects folder without a CLI chat) are
+  listed and attachable via `entire stream attach cursor:<id>`, while
+  `entire stream cursor -- --resume` stays CLI-only (collision checks via
+  `.workspace-trusted` are best-effort and unverified for IDE-only folders;
+  follow-up 52). Of a Codex subagent only its first file streams (follow-up 161),
   and its spawn's card shows no task (follow-up 164). A subagent never
   streamed (Codex's, Claude's or OpenCode's) still gets its launcher's
   card, linking to no session (follow-up 167); a Codex subagent closed
