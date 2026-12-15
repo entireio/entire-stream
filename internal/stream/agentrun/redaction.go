@@ -7,12 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
 
 	"github.com/entireio/cli/redact"
 )
+
+// allowBuiltinRedactionEnv lets a user explicitly opt into streaming with
+// built-in rules only when the installed `entire` CLI does not support
+// `entire redaction-config` yet. Without it, an older CLI fails closed so
+// repository or user_redaction rules are never silently skipped.
+const allowBuiltinRedactionEnv = "ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION"
 
 // RedactionStatus describes which redaction rule sets are active after
 // ConfigureRedaction runs.
@@ -90,9 +97,9 @@ var discardRedactionLogger = slog.New(slog.DiscardHandler)
 // redactor packs, and user_redaction rules to the process-wide redact pipeline.
 //
 // It fails closed if `entire redaction-config` reports an invalid/unloaded
-// rule or if any rule fails to compile. If the entire CLI on PATH is an older
-// version that does not know `redaction-config`, it logs a notice through
-// report and leaves the built-in rules active.
+// rule, if any rule fails to compile, or if the entire CLI on PATH is too old
+// to support `redaction-config` (unless ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION=1
+// is set to explicitly opt into built-in rules only).
 func ConfigureRedaction(ctx context.Context, bin, repoDir string, report func(string)) (RedactionStatus, error) {
 	if bin == "" {
 		bin = entireBin
@@ -105,10 +112,13 @@ func ConfigureRedaction(ctx context.Context, bin, repoDir string, report func(st
 	if err := cmd.Run(); err != nil {
 		errText := strings.TrimSpace(stderr.String())
 		if isUnsupportedRedactionConfig(errText) {
-			if report != nil {
-				report("redaction: entire CLI does not support redaction-config; using built-in rules")
+			if os.Getenv(allowBuiltinRedactionEnv) == "1" {
+				if report != nil {
+					report("redaction: entire CLI does not support redaction-config; using built-in rules only (" + allowBuiltinRedactionEnv + "=1)")
+				}
+				return RedactionStatus{}, nil
 			}
-			return RedactionStatus{}, nil
+			return RedactionStatus{}, fmt.Errorf("load redaction config: your entire CLI does not support 'entire redaction-config'; upgrade entire (or set %s=1 to stream with built-in rules only)", allowBuiltinRedactionEnv)
 		}
 		if errText != "" {
 			return RedactionStatus{}, fmt.Errorf("load redaction config: %s", errText)

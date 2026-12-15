@@ -82,26 +82,40 @@ EOF`)
 	}
 }
 
-func TestConfigureRedaction_OlderCLIFallsBackToBuiltIn(t *testing.T) {
+func TestConfigureRedaction_OlderCLIFailsClosedUnlessOptedIn(t *testing.T) {
 	resetRedaction(t)
 	bin := writeFakeEntireScript(t, `echo 'Error: unknown command "redaction-config" for "entire"' >&2; exit 1`)
 
-	var reported []string
-	status, err := ConfigureRedaction(t.Context(), bin, t.TempDir(), func(line string) {
-		reported = append(reported, line)
+	t.Run("fails closed by default", func(t *testing.T) {
+		t.Setenv(allowBuiltinRedactionEnv, "")
+		_, err := ConfigureRedaction(t.Context(), bin, t.TempDir(), nil)
+		if err == nil {
+			t.Fatal("expected error for older CLI without opt-in, got nil")
+		}
+		if !strings.Contains(err.Error(), allowBuiltinRedactionEnv) {
+			t.Fatalf("err = %q, want mention of %s", err.Error(), allowBuiltinRedactionEnv)
+		}
 	})
-	if err != nil {
-		t.Fatalf("ConfigureRedaction: %v", err)
-	}
-	if status.Supported || status.UserRulesChecked {
-		t.Fatalf("status = %+v, want Supported=false UserRulesChecked=false", status)
-	}
-	if !strings.Contains(status.Summary(), "upgrade entire CLI") {
-		t.Fatalf("Summary() = %q", status.Summary())
-	}
-	if len(reported) != 1 || !strings.Contains(reported[0], "does not support redaction-config") {
-		t.Fatalf("reported = %v", reported)
-	}
+
+	t.Run("allows built-in fallback with explicit env opt-in", func(t *testing.T) {
+		t.Setenv(allowBuiltinRedactionEnv, "1")
+		var reported []string
+		status, err := ConfigureRedaction(t.Context(), bin, t.TempDir(), func(line string) {
+			reported = append(reported, line)
+		})
+		if err != nil {
+			t.Fatalf("ConfigureRedaction: %v", err)
+		}
+		if status.Supported || status.UserRulesChecked {
+			t.Fatalf("status = %+v, want Supported=false UserRulesChecked=false", status)
+		}
+		if !strings.Contains(status.Summary(), "upgrade entire CLI") {
+			t.Fatalf("Summary() = %q", status.Summary())
+		}
+		if len(reported) != 1 || !strings.Contains(reported[0], "does not support redaction-config") {
+			t.Fatalf("reported = %v", reported)
+		}
+	})
 }
 
 func TestConfigureRedaction_SymlinkedUserSettingsSummary(t *testing.T) {
