@@ -189,7 +189,7 @@ type stateStore struct {
 // Ending normally (Stop, Close, the stream's end) writes the last ack.
 const (
 	saveEvery = 15 * time.Second
-	saveBytes = 16 << 20 // half the server's 32 MiB per session
+	saveBytes = 16 << 20 // the most acked event bytes a kill can leave unsaved
 )
 
 // maxStateBytes bounds a session's state file: its entry is small.
