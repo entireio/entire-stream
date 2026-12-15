@@ -161,7 +161,7 @@ function parseAction(input: unknown): string {
   return typeof raw === "string" ? raw.trim().toLowerCase() : "";
 }
 
-async function start($: EngineInterface, ctx: Ctx, id: string): Promise<{ text: string; isError?: boolean }> {
+async function start($: EngineInterface, ctx: Ctx, id: string, viaTool = false): Promise<{ text: string; isError?: boolean }> {
   const existing = ctx.sessions.get(id);
   if (existing) {
     return {
@@ -185,7 +185,9 @@ async function start($: EngineInterface, ctx: Ctx, id: string): Promise<{ text: 
 
   if ("timeout" in outcome) {
     return {
-      text: "Still starting to stream this session. Run `/entire stream status` to check, or `/entire stream off` to cancel.",
+      text: viaTool
+        ? 'Still starting to stream this session. Call the stream tool with action "status" to check, or action "stop" to cancel.'
+        : "Still starting to stream this session. Run `/entire stream status` to check, or `/entire stream off` to cancel.",
     };
   }
   if (outcome.live) {
@@ -194,7 +196,7 @@ async function start($: EngineInterface, ctx: Ctx, id: string): Promise<{ text: 
         `Streaming this session (${id}) to Entire: teammates can follow it live, ` +
         "starting with the conversation so far (built-in secret redaction; " +
         "repo redaction settings are not applied yet). " +
-        "Run `/entire stream off` to stop.",
+        (viaTool ? 'Call the stream tool with action "stop" (or run `/entire stream off`) to stop.' : "Run `/entire stream off` to stop."),
     };
   }
   if (entry.stopped) {
@@ -231,6 +233,7 @@ export const register: Register = (on, options) => {
           },
         },
         required: ["action"],
+        additionalProperties: false,
       },
     });
     return next(e);
@@ -268,16 +271,23 @@ export const register: Register = (on, options) => {
     return { text: "Usage: `/entire stream`, `/entire stream off`, or `/entire stream status`" };
   });
 
-  on("tool.check", { tool: "mcp__entire-stream__stream" }, async (_$, e, next) => {
+  on("tool.check", { tool: "mcp__entire-stream__stream" }, async ($, e, next) => {
     const action = parseAction(e.input);
     if (action === "status") {
       return next(e);
     }
     if (action === "start") {
+      let target = "this session";
+      try {
+        const id = await $.session.id();
+        if (isValidSessionId(id)) target = `Claude session ${id}`;
+      } catch {
+        // Fall back to generic label if session lookup fails during check.
+      }
       return {
         decision: "ask" as const,
         reason:
-          "Start streaming this session to Entire? This uploads the conversation so far " +
+          `Start streaming ${target} to Entire (for this repository)? This uploads the conversation so far ` +
           "(built-in secret redaction; repo redaction settings are not applied yet) and follows it live.",
       };
     }
@@ -297,7 +307,8 @@ export const register: Register = (on, options) => {
   }));
 
   on("tool.run", { tool: "mcp__entire-stream__stream" }, async ($, e) => {
-    const action = parseAction(e.input);
+    // Claude Code passes tool arguments directly on `e` (no nested `e.input`).
+    const action = parseAction(e);
     const id = await $.session.id();
     if (!isValidSessionId(id)) {
       return { result: "Could not determine a valid Claude session ID.", isError: true as const };
@@ -311,7 +322,7 @@ export const register: Register = (on, options) => {
     }
     if (action === "status") {
       const entry = ctx.sessions.get(id);
-      if (!entry) return { result: "Not streaming. Run `/entire stream` to start." };
+      if (!entry) return { result: 'Not streaming. Call the stream tool with action "start" (or run `/entire stream`) to start.' };
       return {
         result: entry.live
           ? `Streaming this session (${id}) to Entire.`
@@ -319,7 +330,7 @@ export const register: Register = (on, options) => {
       };
     }
     if (action === "start") {
-      const res = await start($, ctx, id);
+      const res = await start($, ctx, id, true);
       return res.isError ? { result: res.text, isError: true as const } : { result: res.text };
     }
     return { result: 'Expected action to be "start", "stop", or "status".', isError: true as const };
