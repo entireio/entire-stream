@@ -72,18 +72,34 @@ type piOutcome struct {
 // 0) and exits with code (none on PATH
 // when answer is "missing"); it returns what each step did and the
 // arguments entire got.
-func runPiExtension(t *testing.T, answer string, code int, steps ...piStep) ([]piOutcome, string) {
+// requireNodeTS finds node on PATH and skips the test if it predates TypeScript
+// type stripping (Node 23.6+).
+func requireNodeTS(t *testing.T) string {
 	t.Helper()
-	skipOnWindows(t, "the fake entire is a shell script")
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	if v, err := exec.CommandContext(t.Context(), node, "-p", "process.versions.node.split('.')[0]").Output(); err != nil {
+	v, err := exec.CommandContext(t.Context(), node, "-p", "process.versions.node").Output()
+	if err != nil {
 		t.Skip("node: ", err)
-	} else if major, err := strconv.Atoi(strings.TrimSpace(string(v))); err != nil || major < 23 {
+	}
+	parts := strings.Split(strings.TrimSpace(string(v)), ".")
+	if len(parts) < 2 {
+		t.Skip("node version: ", string(v))
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || major < 23 || (major == 23 && minor < 6) {
 		t.Skip("node runs TypeScript (type stripping) from version 23.6")
 	}
+	return node
+}
+
+func runPiExtension(t *testing.T, answer string, code int, steps ...piStep) ([]piOutcome, string) {
+	t.Helper()
+	skipOnWindows(t, "the fake entire is a shell script")
+	node := requireNodeTS(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	write(t, dir, "ext.ts", PiExtension)
@@ -419,10 +435,7 @@ type piCmdOutcome struct {
 func runPiCommand(t *testing.T, script string, steps ...piCmdStep) ([]piCmdOutcome, string) {
 	t.Helper()
 	skipOnWindows(t, "fake entire is a shell script")
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not on PATH")
-	}
+	node := requireNodeTS(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {

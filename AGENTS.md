@@ -43,8 +43,9 @@ streams.
   user in chat) and `init-agents`' writing of it: `.entire/stream-guide.md`
   and its own block in the repo's `AGENTS.md` and `CLAUDE.md`, and with
   `--pi` a Pi extension (`.pi/extensions/entire-stream.ts`) that adds
-  `/entire stream` / `off` / `status` and runs the check before Pi's edits,
-  on the user's command only. It is entire stream's own, apart from brain's and
+  `/entire stream` / `off` / `status`, a confirmation-gated `entire_stream`
+  tool (interactive `ctx.ui.select`, No first, fails closed without UI), and
+  the pre-edit overlap check, on the user's command only. It is entire stream's own, apart from brain's and
   graph's guide.
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 - `internal/stream/streamtest`: test support for `internal/stream`'s

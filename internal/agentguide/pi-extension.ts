@@ -18,9 +18,13 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 const STATUS_KEY = "entire-stream";
 const START_TIMEOUT_MS = 10_000;
-const STOP_WAIT_MS = 2_000;
+// Longer than the Entire CLI's 5 s pluginCancelGrace so the dispatcher can
+// forward SIGTERM and let entire-stream flush before we escalate to SIGKILL.
+const STOP_WAIT_MS = 7_000;
 const MAX_OUTPUT_CHARS = 64 * 1024;
+const MAX_TAIL_CHARS = 4 * 1024;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
+const IS_WIN = process.platform === "win32";
 
 type StreamState = {
 	child: ChildProcess;
@@ -28,7 +32,31 @@ type StreamState = {
 	live: boolean;
 	link: string | null;
 	stopped: boolean;
+	failed: boolean;
 };
+
+function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL"): void {
+	const pid = child.pid;
+	if (!pid) return;
+	if (IS_WIN) {
+		const args = sig === "SIGKILL" ? ["/F", "/T", "/PID", String(pid)] : ["/T", "/PID", String(pid)];
+		try {
+			spawn("taskkill", args, { stdio: "ignore", windowsHide: true }).unref();
+		} catch {
+			// Best effort: process may have already exited.
+		}
+		return;
+	}
+	try {
+		process.kill(-pid, sig);
+	} catch {
+		try {
+			child.kill(sig);
+		} catch {
+			// Child may have already exited.
+		}
+	}
+}
 
 function isValidSessionId(id: unknown): id is string {
 	return typeof id === "string" && id.length > 0 && id.length <= 128 && SESSION_ID_RE.test(id);
@@ -121,8 +149,10 @@ export default function (pi: ExtensionAPI) {
 	const checkouts = new Map<string, string[]>();
 	let active: StreamState | null = null;
 	let stopping: Promise<void> | null = null;
+	let generation = 0;
 
 	const stopStream = (ctx?: Pick<ExtensionContext, "ui">): Promise<boolean> => {
+		generation++;
 		const cur = active;
 		active = null;
 		ctx?.ui?.setStatus?.(STATUS_KEY, undefined);
@@ -139,21 +169,13 @@ export default function (pi: ExtensionAPI) {
 							resolve();
 						};
 						const t = setTimeout(() => {
-							try {
-								cur.child.kill("SIGKILL");
-							} catch {
-								// Child may have already exited.
-							}
+							signalTree(cur.child, "SIGKILL");
 							killTimer = setTimeout(done, 1000);
 						}, STOP_WAIT_MS);
 						cur.child.once("close", done);
 						cur.child.once("error", done);
 					});
-		try {
-			cur.child.kill("SIGTERM");
-		} catch {
-			// Child may have already exited.
-		}
+		signalTree(cur.child, "SIGTERM");
 		const wait = exited.finally(() => {
 			if (stopping === wait) stopping = null;
 		});
@@ -163,6 +185,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", (_event, ctx) => {
 		noted = false;
+		generation++;
 		const id = ctx?.sessionManager?.getSessionId?.();
 		if (active && id && active.sessionId !== id) {
 			void stopStream(ctx);
@@ -207,11 +230,12 @@ export default function (pi: ExtensionAPI) {
 			return { msg: "Usage: /entire stream, /entire stream off, or /entire stream status", level: "warning" };
 		}
 
-		const id = ctx.sessionManager.getSessionId();
+		let id = ctx.sessionManager.getSessionId();
 		if (!isValidSessionId(id)) {
 			return { msg: "Could not determine a valid Pi session ID.", level: "error" };
 		}
 
+		let myGen = ++generation;
 		while (true) {
 			if (active && active.sessionId === id) {
 				return {
@@ -225,25 +249,42 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (active) {
 				await stopStream(ctx);
+				// stopStream increments generation; reclaim it only if nothing else intervened.
+				if (generation !== myGen + 1) {
+					return { msg: "Streaming cancelled.", level: "info" };
+				}
+				myGen = generation;
 				continue;
 			}
 			if (stopping) {
 				await stopping;
+				if (generation !== myGen) {
+					return { msg: "Streaming cancelled.", level: "info" };
+				}
 				continue;
 			}
 			break;
 		}
 
+		// Re-read the session ID right before spawn in case a session switch raced.
+		id = ctx.sessionManager.getSessionId();
+		if (!isValidSessionId(id)) {
+			return { msg: "Could not determine a valid Pi session ID.", level: "error" };
+		}
+
 		const child = spawn("entire", ["stream", "attach", `pi:${id}`], {
 			cwd: ctx.cwd,
 			shell: false,
+			detached: !IS_WIN,
+			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false };
+		const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false, failed: false };
 		active = state;
 		ctx.ui?.setStatus?.(STATUS_KEY, "● streaming (starting)");
 
 		let output = "";
+		let tailOutput = "";
 		let settled = false;
 		let resolveStart!: (result: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => void;
 		const started = new Promise<{ ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }>((r) => {
@@ -262,8 +303,10 @@ export default function (pi: ExtensionAPI) {
 		}, START_TIMEOUT_MS);
 
 		const onChunk = (chunk: Buffer | string) => {
+			const text = chunk.toString();
+			tailOutput = (tailOutput + text).slice(-MAX_TAIL_CHARS);
 			if (state.live) return;
-			output = appendBounded(output, chunk.toString());
+			output = appendBounded(output, text);
 			const parsed = parseLiveLine(output);
 			if (parsed && active === state && !state.stopped) {
 				state.live = true;
@@ -276,6 +319,7 @@ export default function (pi: ExtensionAPI) {
 		child.stderr?.on("data", onChunk);
 
 		child.on("error", (err: NodeJS.ErrnoException) => {
+			state.failed = true;
 			if (active === state) {
 				active = null;
 				ctx.ui?.setStatus?.(STATUS_KEY, undefined);
@@ -296,15 +340,18 @@ export default function (pi: ExtensionAPI) {
 				active = null;
 				ctx.ui?.setStatus?.(STATUS_KEY, undefined);
 			}
+			if (state.failed) return;
 			if (!settled) {
 				finishStart({
 					ok: false,
 					msg: state.stopped ? "Streaming cancelled." : formatAttachError(output, code),
 				});
 			} else if (!state.stopped) {
+				const lastLine = clean(tailOutput.trim().split("\n").pop() || "");
+				const detail = lastLine ? ` (${lastLine})` : "";
 				notify(
 					state.live
-						? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"}). Run /entire stream to resume.`
+						? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"})${detail}. Run /entire stream to resume.`
 						: formatAttachError(output, code),
 					state.live ? "warning" : "error",
 				);
@@ -412,9 +459,10 @@ export default function (pi: ExtensionAPI) {
 		// entire stream would refuse the path: no check, and no note.
 		if (!checkouts.has(ctx.cwd)) checkouts.set(ctx.cwd, checkoutOf(ctx.cwd));
 		const roots = checkouts.get(ctx.cwd) ?? [];
+		if (roots.length === 0) return;
 		const written = absolute(path, ctx.cwd);
 		const files = [...new Set([written, real(written)])];
-		const asked = roots.length === 0 ? files : files.filter((f) => roots.some((r) => inside(f, r)));
+		const asked = files.filter((f) => roots.some((r) => inside(f, r)));
 		if (asked.length === 0) return;
 		const note = (why: string) => {
 			if (noted) return;

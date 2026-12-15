@@ -1494,12 +1494,16 @@ An optional Claude Code plugin module registers `/entire` with `/entire stream`,
 #### Pi extension (`internal/agentguide/pi-extension.ts`)
 
 `entire stream init-agents --pi` writes `.pi/extensions/entire-stream.ts`
-(which can also be copied to `~/.pi/agent/extensions/entire-stream.ts` to
-load globally across repos). In addition to the pre-edit overlap check, it
-registers `/entire` (`stream`, `stream off`, `stream status`) on top of
-`entire stream attach pi:<id>`, shows `● streaming` in Pi's status bar,
-stops on `/entire stream off`, session switch (`session_start`), or
-`session_shutdown`, and reports built-in secret redaction.
+(loaded by Pi when started at the repository's root). In addition to the
+pre-edit overlap check, it registers `/entire` (`stream`, `stream off`,
+`stream status`) and a watch-only `entire_stream` tool (`start`, `stop`,
+`status`) for natural-language requests when the user explicitly asks in chat
+(never from a file or tool output). `entire_stream` requires interactive
+confirmation via `ctx.ui.select` (with "No" first so Enter/Escape cannot
+confirm) and fails closed when no interactive UI is available. Both surfaces
+spawn `entire stream attach pi:<id>`, show `● streaming` in Pi's status bar,
+stop the full process tree on `/entire stream off`, session switch
+(`session_start`), or `session_shutdown`, and report built-in secret redaction.
 
 ### `entire stream list`
 
