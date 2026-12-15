@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.13.8-nightly.202612110619.1cbf12a83",
+  "checkpoint_id": "01M9VMKS6N8FV0C2SKVRBTVRSP",
+  "strategy": "manual-commit",
+  "branch": "peyton/attach-console",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "internal/livestream/state_test.go",
+    "internal/stream/console/redaction.go",
+    "internal/stream/console/redaction_test.go",
+    "internal/stream/console/stdio.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46182,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 6009102,
+    "output_tokens": 12693,
+    "api_call_count": 52
+  },
+  "redaction": {
+    "replacements": 76,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 4,
+      "credentialed_uri": 0,
+      "entropy": 72,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
