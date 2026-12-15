@@ -17,6 +17,15 @@
 // of this package's own (.entire/tmp/opencode/<id>.redacted.jsonl) when they
 // changed, and a message the session no longer has gets a drop line there:
 // that log is the transcript sessionsource streams.
+//
+// A subagent is another OpenCode session, which a task call (OpenCode 2's
+// subagent call, which the CLI normalizes to one) names, running or done.
+// Its export must name the session that launched it as its parent
+// (info.parentID); it is then logged the same way in
+// .entire/tmp/opencode/<root>.subagents/<child>.redacted.jsonl, with its
+// launcher's stream ID in <child>.parent, and streams as <root>:agent:<child>,
+// a child session of its launcher's stream. A subagent is exported only
+// while it is active, and once more after.
 package opencode
 
 import (

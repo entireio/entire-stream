@@ -81,6 +81,13 @@ func CursorChat(t *testing.T, home, cwd, id string, updatedMs int, lines ...stri
 	if err := os.WriteFile(filepath.Join(chat, "meta.json"), []byte(meta), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return CursorTranscript(t, home, cwd, id, lines...)
+}
+
+// CursorTranscript writes only a Cursor transcript under projects/ (no chats/
+// entry), matching a Cursor IDE session.
+func CursorTranscript(t *testing.T, home, cwd, id string, lines ...string) string {
+	t.Helper()
 	folder := strings.Trim(regexp.MustCompile(`[^a-zA-Z0-9]+`).ReplaceAllString(cwd, "-"), "-")
 	file := filepath.Join(home, "projects", folder, "agent-transcripts", id, id+".jsonl")
 	AppendTo(t, file, strings.Join(lines, "\n")+"\n")

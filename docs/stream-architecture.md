@@ -50,9 +50,9 @@ protocol    │ livestream                                             │ ─�
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
-| Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
+| Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension (`.pi/extensions/entire-stream.ts`) that adds `/entire stream` / `off` / `status`, the confirmation-gated `entire_stream` tool, and the pre-edit overlap check | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
-| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, redaction config via `entire redaction-config --json`, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `github.com/entireio/cli/redact`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -71,6 +71,12 @@ protocol    │ livestream                                             │ ─�
 listed in it as final (the layers, `trigger` among them, `cmd/entire-stream`,
 `tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, `agentcontract`, `stream/streamtest`, the test itself), so a new
 one is placed on purpose.
+
+### Optional agent plugins: `plugins/claude-code`, `plugins/opencode`
+
+`plugins/claude-code/` is an optional Claude Code plugin module (installed from this repository's marketplace, or loaded with `claude --plugin-dir plugins/claude-code`) that adds `/entire stream`, `/entire stream off`, `/entire stream status` slash commands, plus a watch-only `stream` tool (`mcp__entire-stream__stream`, gated by a fail-closed `tool.check` confirmation prompt on `start`/`stop`). It is a thin trigger over `entire stream attach claude:<id>` via Claude Code's in-process `$.process.spawn` API: it writes nothing to Claude's settings, does nothing until a command runs or the user confirms the tool prompt, and leaves all transcript reading and streaming in the Go layers above.
+
+`plugins/opencode/` is the matching optional OpenCode 1.x plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`): it registers `/entire` (`stream`, `stream off`, `stream status`) via `config` and `command.execute.before`, spawns `entire stream attach opencode:<id>` via `node:child_process`, tracks streams per session ID, and stops the full process tree on `/entire stream off`, `session.deleted`, `server.instance.disposed`, or `dispose()`.
 
 ### Protocol: `livestream`
 
@@ -138,15 +144,16 @@ N is always the same content for the same transcript.
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`), and `End(ctx, timeout,
 report, what, []Named)` (end sessions and flush them together, reporting
 what was not sent). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace}`,
-where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
-`Describe(toolName, input)`) is the agent-specific part of `subagent.spawned`,
-the optional `Edits` (`EditNaming`: `Tools`, tool name → path fields;
-`ToolPaths`, tool name → a function reading the paths from its input, for
-paths not in top-level fields (Codex's `FileChange`);
-`Root`/`RootResolved`; `WorkDir`, resolved; `Rebase`) the agent-specific
-part of `files.edited`, and `RewritesInPlace` is set by an agent that rewrites its transcript in
-place. `EditedPath(rel)` spells a path as `files.edited` sends it
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace}`.
+The optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
+`Describe(toolName, input)`, `OnePerChild`) is the agent-specific part of
+`subagent.spawned`. `OnePerChild`, which Codex sets, sends one
+`subagent.spawned` per child rather than one per call. The optional `Edits`
+(`EditNaming`: `Tools`, tool name → path fields; `ToolPaths`, tool name →
+a function reading the paths from its input, for paths not in top-level
+fields (Codex's `FileChange`); `Root`/`RootResolved`; `WorkDir`, resolved;
+`Rebase`) is the agent-specific part of `files.edited`. `RewritesInPlace`
+is set by an agent that rewrites its transcript in place. `EditedPath(rel)` spells a path as `files.edited` sends it
 (NFC, and whether entire-api keeps it). It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
@@ -252,8 +259,13 @@ session counts only when its transcript's `cwd` is inside the checkout),
 which changes concern it (a `trigger.FileWatch` on the store and the
 session's `subagents/` folder, matching its transcript and `agent-*.jsonl`), safe
 transcript paths (no symbolic link below the Claude home), subagent
-discovery, which CLI adapter to build
-(`transcript.NewClaudeAdapter`), and how a root's subagents are named
+discovery, which adapter to build (`NewAdapter`: the CLI's
+`transcript.NewClaudeAdapter`, fed each prompt Claude absorbed mid-turn,
+written only as a `queued_command` attachment with `commandMode`
+`"prompt"`, as the user entry it would otherwise be: `queued.go`; its
+`Export` does the same to a whole transcript for `stream-replay --check`;
+the stream format's tag, `claude/2`, starts a stream recorded before once
+from seq 1), and how a root's subagents are named
 (`<parent>:agent:<agentId>`, the child stream's ID) and described (`Agent`
 input's `subagent_type` and `description`), Claude's edit tools and its
 worktrees inside the checkout (`.claude/worktrees/<name>/`, re-rooted:
@@ -371,16 +383,18 @@ no HTTP. A session is ended only when `end` is closed.
 
 ### Agent: `cursor`
 
-**Does:** finds a Cursor CLI (`cursor-agent`) session's transcript, watches
-it, and says when it changed or ended. Cursor subagents aren't followed
+**Does:** finds a Cursor CLI (`cursor-agent`) or Cursor IDE session's transcript,
+watches it, and says when it changed or ended. Cursor subagents aren't followed
 yet.
 
 **Interface:** the same shape as `pi`'s. `Expect(cfg, dir, id)` (a session
 about to be launched in `dir` with `--new-session-id id`), `Locate(cfg, id)`
-(an existing session of the checkout by its full ID), `Latest(cfg, dir)`
-(what `cursor-agent --continue` resumes in `dir`), `List(cfg)` (the
-checkout's sessions, newest first, as `Listed`), and
-`Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s semantics.
+(an existing CLI session of the checkout by its full ID, for `--resume`),
+`LocateAttach(cfg, id)` (like `Locate`, plus Cursor IDE transcripts in the
+checkout root's projects folder when no CLI chat exists, for `attach`),
+`Latest(cfg, dir)` (what `cursor-agent --continue` resumes in `dir`),
+`List(cfg)` (the checkout's CLI and IDE sessions, newest first, as `Listed`),
+and `Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s semantics.
 `Config` holds `Repo`, `DataDir` (transcripts), `ConfigDir` (the session
 list), `Report` and `FinalFlush`. Refusals wrap `ErrInvalidID`,
 `ErrUnknownSession`, `ErrOutsideCheckout`, `ErrSessionExists` (`Expect`
@@ -426,8 +440,9 @@ read time; the transcript has tool calls but no tool results.
 
 **Does:** finds a Codex session's saved rollout files, watches them, and
 says when they changed or ended, for `entire stream codex` (which runs
-plain `codex`). Codex's subagents are not streamed
-here.
+plain `codex`). Its subagents (`spawn_agent`'s `thread_spawn` children)
+stream as child sessions of the root, through the same follower: each a
+`<root>:agent:<thread>` stream whose parent is its launcher's.
 
 **Interface:** the same shape as `droid`'s. `Expect(cfg, dir)` (the new
 session codex is about to start in `dir`: Codex names its rollout, at the
@@ -535,7 +550,7 @@ session of the launch folder, which the command repeats in the summary.
   new first files; each reaction to its debounced Events reads the
   session's files and calls `Changed` when they grew, other files of a
   folder never read once the session is known. When codex exits, trigger's
-  settle; a turn still running then (`turns`: a file of the session whose last
+  settle; a turn still running then (`fileScans`: a file of the session whose last
   mark is `task_started`, not `task_complete` or `turn_aborted`, which
   Codex 0.167's daemon finishes after its TUI exits) is drained: each tick
   streams and reads the session's own files, until no turn runs and they
@@ -557,10 +572,93 @@ session of the launch folder, which the command repeats in the summary.
   and the working folder the rollout's `session_meta` cwd, resolved, so a
   launch and a resume give the same events. Shell commands are
   no edits.
-- The stream format's tag, `codex-rollout/2`: a stream an earlier build
+- Subagents (`subagents.go`): `subagentNaming` sets `OnePerChild`, since
+  Codex names a child again in each later call that interacts with it; its
+  card stays on the call that spawned it. Each file the follow streams is
+  read once as it grows by a `lineScan` (`turn.go`), one pass for its turn
+  marks and its spawn records (`spawnOf`: an `item_completed`
+  `SubAgentActivity` of `kind` `started` names the subagent's thread; a
+  line over 1 MiB names none), returning before reading when the file
+  hasn't grown. The root's chain files have theirs in `fileScans`, each
+  with a `headPrint` (its first bytes as read: a file rewritten from its
+  start, even longer, is read again from it), read by the spawn look only
+  once one of them changed (`rootDirty`, set by any Event but a
+  subagent's) and by the drain. A thread not seen yet is tracked (`track`:
+  at most `limits.children`, 256, followed in a run, those dropped not
+  counted, finished ones counted until the root ends, then said once;
+  and at most `trackedPer` times that, 1,024, tracked, those dropped
+  included, as a dropped subagent stays tracked) and located (`locateChildIn`, its day folders
+  listed once a look: `listDay`): the first file `rollout-*-<thread>.jsonl`
+  of its own day folder (from its UUIDv7's time, else from the spawn
+  line's) or the day before or after (`childDays`, each watched from the
+  spawn, through `watchForChild`: at most `foldersPer` times the limit,
+  768, day folders watched for subagents, past which a located
+  subagent's folder is read each tick, `unwatched`), never through a link, its `session_meta` naming the thread, a
+  subagent's, spawned by the launcher; spawned by another parent
+  (`otherParentError`) that is the root or a subagent verified
+  (`launcherOf`), that parent becomes its launcher; another waits
+  (`awaits`), and a subagent located looks again at once for those
+  waiting for it. Not written yet or not readable for now (a system error)
+  (`ErrUnknownSession`): looked for again when its day folders change, and
+  on the tick once its wait is over (`later`: each wait twice the last,
+  from `limits.minRetry`, 1 s, to `limits.maxRetry`, 30 s); refused
+  (`errChildRefused`): said once, never again, and those it launched are
+  dropped too (`drop`). A subagent's parent stream (`parentOf`) is its
+  launcher's: the root's ID or `childSessionID(root, launcher)`.
+  `followChildren` looks at a subagent once its file changed (an Event
+  marks it `dirty`), its wait is over, its folder isn't watched, or at
+  the end (`all`), and skips a started one whose file didn't change: a
+  look (`look`) opens its file once and passes the handle on. Its one
+  `headPrint` is checked there (`reverified`): a file rewritten from its
+  start resets its `lineScan`, its decider and its print together, and is
+  verified again (`checkChild`), the subagent dropped unless still its
+  own. Its stream is a `Transcript` with `ParentSessionID` its parent
+  stream, its first file opened by `openChild`, which checks, through
+  the handle it returns, that the file's `session_meta` still names the
+  subagent and its launcher (a file that doesn't is never read, and the
+  stream stops once the open has failed for sessionsource's wait), the
+  CLI's `transcript.NewCodexResponseRolloutAdapter`, the root's
+  `formatRollout`, `Edits` and `subagentNaming(root)`; a start that
+  fails is said once and tried again on the same waits. A subagent streams
+  with the response_item adapter from its start, before its first turn
+  decides its path; a `CodexItemRolloutDecider` fed its file (`itemPath`,
+  through `feedDecider`, which the root's `decide` shares; nil once
+  decided, nothing read then) guards it: one that turns out to take the
+  item path (a newer Codex) is stopped there, its stream left open, and
+  said once (follow-up 162). The watch's matchers read a mutex-guarded set
+  of the tracked threads, so a subagent's file is its stream's change,
+  never judged as another new session. `combine` restarts the root's
+  stream only (`stopRoot`), its subagents streaming on meanwhile. After
+  codex exits and the files settle, `childTurns` reads each subagent's
+  turns: one whose last mark is `task_started` holds the end only when
+  `live`, its file's mtime not before the follow's start (or codex's
+  launch), to the second, so a subagent an earlier run left mid-turn
+  doesn't (it becomes live once its file is written during the follow).
+  Such a subagent, mid-turn but not live, isn't closed at the end
+  either: no signal tells a dead turn from a quiet one (a long command
+  since before a resume; `OtherCodex` would tell only that some other
+  codex runs in the folder, not that this turn does), so
+  `endChildren` stops its stream, open, and says so; the root never
+  waits on it. The drain goes on while the root's or a live subagent's turn
+  runs, their writes all counting toward `TurnIdle`; `finish` then ends
+  the root and its started subagents together through `sessionsource.End`
+  (`endChildren` looks at every subagent until `followChildren` reports
+  no change), and says each subagent never found or started. On a Ctrl-C
+  a subagent whose turn still runs is stopped instead, its stream open;
+  the Ctrl-C's line, or a drain's given up, names those left open
+  (`saidKids`), not said again. A follow over before its end (the root's
+  file gone, its log torn, the watch failed) stops each subagent's stream
+  open and says so (`leaveChildren`); ctx's end says nothing. A resume
+  reads spawn records from line 1 of every file, so the subagents are
+  found again and their streams resume by ID (one closed before starts a
+  new stream: follow-up 168). Only a subagent's first file is streamed
+  (follow-up 161). `Config.limits` holds the bounds and the tests' hooks
+  (`failWatch`, `opened`), its defaults filled once in `follow`.
+- The stream format's tag, `codex-rollout/3`: a stream an earlier build
   recorded from Codex's app-server (`codex-daemon`), or from its rollouts
-  before file changes were sent (`codex-rollout`), has different events,
-  so it starts again from seq 1 rather than resume.
+  before file changes were sent (`codex-rollout`) or before subagents were
+  sent, one `subagent.spawned` per child (`codex-rollout/2`), has
+  different events, so it starts again from seq 1 rather than resume.
 
 **Promises:** only the session's files are read once it is known (before,
 only the `session_meta` of the day folders' new files); listing reads
@@ -574,8 +672,9 @@ closed.
 ### Agent: `opencode`
 
 **Does:** finds an OpenCode session (1.x or 2.x), follows it as OpenCode's
-database changes, and says when it changed or ended. OpenCode's subagents
-(child sessions) aren't streamed.
+database changes, and says when it changed or ended. Its subagents (child
+sessions) stream as child sessions of the root, through the same follower:
+each a `<root>:agent:<child>` stream whose parent is its launcher's.
 
 **Interface:** the same shape as `droid`'s, with a context (each runs
 `opencode`). `DetectVersion(ctx, bin)` (`opencode --version`, as the CLI
@@ -669,28 +768,42 @@ the root as given and resolved, and the working folder the session's
 folder, resolved, as OpenCode records it, so a launch and a resume give
 the same events. A tool part has no input while pending, so a call is
 noted once it runs and counted once it completed, from the next export.
-Shell commands are no edits.
+Shell commands are no edits. Subagents (`subagents.go`): the sessions
+the session's and its subagents' `task` calls name (`state.metadata.sessionId`
+of the normalized snapshots, any status), each followed once its export
+names its launcher as `info.parentID`, logged the same way in
+`.entire/tmp/opencode/<root>.subagents/` with its launcher's stream ID in
+`<child>.parent` (written once, before the log, so a resume starts it with
+the same `session.open`), and exported on the database's changes only while
+active (a call naming it running, work not done in its own export, or 10 s
+after a change; the first two for at most 5 minutes without a change), then
+once more, and every one once more on the end's look, within the final
+flush's time; at most 256 a session. The stream format's tag, `opencode/2`:
+a stream recorded before subagents (no `subagent.spawned`) starts again
+once.
 
-**Promises:** only the given session is exported (before it is known, only
-the session list is read). `Follow` keeps time and watches the database
-through two small interfaces (`clock`, `watcher`; the real ones are
-`time` and `trigger.FileWatch`), so tests step its timing by hand. Its log is trusted as the session's own: the
-command (`internal/stream/opencode`, which runs git through
-`agentrun.Tracked`) refuses `run` and `list` when git tracks a
-file in `LogFolder` (`.entire/tmp/opencode`, matched in any letter case with
-git's `:(icase)`, since a case-insensitive file system opens a variant as
-the same folder), before `opencode` runs, since
-a committed log could plant content as a resumed session's; untracked
-files there come from the user's own processes (a clone, checkout or pull
-writes only tracked files). The other agents trust nothing of the
-checkout: Claude, Pi, Droid and Cursor read the agent's own store, and
-Codex's log is written again from the rollout files whenever it is used. Nothing unredacted is written to disk but
-`opencode`'s own output, to the output file it reads, in the checkout's
-`.entire/tmp/opencode/` (unlinked at once; on a Windows file system that
-refuses that, a run killed meanwhile leaves it until the next run in the
-checkout). It never
-writes to OpenCode's files or settings, runs no git and has no HTTP. A
-session is ended only when `end` is closed, after a last export.
+**Promises:** only the given session and its subagents (those its and
+their exports name, and those an earlier run followed, from the child
+folder) are exported (before it is known, only the session list is read).
+`Follow` keeps time and watches the database through two small interfaces
+(`clock`, `watcher`; the real ones are `time` and `trigger.FileWatch`), so
+tests step its timing by hand. Its log is trusted as the session's own:
+the command (`internal/stream/opencode`, which runs git through
+`agentrun.Tracked`) refuses `run` and `list` when git tracks a file in
+`LogFolder` (`.entire/tmp/opencode`, matched in any letter case with git's
+`:(icase)`, since a case-insensitive file system opens a variant as the
+same folder), before `opencode` runs, since a committed log could plant
+content as a resumed session's; untracked files there come from the user's
+own processes (a clone, checkout or pull writes only tracked files). The
+other agents trust nothing of the checkout: Claude, Pi, Droid and Cursor
+read the agent's own store, and Codex's log is written again from the
+rollout files whenever it is used. Nothing unredacted is written to disk
+but `opencode`'s own output, to the output file it reads, in the
+checkout's `.entire/tmp/opencode/` (unlinked at once; on a Windows file
+system that refuses that, a run killed meanwhile leaves it until the next
+run in the checkout). It never writes to OpenCode's files or settings,
+runs no git and has no HTTP. A session is ended only when `end` is closed,
+after a last export.
 
 ### Credentials and routing: `entireapi`
 
@@ -713,15 +826,15 @@ own beyond wiring and printing status. Each agent's command is a package of
 its own, `internal/stream/<agent>` (`claude`, `pi`, `droid`, `cursor`,
 `codex`, `opencode`): its
 cobra subcommand, flags and `-h`, the reading of the agent's arguments
-(`args.go`), its run and `List`. They share
+(`args.go`), its run, `Attach` and `List`. They share
 `internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
-`Launch`, `Status` and the logs), which knows no agent. The
+`Launch`, `Attach`, `Status` and the logs), which knows no agent. The
 root package, `internal/stream`, is the cobra root (it does nothing itself,
-so it lists the subcommands), `list`, which gathers every agent's
+so it lists the subcommands), `attach`, `list`, which gathers every agent's
 sessions, and `version`. A new agent is a new package next to them, added
-to the root's commands and `list`. There is no `attach`: `entire stream`
-streams only a session whose agent it launches, on the terminal it
-passes down (one day to carry messages to the agent, follow-up 114).
+to the root's commands, `attach` and `list`. `entire stream attach` follows
+an already-running session in the checkout without launching or controlling
+its agent (so it cannot carry downstream messages, follow-up 114).
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
@@ -735,8 +848,10 @@ passes down (one day to carry messages to the agent, follow-up 114).
   those of sessions being streamed, by their stream lock's record, are
   kept), never the terminal, and a summary ends it.
   Each run's part is its whole record (`agentrun.Status`): the build's version
-  and pid, then every line, the summary last. The terminal hears only of
-  problems, after the run (`Status.Summary`), with the log's path. A new Pi or
+  and pid, then every line, the summary last. The terminal hears, after
+  the run (`Status.Summary`), of problems, with the log's path, then, last,
+  each root session's closing line (`closeLine`; its subagents counted in
+  it, and a subagent's own problem never drops it). A new Pi or
   Droid session's log opens once its stream starts, its ID known (`toSessionLog`).
 - `entire stream pi`: the same launch loop for `pi`. It chooses the session
   file from pi's arguments and always runs `pi --session <absolute file>`,
@@ -804,6 +919,16 @@ passes down (one day to carry messages to the agent, follow-up 114).
 - `entire stream <agent>:<id> [flags] [-- args…]` (`ref.go`): rewritten,
   before cobra, as `entire stream <agent> [flags] -- <agent>.ResumeArgs(id)
   [args…]`; the agent's command does the rest.
+- `entire stream attach [--detach] [--context NAME] [<agent>:<id>]` (`attach.go`):
+  dispatches to the agent package's `Attach`, which locates the existing
+  session in this checkout, claims it via `agentrun.StartStreaming`, prints
+  the live link, and follows it via `agentrun.Attach` until interrupted
+  (leaving the stream open so re-attaching resumes from the last ack). With
+  `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
+  its startup line on stdout, prints the link and PID, and returns at once.
+  With no reference given, reads the caller's session-ID environment
+  variable (`claude.SessionEnv`, `codex.SessionEnv`, `opencode.SessionEnv`,
+  `pi.SessionEnv`, or `cursor.SessionEnv`) when unambiguous.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
   `cursor.List`, `codex.List` and `opencode.List` merged newest first,
   keeping those the stream state has or a run is streaming, as
@@ -860,7 +985,6 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | A new agent with no transcript file (a database, as OpenCode's) | An agent package that writes its own append-only, redacted log from the agent's export, and an adapter for that log (`internal/opencode`) | Nothing in `sessionsource` or `livestream` |
 | A new agent whose content comes from a server instead of a file (as Codex's app-server would, for word-by-word text: follow-up 84) | An agent package that writes what it receives to a log of its own and hands the log over as the transcript | Nothing; the log is a transcript like any other |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
-| The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
 | `files.edited` for another agent (Droid, Cursor) | Its agent package sets `Transcript.Edits` (`Tools`, or `ToolPaths` as Codex does) | Nothing in `sessionsource` or `livestream` |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |

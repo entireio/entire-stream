@@ -169,3 +169,23 @@ func TestCleanLinesAreBounded(t *testing.T) {
 		t.Fatalf("remembered %d clean lines after a reread, want 2", len(s.clean))
 	}
 }
+
+// Format includes the active redaction config fingerprint, so a resumed stream
+// restarts cleanly when repo or user redaction rules change.
+func TestFormatChangesWithRedactionConfigFingerprint(t *testing.T) {
+	t.Cleanup(func() {
+		redact.ConfigureCustomRules(redact.CustomRulesConfig{})
+	})
+	s := newUncachedSource(t, fileTranscript(fixtures[0]))
+	before := s.Format()
+	if !strings.Contains(before, " redact@") {
+		t.Fatalf("Format() = %q, want redact@ fingerprint", before)
+	}
+	redact.ConfigureCustomRules(redact.CustomRulesConfig{
+		Inline: map[string]string{"TEST_RULE": "test_secret_[0-9]{6}"},
+	})
+	after := s.Format()
+	if before == after {
+		t.Fatalf("Format() did not change after redaction config update: %q", after)
+	}
+}

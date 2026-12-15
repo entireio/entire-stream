@@ -184,17 +184,24 @@ func TestARefusedTouchingPathIsAReadError(t *testing.T) {
 // bigList answers the list route with n sessions whose session.open body
 // is about size bytes each.
 func bigList(n, size int) http.HandlerFunc {
+	// Built once: quoting megabytes per request under -race took most of the
+	// client's read timeout on a loaded machine.
+	pad := strings.Repeat("x", size) // needs no JSON escaping
+	var b strings.Builder
+	b.WriteString(`{"$schema":"s","sessions":[`)
+	for i := range n {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"sessionId":"s%d","agent":"Claude Code","owner":{"login":"bob","identity":{}},"lastEventAt":"2026-11-09T10:00:00Z","open":{"agent":"Claude Code","pad":"`, i)
+		b.WriteString(pad)
+		b.WriteString(`"}}`)
+	}
+	b.WriteString(`]}`)
+	body := b.String()
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		pad := strings.Repeat("x", size)
-		writeString(w, `{"$schema":"s","sessions":[`)
-		for i := range n {
-			if i > 0 {
-				writeString(w, ",")
-			}
-			writeString(w, fmt.Sprintf(`{"sessionId":"s%d","agent":"Claude Code","owner":{"login":"bob","identity":{}},"lastEventAt":"2026-11-09T10:00:00Z","open":{"agent":"Claude Code","pad":%q}}`, i, pad))
-		}
-		writeString(w, `]}`)
+		writeString(w, body)
 	}
 }
 

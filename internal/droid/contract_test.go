@@ -4,13 +4,16 @@ package droid
 
 // Contract test against the real droid on PATH (mise run test:agents):
 // where droid writes a new session's file, compared with the folder Expect
-// watches and with where Locate, Latest and List look. It needs no API key:
-// with a dummy one droid writes the file, header and prompt included,
-// before the request fails. It runs droid exec, which the stream command
-// refuses (it isn't interactive) but which writes its session where an
-// interactive droid does.
+// watches and with where Locate, Latest and List look. It needs a real
+// FACTORY_API_KEY and makes a model call per case: since 1.28 droid checks
+// the key before writing the session (a dummy one fails "Authentication
+// failed"), so without one the test skips. Each call uses Factory's
+// cheapest model (droidModel), not droid's default. It runs droid exec, which the
+// stream command refuses (it isn't interactive) but which writes its
+// session where an interactive droid does.
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -19,9 +22,18 @@ import (
 	"github.com/entireio/entire-stream/internal/agentcontract"
 )
 
+// droidModel is the model each case asks: Factory's cheapest (Claude
+// Haiku 5.5, a 0.04x multiplier in Factory's model list); droid's default
+// is an Opus, and "reply with just OK" needs nothing more.
+const droidModel = "claude-haiku-5-5"
+
 func TestContractSessionPlace(t *testing.T) {
 	t.Parallel()
 	version := agentcontract.Require(t, "droid")
+	key := os.Getenv("FACTORY_API_KEY")
+	if key == "" {
+		t.Skip("FACTORY_API_KEY is not set: droid 1.28 and later check the key before writing a session")
+	}
 	for _, c := range agentcontract.Checkouts(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
@@ -34,7 +46,7 @@ func TestContractSessionPlace(t *testing.T) {
 			}
 			home := agentcontract.Home(t)
 			cfg := Config{Repo: c.Repo, Home: home}
-			env := agentcontract.Env("FACTORY_HOME_OVERRIDE="+home, "FACTORY_API_KEY=fk-invalid")
+			env := agentcontract.Env("FACTORY_HOME_OVERRIDE="+home, "FACTORY_API_KEY="+key)
 
 			predicted, err := Expect(cfg, c.Dir)
 			if err != nil {
@@ -42,7 +54,7 @@ func TestContractSessionPlace(t *testing.T) {
 			}
 			sessions := filepath.Join(home, factoryFolder, sessionsFolder)
 			before := agentcontract.Snapshot(t, sessions)
-			agentcontract.Run(t, c, env, "droid", "exec", "reply with just OK")
+			agentcontract.Run(t, c, env, "droid", "exec", "-m", droidModel, "reply with just OK")
 			got := agentcontract.Added(sessions, before, agentcontract.Snapshot(t, sessions), ".jsonl")
 			if len(got) != 1 || filepath.Dir(got[0]) != predicted.store.dir {
 				t.Fatalf("%s: predicted a new file in %s, droid wrote %v", version, predicted.store.dir, got)

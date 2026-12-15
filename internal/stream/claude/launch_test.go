@@ -193,9 +193,10 @@ func TestResumeOfAnUnreadableSessionLaunchesHere(t *testing.T) {
 	}
 	in, api := streamtest.NewIngest(t)
 	// Claude exits once the line is streamed: redacting 17 MiB under the
-	// race detector takes longer than the final flush waits.
+	// race detector takes longer than the final flush waits, and over a
+	// minute on a loaded machine, so it waits up to four.
 	streamed := filepath.Join(t.TempDir(), "streamed")
-	r := streamtest.WritingClaude(t, dir, api, `for i in $(seq 1200); do [ -e '`+streamed+`' ] && break; sleep 0.05; done`+"\n")
+	r := streamtest.WritingClaude(t, dir, api, `for i in $(seq 4800); do [ -e '`+streamed+`' ] && break; sleep 0.05; done`+"\n")
 	go func() {
 		for len(in.Stored(givenID)) < 2 && t.Context().Err() == nil {
 			time.Sleep(50 * time.Millisecond)

@@ -15,13 +15,15 @@ you start.
 
 It only reads. Nothing prompts or controls the agent, nothing is written to
 its settings, and no hooks are installed: you start your agent through
-`entire stream` and use it as usual.
+`entire stream` (or attach to an already-running session with
+`entire stream attach <agent>:<session-id>`) and use it as usual.
 
 ## Features
 
 - Live sessions for Claude Code, Codex, OpenCode, Pi, Cursor CLI and Factory
   AI Droid, converted the same way Entire's checkpoints convert them.
-- Claude Code subagents streamed as their own sessions, linked to the parent.
+- Claude Code, Codex and OpenCode subagents streamed as their own sessions,
+  linked to the parent.
 - The model in use.
 - Experimental: the files the agent edits (Claude Code, Codex, OpenCode and
   Pi), sent as it edits them, and `entire stream list --live --touching`, the
@@ -145,9 +147,10 @@ It writes:
 
 Review the files and commit them so the guide applies to your team. Agents
 then check at the start of a task and before editing a file, and stop to ask
-you when a teammate is on the same thing. `--pi` also writes
-`.pi/extensions/entire-stream.ts`, which makes Pi ask before it edits a file
-a teammate's live session edited. `--remove` takes it all out.
+you when a teammate is on the same thing. `--pi` also writes `.pi/extensions/entire-stream.ts`, which makes Pi ask before
+it edits a file a teammate's live session edited and adds `/entire stream` /
+`off` / `status` plus the confirmation-gated `entire_stream` tool. `--remove`
+takes it all out.
 
 Once the guide is in place, you can ask in plain language:
 
@@ -240,17 +243,22 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
 
 ## Limits
 
-- `entire stream` works only in the terminal (the CLI). It doesn't work in
-  desktop apps (Claude Desktop, Codex App) or in IDEs. To stream a session
-  started there, resume it in the terminal with
-  `entire stream <agent>:<session-id>`.
+- `entire stream` launches agents in the terminal. A session started in a
+  desktop app (Claude Desktop, Codex App) or an IDE is streamed by attaching
+  to it from a terminal: find it with `entire stream list --unstreamed`, then
+  run `entire stream attach <agent>:<session-id>`. Run both in the checkout
+  the session works in (for a session the app runs in a worktree of its own,
+  in that worktree). Attach finds a session only where the agent's CLI keeps
+  its sessions (and Cursor IDE sessions), and doesn't close the stream when
+  the app's session ends: stop it with Ctrl-C or the stop command it prints.
 - Edits are seen only through the agents' edit tools. Shell commands
   (`sed -i`, `mv`, formatters) aren't, and Cursor and Droid sessions send
   no edited files yet.
 - Switching sessions inside a running agent (`/clear`, `/resume`, `/new`,
   `/fork`) starts a session that isn't followed; quit and resume it under
   `entire stream`.
-- Subagents are followed for Claude Code only.
+- Subagents are followed for Claude Code, Codex and OpenCode (of a Codex
+  subagent, only its first saved file: not the turns of a resumed one).
 - Codex streams each step once Codex saves it: no word-by-word text or live
   command output.
 - The server caps a session at 32 MiB; past it the stream stops, and the

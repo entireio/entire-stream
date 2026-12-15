@@ -40,6 +40,62 @@ test (`internal/opencode/contract_test.go`, OpenCode 1 or 2, whichever
    export reads as the CLI's OpenCode transcript, and so does its session
    log (what is streamed), each with the prompt as the user's message.
 
+`TestContractSubagent` (same file) checks what subagent discovery relies
+on, in a plain checkout: OpenCode runs once with a scripted provider (an
+in-process `httptest` server) that answers the root's first turn with one
+call of the `task` tool (OpenCode 2: `subagent`) and holds the subagent's
+first request while the test checks, during the call:
+
+1. The root's export (the listed session whose export names no parent)
+   has exactly one `task` call naming a subagent session, with a valid
+   OpenCode ID. The call is running, or, as OpenCode 2.5 runs a subagent
+   in the background, already done while the subagent's own export is
+   unfinished (what keeps the follower exporting it).
+2. The subagent's export names the root as its parent (`info.parentID`).
+
+After the run, the call is completed and names the same subagent, and the
+CLI's OpenCode adapter links exactly one tool block to it (its
+`result.agent.id`). An OpenCode that offers neither tool skips the test.
+OpenCode 2's `subagent` tool is checked only by the nightly 2.x job (or a
+local run with OpenCode 2 on `PATH`).
+
+Codex also runs once with subagents (`TestContractSubagent`, plain
+checkout only): its model is a scripted `httptest` server speaking the
+Responses API, which has the parent call Codex's spawn tool
+(`collaboration.spawn_agent`, offered in the request's `additional_tools`
+input item since 0.172; skipped if none is offered), wait for it
+(`wait_agent`), and finish; the subagent just answers. It checks:
+
+1. Exactly two new rollouts, each in a day folder named
+   `rollout-<time>-<id>.jsonl` after its session_meta `id`, every line
+   complete JSON, each ending with its turn's `task_complete`.
+2. The subagent's session_meta is a subagent's and names the parent at
+   `source.subagent.thread_spawn.parent_thread_id`.
+3. The follower finds the subagent as it would: its own parser
+   (`spawnOf`, an `event_msg` `item_completed` of a
+   `SubAgentActivity` with `kind` `started` and `agent_thread_id`) over
+   the parent's lines names the subagent and nothing else; the
+   subagent's `rolloutMeta.parent()` is the parent; and `locateChild`
+   finds and verifies the subagent's rollout in the run's `CODEX_HOME`.
+   The records naming the subagent, a `CollabAgentToolCall` `spawnAgent`
+   with `receiver_thread_ids[0]` included, are logged only (0.172 and
+   0.176 write only `SubAgentActivity`; their one `CollabAgentToolCall`
+   is the wait's, with no receivers).
+4. The CLI's `CodexItemRolloutDecided` takes the item path for the parent
+   and the response_item path for the subagent.
+
+`TestContractSubagentNested` has the subagent spawn one of its own and
+checks 3 for both links: the parent's rollout names the subagent, and
+the subagent's names the grandchild alone. Should the parent's rollout
+name the grandchild too (as `fork_turns` copies a parent's lines), that
+is logged: the follower then takes the launcher the grandchild's
+session_meta names. With `ENTIRE_CONTRACT_CAPTURE=<dir>`, `TestContractSubagent` writes
+both rollouts there, sanitized, and fails the capture if a private path,
+name or remote is left: `internal/codex/testdata/subagent/` is one such
+capture (its README says how it was made). Every codex contract run has
+`SHELL=/bin/sh` and its proxies set to a refusing `127.0.0.1:9`, so it
+reaches only the test's own server.
+
 Each runs in folders chosen to exercise the naming rules
 (`agentcontract.Checkouts`):
 
@@ -63,19 +119,19 @@ adds, so the agent names the session itself: `Latest` must pick it.
 |---|---|---|
 | Claude | `claude -p --session-id <id>`, then `claude -p` | none: it writes the transcript, then fails "Not logged in" |
 | Pi | `pi -p --session <file>`, then `pi -p` | a dummy `ANTHROPIC_API_KEY` |
-| Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a dummy `FACTORY_API_KEY` |
-| Codex | `codex exec` (the stream command refuses it, but it saves its rollout where an interactive codex does); only where the rollout is saved and the `cwd` its first line names are checked, not the terminal TUI's `originator`/`source`, which `Expect` checks | none: it saves the rollout, then the request fails 401 |
+| Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a real `FACTORY_API_KEY`: since 1.28 droid checks the key before writing the session (a dummy one fails "Authentication failed", issue #89); skipped without |
+| Codex | `codex exec` (the stream command refuses it, but it saves its rollout where an interactive codex does); only where the rollout is saved and the `cwd` its first line names are checked, not the terminal TUI's `originator`/`source`, which `Expect` checks; and once with a subagent (above) | none: a dummy `CODEX_API_KEY` and a provider of the test's own (in its `CODEX_HOME`'s `config.toml`), an `httptest` server that refuses every request 401; it saves the rollout, then the request fails (codex 0.176 refuses to start with no key at all). The subagent tests' server answers as a scripted model instead, and they run with their own `HOME` too (Codex lists skills from `~/.agents`) |
 | Cursor | interactive, in a pseudo-terminal (`script`): `--print` ignores `--new-session-id` | a real login: `CURSOR_API_KEY`, or a `cursor-agent login` the agent sees with the test's empty folders (macOS's keychain, not Linux's config folder); skipped without |
-| OpenCode | `opencode run` (OpenCode 2: `run --standalone`, so no background service is started or used; the stream command doesn't stream `run`, follow-up 107, but it writes the session to the same database) | none: its configuration (in the test's `XDG_CONFIG_HOME`) enables only a provider of the test's own, an `httptest` server that refuses every request 401, after the session is written |
+| OpenCode | `opencode run` (OpenCode 2: `run --standalone`, so no background service is started or used; the stream command doesn't stream `run`, follow-up 107, but it writes the session to the same database) | none: its configuration (in the test's `XDG_CONFIG_HOME`) enables only a provider of the test's own, an `httptest` server: for `TestContractSession` one that refuses every request 401, after the session is written; for `TestContractSubagent` the scripted one above, whose answers call no real model |
 
-Claude, Pi, Droid and Codex run with no login or a dummy key, even when a real
+Claude, Pi and Codex run with no login or a dummy key, even when a real
 one is in the environment: Claude's `ANTHROPIC_API_KEY`, OAuth token and
 Bedrock/Vertex switches are removed, and its separate config folder hides
 the login a `claude` made (the macOS keychain one included). Not covered:
 a key supplied by an organisation's managed settings (an `apiKeyHelper`),
 which Claude would still use, for one small call per run. Otherwise no
-model is called and nothing is spent. Cursor makes one real model call per
-case. OpenCode runs with `HOME` and every XDG folder (data, config, state,
+model is called and nothing is spent. Cursor and Droid make one real model
+call per case. OpenCode runs with `HOME` and every XDG folder (data, config, state,
 cache, runtime) in the test's temporary home, so neither the developer's
 sessions, configuration and logins nor a running OpenCode 2 service are
 seen; without its `OPENCODE_` variables (`OPENCODE_DB`,
@@ -111,7 +167,8 @@ Windows, and on pushes that change the agent packages
 (not on pull requests from forks, which get no secrets). A scheduled
 failure opens (or comments on) an issue "Agent contract tests failing"; the
 next green scheduled run closes it. The Cursor job needs the
-`CURSOR_API_KEY` secret; without it the test skips with a warning.
+`CURSOR_API_KEY` secret and the Droid jobs the `FACTORY_API_KEY` secret;
+without it the test skips with a warning.
 
 They are not part of `mise run check`: they need the agents installed and
 reach their APIs.
@@ -135,6 +192,8 @@ reach their APIs.
   `opencode run`, which writes to the same database. OpenCode on Windows,
   a build of another release channel (`opencode-<channel>.db`), an
   absolute `OPENCODE_DB`, OpenCode 1 before 1.2.4 (no `db path`),
-  OpenCode 2's `--server`, and subagent sessions (follow-up 104). With
+  OpenCode 2's `--server`, and, of subagents, more than one call and a
+  subagent's own subagents (`TestContractSubagent` checks one call,
+  running or in the background, and its subagent's parent). With
   `OPENCODE_DB` set, OpenCode 1 creates no `opencode.db`, so
   `FindDatabase` never asks it and names the file from the variable alone.

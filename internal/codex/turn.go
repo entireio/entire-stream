@@ -98,78 +98,52 @@ func payloadType(d *json.Decoder) (typ string, whole bool) {
 	return typ, true
 }
 
-// turns tells whether a turn of the session is still running, from the
-// task_started, task_complete and turn_aborted lines of each of its files
-// (a turn may still run in an earlier file when a continuation appears),
-// each line read once as the files grow. A Codex that writes none
-// (another format) never has one running: the follow ends as it did
-// before.
-type turns struct {
-	files map[chainFile]*turnState
+// lineScan reads one file's complete lines once as it grows, for what the
+// follow needs of them: whether a turn runs (the last turn mark read:
+// task_started, task_complete or turn_aborted) and the subagents its
+// lines spawn (spawnOf), kept until taken. A Codex that writes no turn
+// marks (another format) never has one running: the follow ends as it
+// did before.
+type lineScan struct {
+	off     int64   // bytes read, always up to a newline
+	running bool    // the last turn mark read was task_started
+	spawns  []spawn // the subagents the lines read spawn, not taken yet
 }
 
-// update reads what files (opened with open) gained since the last update
-// and returns whether a turn runs in any and how many bytes of them were
-// read in all: what grew shows as read growing. An error leaves what a
-// file had.
-func (ts *turns) update(files []chainFile, open func(chainFile) (*os.File, error)) (running bool, read int64, err error) {
-	if ts.files == nil {
-		ts.files = map[chainFile]*turnState{}
-	}
-	for _, cf := range files {
-		key := chainFile{day: cf.day, name: cf.name}
-		t := ts.files[key]
-		if t == nil {
-			t = &turnState{}
-			ts.files[key] = t
-		}
-		if uerr := t.update(cf, open); uerr != nil && err == nil {
-			err = uerr
-		}
-		running = running || t.running
-		read += t.off
-	}
-	return running, read, err
-}
-
-// turnState is one file's part of turns.
-type turnState struct {
-	off     int64 // bytes read, always up to a newline
-	running bool  // the last mark read was task_started
-}
-
-// update reads file's complete lines (opened with open) from where the
-// last update stopped; a file rewritten shorter is read from its start.
-func (t *turnState) update(file chainFile, open func(chainFile) (*os.File, error)) error {
-	f, err := open(file)
+// update reads f's complete lines from where the last update stopped. A
+// file that hasn't grown isn't read; one shorter than what was read
+// (rewritten) is read from its start (one rewritten as long or longer is
+// told by its first bytes: headPrint). A line longer than maxSpawnLine
+// names no spawn (its turn mark is read from its first turnPrefix bytes);
+// a partial last line is read again once complete. An error leaves what
+// was read.
+func (s *lineScan) update(f *os.File) error {
+	st, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("codex: read the session's turns: %w", err)
+		return fmt.Errorf("codex: read a session's file: %w", err)
 	}
-	defer f.Close()
-	if st, err := f.Stat(); err == nil && st.Size() < t.off { // rewritten: read it again
-		t.off, t.running = 0, false
+	switch size := st.Size(); {
+	case size == s.off:
+		return nil
+	case size < s.off: // rewritten: read it again
+		s.off, s.running = 0, false
 	}
-	if _, err := f.Seek(t.off, io.SeekStart); err != nil {
-		return fmt.Errorf("codex: read the session's turns: %w", err)
+	if _, err := f.Seek(s.off, io.SeekStart); err != nil {
+		return fmt.Errorf("codex: read a session's file: %w", err)
 	}
 	r := bufio.NewReaderSize(f, 64*1024)
-	var head []byte // the line's start, up to turnPrefix bytes
+	var line []byte // the line so far, up to maxSpawnLine (its first part at least: more than turnPrefix)
 	var n int64     // the line's bytes so far
 	for {
 		part, err := r.ReadSlice('\n')
-		if len(head) < turnPrefix {
-			head = append(head, part[:min(len(part), turnPrefix-len(head))]...)
-		}
 		n += int64(len(part))
+		if n <= maxSpawnLine {
+			line = append(line, part...)
+		}
 		if err == nil { // a complete line
-			switch turnKind(head) {
-			case "task_started":
-				t.running = true
-			case "task_complete", "turn_aborted":
-				t.running = false
-			}
-			t.off += n
-			head, n = head[:0], 0
+			s.read(line, n <= maxSpawnLine)
+			s.off += n
+			line, n = line[:0], 0
 			continue
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
@@ -178,6 +152,88 @@ func (t *turnState) update(file chainFile, open func(chainFile) (*os.File, error
 		if errors.Is(err, io.EOF) { // a partial line is read again when complete
 			return nil
 		}
-		return fmt.Errorf("codex: read the session's turns: %w", err)
+		return fmt.Errorf("codex: read a session's file: %w", err)
 	}
+}
+
+// read notes one complete line (whole: all of it, else its start).
+func (s *lineScan) read(line []byte, whole bool) {
+	switch turnKind(line[:min(len(line), turnPrefix)]) {
+	case "task_started":
+		s.running = true
+	case "task_complete", "turn_aborted":
+		s.running = false
+	}
+	if sp, ok := spawnOf(line); ok && whole {
+		s.spawns = append(s.spawns, sp)
+	}
+}
+
+// take returns the spawns read since the last take, in order.
+func (s *lineScan) take() []spawn {
+	sp := s.spawns
+	s.spawns = nil
+	return sp
+}
+
+// fileScans are the lineScans of a session's files (a rolloutChain's),
+// each with its first bytes as read: a file rewritten from its start, even
+// longer, is read again from it. A turn may still run in an earlier file
+// when a continuation appears.
+type fileScans struct {
+	files map[chainFile]*fileScan
+}
+
+type fileScan struct {
+	lines lineScan
+	head  headPrint
+}
+
+// update reads what files (opened with open) gained since the last update
+// and returns whether a turn runs in any and how many bytes of them were
+// read in all: what grew shows as read growing. An error leaves what a
+// file had; the others are read all the same.
+func (fs *fileScans) update(files []chainFile, open func(chainFile) (*os.File, error)) (running bool, read int64, err error) {
+	if fs.files == nil {
+		fs.files = map[chainFile]*fileScan{}
+	}
+	for _, cf := range files {
+		key := chainFile{day: cf.day, name: cf.name}
+		s := fs.files[key]
+		if s == nil {
+			s = &fileScan{}
+			fs.files[key] = s
+		}
+		if uerr := s.update(cf, open); uerr != nil && err == nil {
+			err = uerr
+		}
+		running = running || s.lines.running
+		read += s.lines.off
+	}
+	return running, read, err
+}
+
+func (s *fileScan) update(cf chainFile, open func(chainFile) (*os.File, error)) error {
+	f, err := open(cf)
+	if err != nil {
+		return fmt.Errorf("codex: read a session's file: %w", err)
+	}
+	defer f.Close()
+	if s.head.changed(f) { // rewritten from its start: read again from it
+		s.lines, s.head = lineScan{spawns: s.lines.spawns}, headPrint{}
+	}
+	err = s.lines.update(f)
+	s.head.note(f, s.lines.off)
+	return err
+}
+
+// take returns the spawns read in files since the last take, in order.
+func (fs *fileScans) take(files []chainFile) []spawn {
+	var sp []spawn
+	for _, cf := range files {
+		if s := fs.files[chainFile{day: cf.day, name: cf.name}]; s != nil {
+			sp = append(sp, s.lines.take()...)
+		}
+	}
+	return sp
 }
