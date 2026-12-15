@@ -361,15 +361,15 @@ export default function (pi: ExtensionAPI) {
 		const res = await started;
 		if ("timeout" in res) {
 			return {
-				msg: "Still starting the stream in the background (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream status to check, or /entire stream off to stop.",
+				msg: "Still starting the stream in the background (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream status to check, or /entire stream off to stop.",
 				level: "info",
 			};
 		}
 		if (res.ok) {
 			return {
 				msg: res.link
-					? `Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet): ${res.link}. Run /entire stream off to stop.`
-					: "Streaming to Entire (starting with the conversation so far; built-in secret redaction, repo redaction settings are not applied yet). Run /entire stream off to stop.",
+					? `Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): ${res.link}. Run /entire stream off to stop.`
+					: "Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream off to stop.",
 				level: "info",
 			};
 		}
@@ -435,7 +435,7 @@ export default function (pi: ExtensionAPI) {
 					// No comes first, so Enter alone (or Escape) does not confirm.
 					const prompt =
 						act === "start"
-							? "Start streaming this session to Entire? This uploads the conversation so far (built-in secret redaction; repo redaction settings are not applied yet) and follows it live."
+							? "Start streaming this session to Entire? This uploads the conversation so far (with built-in, repository, and user redaction rules applied) and follows it live."
 							: "Stop streaming this session to Entire?";
 					const yes = act === "start" ? "Yes, start streaming" : "Yes, stop streaming";
 					const no = act === "start" ? "No, don't stream" : "No, keep streaming";
@@ -459,10 +459,9 @@ export default function (pi: ExtensionAPI) {
 		// entire stream would refuse the path: no check, and no note.
 		if (!checkouts.has(ctx.cwd)) checkouts.set(ctx.cwd, checkoutOf(ctx.cwd));
 		const roots = checkouts.get(ctx.cwd) ?? [];
-		if (roots.length === 0) return;
 		const written = absolute(path, ctx.cwd);
 		const files = [...new Set([written, real(written)])];
-		const asked = files.filter((f) => roots.some((r) => inside(f, r)));
+		const asked = roots.length === 0 ? files : files.filter((f) => roots.some((r) => inside(f, r)));
 		if (asked.length === 0) return;
 		const note = (why: string) => {
 			if (noted) return;

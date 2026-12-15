@@ -506,7 +506,7 @@ exec sleep 30
 		if strings.Count(args, "stream attach pi:pi-sess-1") != 1 {
 			t.Fatalf("expected 1 attach call, got:\n%s", args)
 		}
-		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "built-in secret redaction") || strings.Contains(got[0].Notes[0].Msg, "/api/v0/") {
+		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "built-in, repository, and user redaction") || strings.Contains(got[0].Notes[0].Msg, "/api/v0/") {
 			t.Fatalf("start note = %+v (must not expose raw API /events URL)", got[0].Notes)
 		}
 		if last := got[0].Statuses[len(got[0].Statuses)-1]; last.Text == nil || *last.Text != "● streaming" {
