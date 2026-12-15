@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -307,5 +308,104 @@ func TestSubagentLateResultTargetsAnEarlierMessage(t *testing.T) {
 	}
 	if got := f.Lines(); !bytes.Equal(got, conv) || !bytes.Contains(conv, []byte(`"agent":{"id":"a5e6f7a8b9c0d1e2f"}`)) {
 		t.Fatalf("fold differs from Convert or lacks the agent ID:\ngot  %s\nwant %s", got, conv)
+	}
+}
+
+// childCallLines are three tool calls, each in its own message with its
+// result inlined: the first two name agent childA (a spawn, then an
+// interaction with it), the third agent childB.
+func childCallLines() [][]transcript.Record {
+	call := func(msg, id, agent string) []transcript.Record {
+		content := json.RawMessage(`[{"type":"tool_use","id":"` + id + `","name":"task","input":{"description":"` + id + `"},"result":{"output":"","status":"success","agent":{"id":"` + agent + `"}}}]`)
+		return []transcript.Record{{Op: transcript.OpMessage, ID: msg, Role: transcript.TypeAssistant, Content: content}}
+	}
+	return [][]transcript.Record{
+		call("m1", "call_1", "childA"),
+		call("m2", "call_2", "childA"),
+		call("m3", "call_3", "childB"),
+	}
+}
+
+func childCallTranscript(t *testing.T, onePerChild bool) Transcript {
+	t.Helper()
+	lines := childCallLines()
+	naming := testNaming(nil)
+	naming.OnePerChild = onePerChild
+	tr := subagentTranscript(writeTemp(t, []byte(strings.Repeat("{}\n", len(lines)))), naming)
+	tr.NewAdapter = func() Adapter { return &recordsAdapter{lines: lines} }
+	return tr
+}
+
+func spawnBodies(events []livestream.Event) []string {
+	var bodies []string
+	for _, e := range events {
+		if e.Kind == kindSpawned {
+			bodies = append(bodies, string(e.Body))
+		}
+	}
+	return bodies
+}
+
+// With OnePerChild, a child is spawned by the first tool call naming it;
+// later calls naming it send nothing, and a replay from line 1 sends the
+// same.
+func TestSubagentOnePerChild(t *testing.T) {
+	s := newTestSource(t, childCallTranscript(t, true))
+	s.Ended()
+	events := drain(t, s)
+	want := []string{
+		`{"childSessionId":"parent/childA","toolCallId":"call_1","name":"tool task","task":"call_1"}`,
+		`{"childSessionId":"parent/childB","toolCallId":"call_3","name":"tool task","task":"call_3"}`,
+	}
+	if got := spawnBodies(events); !slices.Equal(got, want) {
+		t.Fatalf("spawns:\ngot  %v\nwant %v", got, want)
+	}
+	for n := int64(1); n <= int64(len(events)); n++ {
+		if err := s.ResetTo(n); err != nil {
+			t.Fatalf("ResetTo(%d): %v", n, err)
+		}
+		requireSameEvents(t, drain(t, s), events[n-1:])
+	}
+	fresh := newTestSource(t, childCallTranscript(t, true))
+	fresh.Ended()
+	requireSameEvents(t, drain(t, fresh), events)
+}
+
+// Without OnePerChild (Claude, OpenCode), every tool call naming a child
+// sends its own subagent.spawned.
+func TestSubagentEveryCallNamingAChildSpawns(t *testing.T) {
+	events := drain(t, newTestSource(t, childCallTranscript(t, false)))
+	want := []string{
+		`{"childSessionId":"parent/childA","toolCallId":"call_1","name":"tool task","task":"call_1"}`,
+		`{"childSessionId":"parent/childA","toolCallId":"call_2","name":"tool task","task":"call_2"}`,
+		`{"childSessionId":"parent/childB","toolCallId":"call_3","name":"tool task","task":"call_3"}`,
+	}
+	if got := spawnBodies(events); !slices.Equal(got, want) {
+		t.Fatalf("spawns:\ngot  %v\nwant %v", got, want)
+	}
+}
+
+// The children remembered are bounded: past maxToolCalls the oldest is
+// forgotten, and a call naming it again spawns it again.
+func TestSubagentOnePerChildForgetsTheOldest(t *testing.T) {
+	naming := &SubagentNaming{ChildSessionID: func(id string) string { return id }, OnePerChild: true}
+	p := newSpawns(naming)
+	call := func(id, agent string) []json.RawMessage {
+		content := json.RawMessage(`[{"type":"tool_use","id":"` + id + `","name":"t","input":{},"result":{"agent":{"id":"` + agent + `"}}}]`)
+		return p.feed([]transcript.Record{{Op: transcript.OpMessage, ID: "m" + id, Content: content}})
+	}
+	for i := range maxToolCalls {
+		if got := call("c"+strconv.Itoa(i), "a"+strconv.Itoa(i)); len(got) != 1 {
+			t.Fatalf("child %d: %d bodies, want 1", i, len(got))
+		}
+	}
+	if got := call("again1", "a1"); len(got) != 0 {
+		t.Fatalf("a remembered child spawned again: %s", got)
+	}
+	if got := call("new", "aNew"); len(got) != 1 {
+		t.Fatalf("a new child: %d bodies, want 1", len(got))
+	}
+	if got := call("again0", "a0"); len(got) != 1 {
+		t.Fatalf("the forgotten oldest child: %d bodies, want 1", len(got))
 	}
 }

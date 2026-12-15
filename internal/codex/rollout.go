@@ -31,8 +31,8 @@ var (
 	// ErrArchived: Codex archived the session (its rollout moved to
 	// archived_sessions).
 	ErrArchived = errors.New("Codex archived this session; unarchive it (codex unarchive <id>) to follow it") //nolint:staticcheck // Codex is a name
-	// ErrSubagent: the rollout is a sub-agent's, streamed with its parent.
-	ErrSubagent = errors.New("the Codex session is a sub-agent's")
+	// ErrSubagent: the rollout is a subagent's, streamed with its parent.
+	ErrSubagent = errors.New("a Codex subagent")
 	// errTooManyEntries: a folder of the sessions folder has more than
 	// maxRolloutEntries entries; it isn't searched.
 	errTooManyEntries = fmt.Errorf("more than %d entries; not searching it", maxRolloutEntries)
@@ -95,8 +95,14 @@ func LocateRollout(cfg Config, id string) (Rollout, error) {
 	switch {
 	case meta.ID != id:
 		return Rollout{}, fmt.Errorf("codex: %s names session %q, not %s", path, meta.ID, id)
+	case meta.subagent() && ValidID(meta.SessionID) && meta.SessionID != id && meta.SessionID != meta.parent():
+		// A nested subagent: it streams with the root its session_id
+		// names, not with the subagent that spawned it.
+		return Rollout{}, fmt.Errorf("codex: %s is %w, which streams with its root session %s: entire stream codex:%s", id, ErrSubagent, meta.SessionID, meta.SessionID)
+	case meta.subagent() && ValidID(meta.parent()):
+		return Rollout{}, fmt.Errorf("codex: %s is %w, which streams with its parent session %s: entire stream codex:%s", id, ErrSubagent, meta.parent(), meta.parent())
 	case meta.subagent():
-		return Rollout{}, fmt.Errorf("codex: %w: %s is streamed with its parent session", ErrSubagent, id)
+		return Rollout{}, fmt.Errorf("codex: %s is %w, which streams with its parent session", id, ErrSubagent)
 	case !inCheckout(cfg.Repo, meta.CWD):
 		return Rollout{}, fmt.Errorf("codex: %w: session %s ran in %q, outside %q", ErrOutsideCheckout, id, meta.CWD, cfg.Repo)
 	}
@@ -290,6 +296,34 @@ type rolloutMeta struct {
 	ThreadSource string          `json:"thread_source"`
 	Originator   string          `json:"originator"`
 	Source       json.RawMessage `json:"source"`
+	// ParentThreadID is a subagent's parent thread (Codex 0.176 writes it
+	// here as well as in its source).
+	ParentThreadID string `json:"parent_thread_id"`
+	// SessionID is a subagent's root session, its spawn tree's (Codex
+	// 0.176 writes it; a session's own ID otherwise).
+	SessionID string `json:"session_id"`
+}
+
+// parent is the thread that spawned a subagent's: its source's
+// subagent.thread_spawn.parent_thread_id, else its parent_thread_id; ""
+// when it names none, or two that differ.
+func (m rolloutMeta) parent() string {
+	var src struct {
+		Subagent struct {
+			ThreadSpawn struct {
+				ParentThreadID string `json:"parent_thread_id"`
+			} `json:"thread_spawn"`
+		} `json:"subagent"`
+	}
+	_ = json.Unmarshal(m.Source, &src) //nolint:errcheck // another source names none
+	spawn := src.Subagent.ThreadSpawn.ParentThreadID
+	switch {
+	case spawn == "":
+		return m.ParentThreadID
+	case m.ParentThreadID != "" && m.ParentThreadID != spawn:
+		return ""
+	}
+	return spawn
 }
 
 // subagent reports whether the rollout is a sub-agent's: its thread_source
