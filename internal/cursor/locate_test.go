@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -93,6 +94,9 @@ func TestLocate(t *testing.T) {
 	e.chat(t, "/elsewhere", id2, metaJSON("/elsewhere", 5, true, false))
 	e.chat(t, e.repo, id3, "") // no meta.json, in the root's bucket
 	e.chat(t, sub, id4, metaJSON(sub, 5, true, true))
+	e.transcript(t, e.repo, id4, userLine) // CLI subagent with a transcript must stay excluded
+	const ideID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	ideFile := e.transcript(t, e.repo, ideID, userLine) // Cursor IDE session: transcript only, no chat
 
 	s, err := Locate(e.cfg, id1)
 	if err != nil || s.ID != id1 || s.Dir != sub || s.File != file {
@@ -100,6 +104,20 @@ func TestLocate(t *testing.T) {
 	}
 	if s, err := Locate(e.cfg, id3); err != nil || s.Dir != e.repo {
 		t.Errorf("a chat without meta.json in the root's bucket: %+v, %v; want it in the root", s, err)
+	}
+	// Locate stays CLI-only (cursor-agent --resume requires a chat in chats/),
+	// while LocateAttach also finds Cursor IDE transcripts.
+	if _, err := Locate(e.cfg, ideID); !errors.Is(err, ErrUnknownSession) {
+		t.Errorf("Locate(IDE session) = %v, want %v", err, ErrUnknownSession)
+	}
+	if s, err := LocateAttach(e.cfg, ideID); err != nil || s.ID != ideID || s.Dir != e.repo || s.File != ideFile {
+		t.Errorf("LocateAttach(IDE session) = %+v, %v; want %s in %s at %s", s, err, ideID, e.repo, ideFile)
+	}
+	if _, err := LocateAttach(e.cfg, id4); !errors.Is(err, ErrUnknownSession) {
+		t.Errorf("LocateAttach(CLI subagent) = %v, want %v", err, ErrUnknownSession)
+	}
+	if _, err := LocateAttach(e.cfg, id2); !errors.Is(err, ErrOutsideCheckout) {
+		t.Errorf("LocateAttach(outside checkout) = %v, want %v", err, ErrOutsideCheckout)
 	}
 	for _, tt := range []struct {
 		id   string
@@ -189,10 +207,10 @@ func TestLatest(t *testing.T) {
 	}
 }
 
-// List shows the checkout's sessions with a transcript, newest first, and
-// leaves out other checkouts', subagents, chats without a conversation,
-// IDE sessions (a transcript without a chat), and chats without meta.json
-// outside the root's bucket.
+// List shows the checkout's sessions with a transcript, newest first — both
+// CLI chats and Cursor IDE sessions (a transcript without a chat) — and
+// leaves out other checkouts', subagents, chats without a conversation, and
+// chats without meta.json outside the root's bucket.
 func TestList(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t)
@@ -209,9 +227,10 @@ func TestList(t *testing.T) {
 	at(e.transcript(t, sub, id2, userLine+userLine), 300)
 	e.chat(t, sub, id3, metaJSON(sub, 1, true, true)) // a subagent
 	e.transcript(t, sub, id3, userLine)
+	e.transcript(t, e.repo, id3, userLine)                    // even in root's projects dir, CLI subagent stays excluded
 	e.chat(t, e.repo, id4, metaJSON(e.repo, 1, false, false)) // no conversation
 	e.transcript(t, e.repo, id4, userLine)
-	e.transcript(t, e.repo, "55555555-5555-4555-8555-555555555555", userLine) // the IDE's: no chat
+	at(e.transcript(t, e.repo, "55555555-5555-4555-8555-555555555555", userLine), 250) // the IDE's: no chat
 	e.chat(t, e.repo+"-other", "66666666-6666-4666-8666-666666666666", metaJSON(e.repo+"-other", 1, true, false))
 	e.transcript(t, e.repo+"-other", "66666666-6666-4666-8666-666666666666", userLine)
 	e.chat(t, e.repo, "77777777-7777-4777-8777-777777777777", "") // no meta.json, root's bucket
@@ -227,7 +246,7 @@ func TestList(t *testing.T) {
 	for _, l := range got {
 		ids = append(ids, l.ID)
 	}
-	want := []string{id2, "77777777-7777-4777-8777-777777777777", id1}
+	want := []string{id2, "55555555-5555-4555-8555-555555555555", "77777777-7777-4777-8777-777777777777", id1}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("List = %v, want %v", ids, want)
 	}
@@ -235,5 +254,45 @@ func TestList(t *testing.T) {
 		if l.ID == id2 && (l.Dir != sub || l.Size != int64(2*len(userLine))) {
 			t.Errorf("row %+v, want it in %s with its transcript's size", l, sub)
 		}
+	}
+}
+
+// When projects/<folder>/.workspace-trusted records a workspacePath outside
+// this checkout (a folderName collision), the IDE fallback skips that folder
+// in both LocateAttach and List; when workspacePath is inside this checkout,
+// both LocateAttach and List include it.
+func TestWorkspaceTrustedCollision(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t)
+	e.transcript(t, e.repo, id1, userLine)
+	trusted := filepath.Join(e.cfg.DataDir, projectsFolder, folderName(e.repo), workspaceTrustedFile)
+	if err := os.WriteFile(trusted, []byte(`{"workspacePath":"/some/other/repo"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LocateAttach(e.cfg, id1); !errors.Is(err, ErrUnknownSession) {
+		t.Errorf("LocateAttach with colliding .workspace-trusted = %v, want %v", err, ErrUnknownSession)
+	}
+	got, err := List(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("List with colliding .workspace-trusted = %+v, want empty", got)
+	}
+
+	// Matching workspacePath allows both LocateAttach and List, while Locate
+	// (CLI resume) rejects it and points to `entire stream attach`.
+	if err := os.WriteFile(trusted, []byte(fmt.Sprintf(`{"workspacePath":%q}`, e.repo)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := LocateAttach(e.cfg, id1); err != nil || s.ID != id1 {
+		t.Errorf("LocateAttach with matching .workspace-trusted = %+v, %v; want %s", s, err, id1)
+	}
+	if _, err := Locate(e.cfg, id1); !errors.Is(err, ErrUnknownSession) || !strings.Contains(err.Error(), "entire stream attach cursor:"+id1) {
+		t.Errorf("Locate on IDE session = %v, want ErrUnknownSession pointing to entire stream attach cursor:%s", err, id1)
+	}
+	got, err = List(e.cfg)
+	if err != nil || len(got) != 1 || got[0].ID != id1 {
+		t.Errorf("List with matching .workspace-trusted = %+v, %v; want [%s]", got, err, id1)
 	}
 }

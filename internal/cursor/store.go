@@ -20,11 +20,12 @@ import (
 
 // Folder names in Cursor's data and config folders.
 const (
-	projectsFolder    = "projects"
-	transcriptsFolder = "agent-transcripts"
-	chatsFolder       = "chats"
-	metaFile          = "meta.json"
-	storeFile         = "store.db"
+	projectsFolder       = "projects"
+	transcriptsFolder    = "agent-transcripts"
+	chatsFolder          = "chats"
+	metaFile             = "meta.json"
+	storeFile            = "store.db"
+	workspaceTrustedFile = ".workspace-trusted"
 )
 
 // maxMeta bounds reading a meta.json.
@@ -244,6 +245,27 @@ func readMeta(bucket *os.Root, id string) meta {
 		m.Updated = time.UnixMilli(int64(math.Floor(ms)))
 	}
 	return m
+}
+
+// readWorkspacePath reads workspacePath from projects/<folder>/.workspace-trusted
+// when present and valid JSON. Returns "" if missing or unreadable.
+func readWorkspacePath(cfg Config, folder string) string {
+	root, err := newPlace(cfg.DataDir, projectsFolder, folder).open()
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	data, err := localfs.Read(root, workspaceTrustedFile, maxMeta)
+	if err != nil {
+		return ""
+	}
+	var raw struct {
+		WorkspacePath string `json:"workspacePath"`
+	}
+	if json.Unmarshal(data, &raw) != nil {
+		return ""
+	}
+	return raw.WorkspacePath
 }
 
 func finite(v any) (float64, bool) {
