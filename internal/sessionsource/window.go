@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/entireio/cli/transcript"
 
@@ -190,6 +191,76 @@ func (w *window) start(model string) []livestream.Event {
 		events = append(events, livestream.Event{Kind: kindConfig, Body: configBody(model)})
 	}
 	return events
+}
+
+// configBody is the body of a config event naming model, as modelConfig
+// makes it.
+func configBody(model string) json.RawMessage {
+	return mustMarshal(map[string]map[string]string{"models": {"currentModelId": model}}, nil)
+}
+
+// windowLine is produce's reading of a line of a windowed stream (s.win
+// set), whose records the adapter returned. A line before the window gives
+// no events, but feeds the state later lines need: what the window brings
+// back (keep), the model, the launches and the edit calls. A line in the
+// window gives, in order: the window's start, when it is the window's first
+// line (the notice, the model); records events sending again the messages
+// before the window that its records update; its records event (the
+// window's rewrite of them); and then, as in a whole stream, a
+// subagent.spawned event per launch, a config event for a new model and
+// files.edited events. It returns the first and keeps the others pending;
+// ok is false when the line gives none. Without build, the event it returns
+// first may have no body: ResetTo discards it.
+func (s *source) windowLine(start int64, records []transcript.Record, build bool) (livestream.Event, bool, error) {
+	if s.lines < s.winFrom {
+		s.win.keep(records)
+		s.modelConfig(records)
+		s.spawns.feed(records)
+		s.edits.feed(records)
+		return livestream.Event{}, false, nil
+	}
+	model := s.model
+	config := s.modelConfig(records)
+	spawned := s.spawns.feed(records)
+	edited := s.edits.feed(records)
+	var events []livestream.Event
+	if !s.win.noticed {
+		events = s.win.start(model)
+	}
+	resend, sent := s.win.rewrite(records)
+	events = append(events, resendEvents(resend)...)
+	at := -1 // the records event's index
+	if len(sent) > 0 {
+		at = len(events)
+		events = append(events, livestream.Event{Kind: kindRecords})
+	}
+	events = append(events, spawnEvents(spawned, time.Time{})...)
+	if config != nil {
+		events = append(events, livestream.Event{Kind: kindConfig, Body: config})
+	}
+	events = append(events, editedEvents(edited, time.Time{})...)
+	if len(events) == 0 {
+		return livestream.Event{}, false, nil
+	}
+	var ts time.Time
+	if build || len(events) > 1 {
+		ts = s.eventTime(records)
+	}
+	// As in a whole stream, only the line's last event covers the line.
+	for i := range events {
+		events[i].TS, events[i].Pos = ts, start
+	}
+	events[len(events)-1].Pos = s.consumed()
+	if at > 0 || (at == 0 && build) {
+		body, err := encodeRecords(sent)
+		if err != nil {
+			return livestream.Event{}, false, fmt.Errorf("sessionsource: session %s: %w", s.t.SessionID, err)
+		}
+		events[at].Body = body
+	}
+	s.next++
+	s.pending, s.pendingStart = events[1:], start
+	return events[0], true, nil
 }
 
 // maxScans bounds the scans of one Window that a change to the transcript

@@ -30,6 +30,7 @@ type savedStream struct {
 	SourcePos int64  `json:"sourcePos"`
 	Window    int64  `json:"window"`
 	Budget    int64  `json:"budget"`
+	SizeEnd   int64  `json:"sizeEnd"`
 }
 
 // readState reads every session's state file in dir, by session ID.

@@ -40,11 +40,12 @@ import (
 // subagent.spawned and config events, naming the files its tool results
 // completed successful edits of (Transcript.Edits).
 //
-// sessionsource/7 windows a history over the budget (livestream.Windower,
-// window.go): a new stream may carry only the latest lines, after a notice,
-// and its records for messages before the window bring them back whole. A
-// build without windows must not resume a windowed stream as a whole one.
-const Format = "sessionsource/7"
+// A window (livestream.Windower, window.go) changes no event of a stream
+// without one, so it needs no new Format: a windowed stream's saved format
+// is marked by livestream instead (savedFormat), which a build without
+// windows takes for another format, starting a new stream rather than
+// resuming a windowed one as whole.
+const Format = "sessionsource/6"
 
 // maxCleanLines bounds the clean lines a source remembers (source.redact):
 // about 8 MiB of digests and map entries.
@@ -353,7 +354,12 @@ func (s *source) ResetTo(seq int64) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.rewind(); err != nil {
+	if s.stopped {
+		return errStopped
+	}
+	s.closeFile()
+	s.next, s.closed, s.rewrite = 1, false, nil
+	if err := s.openWaiting(); err != nil {
 		return err
 	}
 	for s.next < seq {
@@ -383,28 +389,20 @@ func (s *source) aborted() bool {
 	}
 }
 
-// close releases the open transcript and what reading it holds (the read
-// buffer, events pending, a window's kept records, up to maxKept): the
-// source produces nothing after it, and a stopped session's source may stay
-// referenced. Position stays what it was.
+// close releases the open transcript; the source produces nothing after it.
+// It also drops a window's kept records (up to a quarter of its budget) and
+// stops a replay's timer, which would hold the source until it fired: a
+// stopped session's source may stay referenced.
 func (s *source) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeFile()
 	s.stopped = true
+	s.win = nil
 	if s.replayTimer != nil {
 		s.replayTimer.Stop()
 		s.replayTimer = nil
 	}
-	if len(s.pending) > 0 {
-		s.off = s.pendingStart
-	} else {
-		s.off = s.consumed()
-	}
-	s.buf, s.start = nil, 0
-	s.pending, s.win, s.adapter, s.spawns, s.edits = nil, nil, nil, nil, nil
-	s.tail, s.mark = nil, nil
-	s.clean = map[[sha256.Size]byte]struct{}{}
 }
 
 // openWaiting is openFile for ResetTo, which has to return with the
@@ -649,20 +647,49 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		if len(records) == 0 {
 			continue
 		}
-		if s.win != nil && s.lines < s.winFrom {
-			// Before the window: no events, but the state later lines
-			// need (what the window brings back, the model, the calls).
-			s.win.keep(records)
-			s.modelConfig(records)
-			s.spawns.feed(records)
-			s.edits.feed(records)
+		if s.win != nil {
+			// A windowed stream (window.go); a whole one reads on below,
+			// as without windows.
+			e, ok, err := s.windowLine(start, records, build)
+			if err != nil || ok {
+				return e, ok, err
+			}
 			continue
 		}
 		s.noteLine(records)
-		e, ok, err := s.lineEvents(start, records, build)
-		if err != nil || ok {
-			return e, ok, err
+		config := s.modelConfig(records)
+		spawned := s.spawns.feed(records)
+		edited := s.edits.feed(records)
+		s.next++
+		var ts time.Time
+		if build || len(spawned) > 0 || config != nil || len(edited) > 0 {
+			ts = s.eventTime(records)
 		}
+		s.pending = spawnEvents(spawned, ts)
+		if config != nil {
+			s.pending = append(s.pending, livestream.Event{Kind: kindConfig, TS: ts, Body: config})
+		}
+		s.pending = append(s.pending, editedEvents(edited, ts)...)
+		// Only the line's last event covers the line (its end); the ones
+		// before it cover the lines before (its start), so that an ack
+		// that stops inside the line doesn't count it as sent.
+		pos := s.consumed()
+		for i := range s.pending {
+			s.pending[i].Pos = start
+		}
+		s.pendingStart = start
+		recordsPos := pos
+		if n := len(s.pending); n > 0 {
+			s.pending[n-1].Pos, recordsPos = pos, start
+		}
+		if !build {
+			return livestream.Event{}, true, nil
+		}
+		body, err := encodeRecords(records)
+		if err != nil {
+			return livestream.Event{}, false, fmt.Errorf("sessionsource: session %s: %w", s.t.SessionID, err)
+		}
+		return livestream.Event{Kind: kindRecords, TS: ts, Body: body, Pos: recordsPos}, true, nil
 	}
 	if !ended {
 		return livestream.Event{}, false, nil
@@ -670,67 +697,6 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	s.next++
 	s.closed = true
 	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody, Pos: s.consumed()}, true, nil
-}
-
-// lineEvents produces the events of the line at start whose records the
-// adapter returned: the window's start first, when it is the window's
-// first line (the notice, the model), then, in a window, records events
-// sending again the messages before it that its records update, then its
-// records event (the window's rewrite of them), a subagent.spawned event per launch in them,
-// a config event when they report a new model, and files.edited events for
-// their successful edits. It returns the first and keeps the others
-// pending; ok is false when the line gives none. Without build, the
-// records event it returns first has no body: ResetTo skips encoding the
-// events it discards.
-func (s *source) lineEvents(start int64, records []transcript.Record, build bool) (livestream.Event, bool, error) {
-	model := s.model
-	config := s.modelConfig(records)
-	spawned := s.spawns.feed(records)
-	edited := s.edits.feed(records)
-	sent := records
-	var events []livestream.Event
-	if s.win != nil {
-		if !s.win.noticed {
-			events = s.win.start(model)
-		}
-		var resend [][]byte
-		resend, sent = s.win.rewrite(records)
-		events = append(events, resendEvents(resend)...)
-	}
-	at := -1 // the records event's index
-	if len(sent) > 0 {
-		at = len(events)
-		events = append(events, livestream.Event{Kind: kindRecords})
-	}
-	events = append(events, spawnEvents(spawned, time.Time{})...)
-	if config != nil {
-		events = append(events, livestream.Event{Kind: kindConfig, Body: config})
-	}
-	events = append(events, editedEvents(edited, time.Time{})...)
-	if len(events) == 0 {
-		return livestream.Event{}, false, nil
-	}
-	var ts time.Time
-	if build || len(events) > 1 {
-		ts = s.eventTime(records)
-	}
-	// Only the line's last event covers the line (its end); the ones
-	// before it cover the lines before (its start), so that an ack that
-	// stops inside the line doesn't count it as sent.
-	for i := range events {
-		events[i].TS, events[i].Pos = ts, start
-	}
-	events[len(events)-1].Pos = s.consumed()
-	if at > 0 || (at == 0 && build) {
-		body, err := encodeRecords(sent)
-		if err != nil {
-			return livestream.Event{}, false, fmt.Errorf("sessionsource: session %s: %w", s.t.SessionID, err)
-		}
-		events[at].Body = body
-	}
-	s.next++
-	s.pending, s.pendingStart = events[1:], start
-	return events[0], true, nil
 }
 
 // redact returns line with the secrets the CLI's checkpoint redaction finds
@@ -778,12 +744,11 @@ func (s *source) modelConfig(records []transcript.Record) json.RawMessage {
 		return nil
 	}
 	s.model = m
-	return configBody(m)
-}
-
-// configBody is the body of a config event naming model.
-func configBody(model string) json.RawMessage {
-	return mustMarshal(map[string]map[string]string{"models": {"currentModelId": model}}, nil)
+	body, err := json.Marshal(map[string]map[string]string{"models": {"currentModelId": m}})
+	if err != nil {
+		return nil // a string map always encodes
+	}
+	return body
 }
 
 // line returns the next complete line, reading more of the transcript as

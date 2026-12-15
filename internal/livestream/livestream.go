@@ -433,8 +433,8 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 	e, ok := c.state.get(id)
 	switch {
 	case !ok || e.Closed:
-	case e.Format != format:
-		c.report("live stream %s: the event format changed (%s, was %s); starting a new stream", id, format, e.Format)
+	case e.Format != savedFormat(format, e.Window):
+		c.report("live stream %s: the event format changed (%s, was %s); starting a new stream", id, savedFormat(format, e.Window), e.Format)
 	case e.Target != "" && target != "" && e.Target != target:
 		c.report("live stream %s: its saved stream went to another API or repo; starting a new stream", id)
 	default:
@@ -451,6 +451,23 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 		c.report("live stream %s: %v; starting a new stream", id, err)
 	}
 	return c.startNew(id, format, target, e.StreamID, src, 0)
+}
+
+// windowMark ends the saved format of a windowed stream (savedFormat).
+const windowMark = " +window"
+
+// savedFormat is the format a stream's state records for a stream of a
+// source of format, whose window starts at window (0 for none): format, or
+// for a windowed stream format with windowMark. A stream without a window
+// has the events of a build without windows, and resumes on either; a
+// windowed one's state has a format no build without windows has (one
+// ignores the window field), so such a build starts a new stream rather
+// than resume it as a whole one.
+func savedFormat(format string, window int64) string {
+	if window == 0 {
+		return format
+	}
+	return format + windowMark
 }
 
 // startNew starts a new stream of session id, replacing stream prev (or
@@ -479,7 +496,7 @@ func (c *Client) startNew(id, format, target, prev string, src Source, budget in
 			return streamState{}, fmt.Errorf("read events from the start: %w", err)
 		}
 	}
-	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version, SourcePos: new(int64), Window: window, Budget: budget}, true, 0, c.report)
+	c.state.put(id, stateEntry{StreamID: streamID, Format: savedFormat(format, window), Target: target, Version: c.cfg.Version, SourcePos: new(int64), Window: window, Budget: budget}, true, 0, c.report)
 	return streamState{streamID: streamID, version: c.cfg.Version, window: window, budget: budget}, nil
 }
 

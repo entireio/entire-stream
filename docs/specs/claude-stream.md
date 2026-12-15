@@ -467,7 +467,7 @@ edits.
 - A path twice in one line is sent once, where it first appears, with its
   latest time.
 
-`Source.Format()` is the event rules' version `sessionsource/7`
+`Source.Format()` is the event rules' version `sessionsource/6`
 (`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
 streams restart once; 3 added the line limit, which skips lines the earlier
 formats streamed, so earlier streams restart once; 4 adds `config` events
@@ -475,12 +475,10 @@ naming the model its records' `usage.model` reports, and replaces an
 oversized record's images before its content; 5 redacts every line, so a
 stream that sent unredacted events restarts once, redacted, instead of
 resuming with redacted events after raw ones; 6 adds `files.edited`, so
-open streams restart once; 7 adds the window (Size caps), so open streams
-restart once, and a build without windows never resumes a windowed stream
-as a whole one) plus the `github.com/entireio/cli`
+open streams restart once) plus the `github.com/entireio/cli`
 module version this binary was built with, from `runtime/debug.ReadBuildInfo`:
-`sessionsource/7 cli@v0.11.6`, or with a `replace`
-`sessionsource/7 cli@v0.11.6=>/path/to/cli` (so a binary built from another
+`sessionsource/6 cli@v0.11.6`, or with a `replace`
+`sessionsource/6 cli@v0.11.6=>/path/to/cli` (so a binary built from another
 local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
 bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`;
@@ -488,6 +486,17 @@ a change an agent package makes to what its adapter reads bumps that agent's
 `Transcript.FormatTag` instead (Claude's `claude/2`, Pi's `pi/2`,
 OpenCode's `opencode/2`), so only
 that agent's streams start again.
+
+The window (Size caps) is no new format: a stream without one has, byte
+for byte, the events of a build without windows (pinned by
+`TestUnwindowedEventsMatchTheBuildBeforeWindows` against events recorded
+from that build), so open streams resume across the upgrade. A windowed
+stream's saved format is the source's with ` +window` appended
+(`livestream.savedFormat`): a build without windows ignores the state's
+`window` field, and would resume such a stream as a whole one, sending
+the events before the window after the window's; it sees another format
+instead, and starts a new stream (whole, which the server refuses or
+compacts, as before windows).
 
 ### Size caps
 
@@ -541,7 +550,7 @@ pass 32 MiB is refused (`413 session_too_large`). entire-api is getting
 in-place compaction (a stream past a cap is folded to its latest messages),
 after which it refuses only a session that is over a cap even compacted.
 So the client's window is a fallback: a session refused for size streams
-on with its latest history only (`sessionsource/7`, `livestream.Windower`,
+on with its latest history only (`livestream.Windower`,
 `sessionsource/window.go`):
 
 - A new stream (attach, resume, a new, format or source restart: anything
@@ -707,13 +716,15 @@ name over 150 bytes is cut to 100 and gets `~` and a hash of the ID, so
 the ID is read from the file, never from its name:
 
 ```json
-{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/7 cli@v0.11.6", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false, "sourcePos": 812345, "window": 1834, "budget": 16777216}
+{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/6 cli@v0.11.6 +window", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false, "sourcePos": 812345, "window": 1834, "budget": 16777216}
 ```
 
 `window` is where the stream's window starts in its transcript (Size
 caps: the line number), and `budget` the window budget it was made with;
 both are absent for a stream that carries the whole session: a resume gives
-them back to the source (`Windower.SetWindow`) before `ResetTo`. `sizeEnd`
+them back to the source (`Windower.SetWindow`) before `ResetTo`. A
+windowed stream's `format` ends in ` +window` (Event format), so a build
+without windows doesn't resume it. `sizeEnd`
 is, for a stream that gave up for size, the last seq its source had then
 (the response table). A negative one, or a `window` without a `budget`,
 makes the file invalid.
@@ -1850,8 +1861,16 @@ Each package with fakes at its boundary:
   change is tried again at the same budget; a give-up is remembered, the
   next run stopping after one refusal unless the session grew; a windowed
   stream resumes with its saved window; a subagent's stream is windowed on
-  its own.
-- `sessionsource`: real Claude transcript fixtures; `ResetTo(n)` equals reading
+  its own. One session walks every transition of that state machine in
+  turn (whole, window, halved, a full window after growth, halvings to a
+  give-up, remembered, a full window after growth, resumed), checking the
+  stored events and the saved window, budget, `sizeEnd` and format (marked
+  ` +window` only for a windowed stream).
+- `sessionsource`: real Claude transcript fixtures; a stream never windowed
+  gives, byte for byte (kind, time, position, body), the events the build
+  before windows gave for every fixture and the transcripts with secrets
+  (golden files in `testdata/golden`, recorded from that build), read
+  straight and from every seq; `ResetTo(n)` equals reading
   straight through, windowed too (on the same source, and on a new one
   given the window's start), also after Droid-style rewrites of the header
   line, the window's records, a real Claude session's, folding without a
@@ -1865,8 +1884,11 @@ Each package with fakes at its boundary:
   fails returns the error, a scan cut short by a rewrite is done again,
   and a stopping session gives the scan up; the window is reported once;
   end to end (`Starter`, the client, an `httptest` ingest with the size
-  limit) a session over the budget streams whole, and a session and its
-  subagent both grown past the limit stream on windowed; folding the streamed records equals `transcript.Convert`;
+  limit) a session over the budget streams whole, a session and its
+  subagent both grown past the limit stream on windowed, and a windowed
+  stream resumed from a state saved at each of its acks (the server holding
+  the events up to it, or all) leaves each event stored once, in order,
+  its pre-window messages brought back as a straight read does; folding the streamed records equals `transcript.Convert`;
   Claude and Pi transcripts with planted secrets stream none of them, also
   after a `ResetTo`, and fold to `transcript.Convert` of the transcript
   redacted whole; redacting line by line equals redacting the whole file for

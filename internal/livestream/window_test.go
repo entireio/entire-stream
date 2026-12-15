@@ -507,3 +507,93 @@ func TestGiveUpForSizeIsRemembered(t *testing.T) {
 		t.Fatalf("third run's window budgets %v, want a full window first: the session grew", budgets)
 	}
 }
+
+// sizeStep is one step of TestSizeStateMachine: what happens to the
+// session, and what the client then does.
+type sizeStep struct {
+	name    string
+	limit   int  // the server's session limit from this step on (0: none)
+	grow    int  // records the session grows by
+	restart bool // a new run (client and source) resumes the saved stream
+	budgets []int64
+	stops   bool  // the stream stops for size
+	window  bool  // the saved stream is windowed
+	budget  int64 // its saved budget
+}
+
+// The size refusals' state machine, one session through every transition:
+// a whole stream; a refusal windows it at the full budget; a refusal soon
+// after halves it; growth past a quarter of the budget earns a full window
+// again; refusals halve it down to an eighth, then it gives up, saving
+// where the session ended; the next run gives up at once, without
+// windowing again; a run after the session grew tries a full window; a run
+// the server takes resumes the windowed stream. At each step the server
+// holds the current stream's events once each, in order, and the saved
+// stream says whether it is windowed, with a format a build without
+// windows can't resume (savedFormat).
+func TestSizeStateMachine(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir), withWindowBudget(1600))
+	steps := []sizeStep{
+		{name: "whole under the limit", limit: 3000, grow: 5, restart: true},
+		{name: "refusal: a window at the full budget", limit: 3000, grow: 30, budgets: []int64{1600}, window: true, budget: 1600},
+		{name: "refusal soon after: halved", limit: 1650, grow: 2, budgets: []int64{800}, window: true, budget: 800},
+		{name: "refusal after growth: a full window again", limit: 1650, grow: 10, budgets: []int64{1600}, window: true, budget: 1600},
+		{name: "refusals: halved to an eighth, then given up", limit: 60, grow: 1, budgets: []int64{800, 400, 200}, stops: true, window: true, budget: 200},
+		{name: "next run: given up at once", limit: 60, restart: true, stops: true, window: true, budget: 200},
+		{name: "next run after growth: a full window first", limit: 60, grow: 1, restart: true, budgets: []int64{1600, 800, 400, 200}, stops: true, window: true, budget: 200},
+		{name: "next run the server takes: resumed", restart: true, window: true, budget: 200},
+	}
+	var src *windowSource
+	var s *livestream.Stream
+	n := 0 // the session's records
+	for _, st := range steps {
+		h.fs.setMaxBytes(st.limit)
+		asked := 0
+		if st.restart {
+			h.restart()
+			n += st.grow
+			src = newWindowSource(padded(1, n)...)
+			s = h.open("s1", src)
+		} else {
+			asked = len(src.budgets)
+			src.add(padded(n+1, st.grow)...)
+			n += st.grow
+		}
+		if st.stops {
+			err := waitDone(t, s)
+			if se := serverError(err); se == nil || se.Code != codeTooLarge {
+				t.Fatalf("%s: stream error %v, want the session_too_large stop", st.name, err)
+			}
+		} else if err := s.Flush(t.Context()); err != nil {
+			t.Fatalf("%s: Flush: %v", st.name, err)
+		}
+		budgets, _ := src.asked()
+		if got := budgets[asked:]; !slices.Equal(got, st.budgets) {
+			t.Fatalf("%s: window budgets %v, want %v", st.name, got, st.budgets)
+		}
+		src.mu.Lock()
+		start, view := src.start, src.view()
+		src.mu.Unlock()
+		if !st.stops {
+			checkStored(t, h.fs, "s1", view)
+		}
+		saved := readState(t, dir)["s1"]
+		if (saved.Window > 0) != st.window || saved.Window != int64(start) || saved.Budget != st.budget {
+			t.Fatalf("%s: saved window %d, budget %d; want windowed %v (at %d), budget %d", st.name, saved.Window, saved.Budget, st.window, start, st.budget)
+		}
+		wantFormat := src.Format()
+		if st.window {
+			wantFormat += " +window"
+		}
+		if saved.Format != wantFormat {
+			t.Fatalf("%s: saved format %q, want %q", st.name, saved.Format, wantFormat)
+		}
+		if st.stops && saved.SizeEnd == 0 {
+			t.Fatalf("%s: a stream given up for size saved no sizeEnd", st.name)
+		}
+		if !st.stops && !st.restart && saved.SizeEnd != 0 {
+			t.Fatalf("%s: saved sizeEnd %d on a stream that didn't give up", st.name, saved.SizeEnd)
+		}
+	}
+}

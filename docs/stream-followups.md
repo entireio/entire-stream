@@ -1496,7 +1496,7 @@ Edge cases, checks and tidying.
     that works long, may reach the cap well before its transcript is that
     large (each subagent is a stream of its own, with its own cap). Past
     it the stream no longer stops: it starts again with a window of its
-    latest 16 MiB (`sessionsource/7`), but a session that keeps growing
+    latest 16 MiB (`livestream.Windower`), but a session that keeps growing
     that way windows again and again, each time leaving its earlier
     history out of the live view. Where: entire-api's ingest count (its
     compaction, which counts a replaced message once), else `opencode`

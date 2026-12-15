@@ -65,22 +65,28 @@ type Stream struct {
 	authRetried bool      // the last response was a 401 and the token was refreshed
 	lastErr     error     // the last retry error; once done is closed, the stream's end
 	reported    string    // the last retry error reported, to report each one once
-	window      int64     // the stream's window start (Windower), saved with it
-	budget      int64     // the budget its window was made with, saved with it; 0 for a whole stream
-	// historyEnd is the last seq taken when the source first had nothing
-	// more since the stream started: the end of the history it began
-	// with; 0 until then. A stream resumed after it gave up for size
-	// (sizeEnd) begins with the history it had then.
-	historyEnd int64
-	// grown is the body bytes of the events taken past historyEnd (each
-	// once: grownSeq is the last counted), how far the stream went live
-	// past the history it began with.
-	grown, grownSeq int64
-	sizeFails       int // halvings in a row (nextWindow), for their backoff
-	// sizeEnd is, once the stream gave up for size, the last seq its
-	// source had then, saved with it: a later run counts what it grew
-	// past it (historyEnd), so it doesn't halve its way down again unless
-	// the session grew.
+
+	// The size state (tooLarge, nextWindow, giveUp). window and budget
+	// describe the stream: set only by newStream (a resumed stream's
+	// saved ones) and renew (a new stream's), saved with it.
+	window int64 // the window's start (Windower.Window), 0 for none
+	budget int64 // the budget the window was made with, 0 for a whole stream
+	// counted is the last seq whose body grown counts, past the history
+	// the stream began with: 0 until take first finds the source has
+	// nothing more (the end of that history), then that seq, then each
+	// later seq take takes, once (a resync retakes none). A stream resumed
+	// after it gave up for size begins at its sizeEnd: what the source
+	// had then is history. Only take moves it; renew resets it.
+	counted int64
+	// grown is the body bytes of the events after the history the stream
+	// began with, up to counted: how far it went live. nextWindow takes a
+	// refusal after a quarter of the budget of it for growth (a full
+	// window again), before it for a window that didn't fit (halved).
+	grown int64
+	// sizeFails is the halvings in a row (tooLarge), for their backoff.
+	sizeFails int
+	// sizeEnd is, once the stream gave up for size (giveUp), the last seq
+	// its source had then, saved with it, else 0. renew resets it.
 	sizeEnd int64
 }
 
@@ -127,7 +133,7 @@ func newStream(c *Client, sessionID, format, target string, src Source, st strea
 		flushReq: make(chan *flushWaiter),
 		done:     make(chan struct{}),
 		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck, pos: st.pos,
-		window: st.window, budget: st.budget, historyEnd: st.sizeEnd, sizeEnd: st.sizeEnd,
+		window: st.window, budget: st.budget, counted: st.sizeEnd, sizeEnd: st.sizeEnd,
 	}
 	return s
 }
@@ -272,17 +278,17 @@ func (s *Stream) take() error {
 			return fmt.Errorf("read events: %w", err)
 		}
 		if !ok {
-			if s.historyEnd == 0 {
-				s.historyEnd = s.lastSeq
+			if s.counted == 0 {
+				s.counted = s.lastSeq // the history's end
 			}
 			s.setTargets(s.lastSeq)
 			s.idled()
 			return nil
 		}
 		seq := s.lastSeq + 1
-		if s.historyEnd > 0 && seq > max(s.historyEnd, s.grownSeq) {
+		if s.counted > 0 && seq > s.counted {
 			s.grown += int64(len(e.Body))
-			s.grownSeq = seq
+			s.counted = seq
 		}
 		now := time.Now()
 		ts := e.TS
@@ -653,7 +659,7 @@ func (s *Stream) nextWindow() (budget int64, halved, ok bool) {
 		return 0, false, false
 	}
 	full := s.c.cfg.WindowBudget
-	if s.budget == 0 || (s.historyEnd > 0 && s.grown >= s.budget/4) {
+	if s.budget == 0 || (s.counted > 0 && s.grown >= s.budget/4) {
 		return full, false, true
 	}
 	if s.budget <= full>>maxHalvings {
@@ -671,8 +677,8 @@ func (s *Stream) renew(budget int64) error {
 		return err
 	}
 	s.streamID, s.version = st.streamID, st.version
-	s.window, s.budget, s.historyEnd = st.window, st.budget, 0
-	s.grown, s.grownSeq, s.sizeEnd = 0, 0, 0
+	s.window, s.budget = st.window, st.budget
+	s.counted, s.grown, s.sizeEnd = 0, 0, 0
 	s.buf, s.bufBytes = nil, 0
 	s.lastSeq, s.lastAck, s.sent, s.closeSeq = 0, 0, 0, 0
 	s.pos, s.idleSeq, s.idlePos = 0, 0, 0
@@ -691,7 +697,7 @@ func (s *Stream) renew(budget int64) error {
 func (s *Stream) save(closed, now bool, acked int64) {
 	pos := s.pos // a copy: the entry may be written later (put)
 	s.c.state.put(s.sessionID, stateEntry{
-		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
+		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: savedFormat(s.format, s.window), Target: s.target, Version: s.version, Closed: closed,
 		SourcePos: &pos, Window: s.window, Budget: s.budget, SizeEnd: s.sizeEnd,
 	}, now, acked, s.c.report)
 }

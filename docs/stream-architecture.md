@@ -178,7 +178,7 @@ opens the stream itself, so agent layers never see the protocol.
   other events when its records' per-call usage (`usage.model`, which the
   CLI's adapters set) names a model other than the last one sent
   (`sessionsource/4`).
-- The window (`sessionsource/7`, `window.go`): a new stream after a
+- The window (`window.go`): a new stream after a
   `session_too_large` carries only the latest lines that fit, from a
   turn's start, else a message's, after a notice message
   (`entire-stream:window`) and the model named before; the lines before
@@ -188,7 +188,10 @@ opens the stream itself, so agent layers never see the protocol.
   first, in events of its own: the server refuses a record for a message
   the stream didn't create. The start is a line number, which a rewrite
   of an earlier line in place doesn't move. Generic over every adapter's
-  records; reported once through `Options.Report`.
+  records; reported once through `Options.Report`. A stream without a
+  window gives the events it gave before windows (no new `Format`);
+  `livestream` marks a windowed stream's saved format (` +window`), so a
+  build without windows starts a new stream instead of resuming it.
 - `files.edited` after a line's other events (`sessionsource/6`): edit
   `tool_use` blocks noted by ID with their record's time (bounded), counted
   once on a `success` result, paths placed only through spelling-invariant

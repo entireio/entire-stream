@@ -84,7 +84,7 @@ func capRecords(records []transcript.Record) ([][]byte, error) {
 // bodyOverhead is the bytes of a records event body around its records.
 const bodyOverhead = len(`{"records":[]}`)
 
-// bodySize is the size of the body joinRecords makes of encoded.
+// bodySize is len(joinRecords(encoded)), without making the body.
 func bodySize(encoded [][]byte) int {
 	n := bodyOverhead
 	for i, b := range encoded {

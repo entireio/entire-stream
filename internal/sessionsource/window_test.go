@@ -376,7 +376,8 @@ func TestWindowResetToEverySeqEqualsStraightRead(t *testing.T) {
 			t.Parallel()
 			tr := fileTranscript(path)
 			whole := drain(t, newTestSource(t, tr))
-			s, straight, start := windowed(t, tr, bodies(whole)/3)
+			budget := bodies(whole) / 3
+			s, straight, start := windowed(t, tr, budget)
 			if start == 0 {
 				t.Fatal("no window")
 			}
@@ -385,7 +386,7 @@ func TestWindowResetToEverySeqEqualsStraightRead(t *testing.T) {
 			full, _ := foldEvents(t, whole)
 			requireSameMessages(t, f, full, ids)
 			again := newTestSource(t, tr)
-			again.SetWindow(start, 4000)
+			again.SetWindow(start, budget)
 			for n := int64(1); n <= int64(len(straight))+1; n++ {
 				for _, src := range []*source{s, again} {
 					if err := src.ResetTo(n); err != nil {
@@ -630,8 +631,8 @@ func countOf(lines []string, s string) int {
 	return n
 }
 
-// A closed source holds nothing of what it read (the read buffer, events
-// pending, a window's kept records), and tells the same position.
+// A closed source drops its window's kept records, and tells the same
+// position.
 func TestCloseReleasesWhatWasRead(t *testing.T) {
 	t.Parallel()
 	var lines [][]transcript.Record
@@ -651,14 +652,14 @@ func TestCloseReleasesWhatWasRead(t *testing.T) {
 	}
 	pos := s.Position()
 	s.mu.Lock()
-	held := s.win != nil && len(s.win.kept) > 0 && len(s.pending) > 0 && cap(s.buf) > 0
+	held := s.win != nil && len(s.win.kept) > 0
 	s.mu.Unlock()
 	if !held {
-		t.Fatal("the source holds no kept records, pending events or buffer before close: the test no longer checks the release")
+		t.Fatal("the source keeps no records before close: the test no longer checks the release")
 	}
 	s.close()
-	if s.win != nil || s.pending != nil || s.buf != nil || s.adapter != nil {
-		t.Fatal("a closed source still holds what it read")
+	if s.win != nil {
+		t.Fatal("a closed source still holds its window's kept records")
 	}
 	if got := s.Position(); got != pos {
 		t.Fatalf("Position after close %d, want %d", got, pos)
@@ -897,4 +898,119 @@ type feedHook struct {
 func (f feedHook) Feed(chunk []byte) []transcript.Record {
 	f.hook()
 	return f.a.Feed(chunk)
+}
+
+// A windowed stream resumes from any state a run may leave saved: an ack
+// at each of its events, with the server holding the events up to it or
+// all of them (a crash saves an ack behind the server's). Each resume, on
+// the same stream, leaves the server holding the windowed stream's events
+// once each, in order, with what the session grew by since, its pre-window
+// messages brought back as a straight read brings them back.
+func TestWindowedStreamResumesFromEverySavedState(t *testing.T) {
+	t.Parallel()
+	const id, budget = "e1", 28000
+	grown := assistant("g1", 30, "")
+	grown[0].Content = textBlock("g1 grown")
+	tr, sc, path := scriptTranscript(t, id,
+		user("u1"),
+		assistant("x1", 10000, ""),
+		assistant("a1", 2000, "t1"), // its result comes in the window
+		assistant("g1", 2000, ""),   // restated whole in the window
+		user("u2"),
+		assistant("a2", 50, ""),
+		assistant("f1", 19000, ""),
+		result("a1", "t1", "late"),
+		grown,
+	)
+	in, url := newCapIngest(t, 30000) // the whole session is refused, its window not
+	dir := t.TempDir()
+	cfg := livestream.Config{Credentials: budgetCredentials{url: url}, FlushDelay: time.Millisecond, WindowBudget: budget, StateDir: dir}
+	run := func() {
+		t.Helper()
+		client := livestream.NewClient(cfg)
+		defer client.Close()
+		sess, err := NewStarter(client, Options{}).Start(t.Context(), tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sess.Stop()
+		if err := sess.Flush(t.Context()); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
+	}
+	run()
+	streams, first, refused := in.state(id)
+	if streams != 2 || refused == 0 {
+		t.Fatalf("%d streams, %d refusals, want the whole one refused and a windowed one", streams, refused)
+	}
+	statePath := filepath.Join(dir, id+".json")
+	var saved map[string]any
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	var win struct {
+		Window int64 `json:"window"`
+		Budget int64 `json:"budget"`
+	}
+	if err := json.Unmarshal(data, &win); err != nil {
+		t.Fatal(err)
+	}
+	start := win.Window
+	if start == 0 || win.Budget != budget {
+		t.Fatalf("saved state %s, want a window made for %d", data, budget)
+	}
+
+	// The session grows after the run; every resume sends that too.
+	sc.add(t, path, assistant("z1", 10, ""))
+	src := newTestSource(t, tr)
+	src.SetWindow(start, budget)
+	if err := src.ResetTo(1); err != nil {
+		t.Fatal(err)
+	}
+	want := drain(t, src)
+	requireNotice(t, want[1])
+	if len(want) != len(first)+1 {
+		t.Fatalf("a straight read has %d events, want the run's %d and z1's", len(want), len(first))
+	}
+	check := func(what string, got []livestream.Event) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s: the server holds %d events, want %d", what, len(got), len(want))
+		}
+		for i := 1; i < len(want); i++ { // session.open's fields depend on the options
+			if got[i].Kind != want[i].Kind || !bytes.Equal(got[i].Body, want[i].Body) {
+				t.Fatalf("%s: event %d %s %.80s, want %s %.80s", what, i+1, got[i].Kind, got[i].Body, want[i].Kind, want[i].Body)
+			}
+		}
+	}
+	for ack := range len(first) + 1 {
+		for _, serverHasAll := range []bool{false, true} {
+			held := first[:ack]
+			if serverHasAll {
+				held = first
+			}
+			in.mu.Lock()
+			in.events[id] = slices.Clone(held)
+			in.mu.Unlock()
+			saved["lastAck"], saved["lastSeq"] = ack, ack
+			data, err := json.Marshal(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(statePath, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			run()
+			streams, got, _ := in.state(id)
+			what := fmt.Sprintf("resumed at ack %d, the server holding %d events", ack, len(held))
+			if streams != 2 {
+				t.Fatalf("%s: %d streams, want the windowed stream resumed", what, streams)
+			}
+			check(what, got)
+		}
+	}
 }

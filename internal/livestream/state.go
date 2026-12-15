@@ -154,8 +154,10 @@ type stateEntry struct {
 	// tell; absent in files written before it existed.
 	SourcePos *int64 `json:"sourcePos,omitempty"`
 	// Window is where the stream's window starts in the source's input
-	// (Windower.Window: for sessionsource, a transcript line number): its events leave out the history before it. 0,
-	// or absent, for a stream that carries the whole session.
+	// (Windower.Window: for sessionsource, a transcript line number): its
+	// events leave out the history before it. 0, or absent, for a stream
+	// that carries the whole session. A windowed stream's Format is marked
+	// (savedFormat), as a build that ignores this field must not resume it.
 	Window int64 `json:"window,omitempty"`
 	// Budget is the window budget the stream was made with
 	// (Windower.Window), given back with Window on resume; 0, or absent,
