@@ -285,12 +285,11 @@ func (c *rolloutChain) copyRange(f *os.File, off, end int64) error {
 }
 
 // copyRedacted writes r's complete lines to w, each redacted alone with the
-// CLI's built-in rules (redact.JSONLBytes), as sessionsource redacts each
-// line it reads: redacting a redacted line changes nothing, so the stream's
-// events from the log are those from the files. A line over maxLine bytes
-// is written as an empty line, as sessionsource streams it; long is true
-// when there was one. A redaction error fails the copy: no line is written
-// unredacted.
+// active CLI redaction rules (redact.JSONLBytes), as sessionsource redacts
+// each line it reads, so secrets are never written unredacted to the combined
+// log. A line over maxLine bytes is written as an empty line, as sessionsource
+// streams it; long is true when there was one. A redaction error fails the
+// copy: no line is written unredacted.
 func copyRedacted(w io.Writer, r io.Reader, maxLine int) (long bool, err error) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	bw := bufio.NewWriterSize(w, 64<<10)

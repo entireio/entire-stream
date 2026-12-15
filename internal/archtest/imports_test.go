@@ -93,6 +93,7 @@ var layers = []layer{
 		module + "/internal/entireapi",
 		module + "/internal/selfupdate",
 		module + "/internal/localfs",
+		"github.com/entireio/cli/redact",
 		cobra,
 	}},
 	// Each agent's command uses agentrun and its own agent package, never

@@ -51,7 +51,6 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 
 | Item | Why deferred | How it comes back |
 | --- | --- | --- |
-| The repo's redaction settings | Built-in rules are applied (`sessionsource/5`, below); the CLI has no helper yet that loads a repo's config without its git strategy | A small exported CLI helper that loads a repo's redaction config, called before streaming (follow-up 1) |
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
@@ -264,14 +263,18 @@ or relinked between runs changes those events; follow-up 75):
    arrives. Stopping or crashing the observer never closes the stream.
 
 Each complete line is redacted before the adapter reads it, with the CLI's
-checkpoint redaction and its built-in rules (`redact.JSONLBytes`: betterleaks,
-entropy, provider prefixes, URL passwords, database connection strings,
-credential key=value); a secret becomes `REDACTED`. A line is redacted alone,
-as checkpoints redact a transcript line by line, so the events equal those of
+checkpoint redaction (`redact.JSONLBytes`: betterleaks, entropy, provider
+prefixes, URL passwords, database connection strings, credential key=value,
+plus the repository's `.entire/settings.json`, untracked
+`.entire/settings.local.json`, `.entire/redactors/` packs, PII, and
+`user_redaction` rules loaded via `entire redaction-config --json` before
+streaming); a secret becomes `REDACTED`. A line is redacted alone, as
+checkpoints redact a transcript line by line, so the events equal those of
 the transcript redacted whole, and the folded records equal what a
-checkpoint stores. The repo's own settings (`.entire/settings.json` custom
-rules, PII) are not applied yet (follow-up 1). A redaction error (the
-scanner degraded, a replacement that did not land) stops the stream with
+checkpoint stores. The stream format includes `redact.ConfigFingerprint()`,
+so changing redaction rules starts a fresh stream instead of resuming under
+mixed rules. A redaction error (the scanner degraded, a replacement that did
+not land) stops the stream with
 `live stream <id> stopped: … transcript line N: not sent, redaction failed:
 …`, reported in the run's status log and its summary; nothing of that line
 is sent, and the stream stays open for the next run. Redaction costs
@@ -1729,12 +1732,15 @@ upgrade` (follow-ups 20 and 61).
 What a user meets (moved here from the README):
 
 
-- **Secrets are redacted with the built-in rules only**: each transcript line
-  goes through the CLI's checkpoint redaction (`redact.JSONLBytes`: known
-  token shapes, entropy, URL passwords, connection strings, credential
-  key=value) before it is sent. The repo's own redaction settings in
-  `.entire/settings.json` (custom rules, PII) are not applied yet. If the
-  redaction scanner fails, the stream stops rather than send the line.
+- **Secrets and configured PII are redacted**: each transcript line goes
+  through the CLI's checkpoint redaction (`redact.JSONLBytes`: known token
+  shapes, entropy, URL passwords, connection strings, credential key=value,
+  plus the repository's `.entire/settings.json`, untracked
+  `.entire/settings.local.json`, `.entire/redactors/` packs, PII, and
+  `user_redaction` rules resolved via `entire redaction-config --json`)
+  before it is sent. Broken or uncompilable rules fail closed before
+  streaming starts; if the redaction scanner fails mid-stream, the stream
+  stops rather than send the line.
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session ID that isn't followed; the first session's
   stream goes quiet. The new session isn't streamed until it is quit and
