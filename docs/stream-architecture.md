@@ -76,7 +76,7 @@ one is placed on purpose.
 
 `plugins/claude-code/` is an optional Claude Code plugin module (installed from this repository's marketplace, or loaded with `claude --plugin-dir plugins/claude-code`) that adds `/entire stream`, `/entire stream off`, and `/entire stream status` slash commands. It is a thin trigger over `entire stream attach claude:<id>` via Claude Code's in-process `$.process.spawn` API: it writes nothing to Claude's settings, does nothing until a command runs, and leaves all transcript reading and streaming in the Go layers above.
 
-`plugins/opencode/` is the matching optional OpenCode plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`): it registers `/entire` (`stream`, `stream off`, `stream status`) via `config` and `command.execute.before`, plus a watch-only `entire_stream` tool gated by `context.ask` (`always: []`), spawns `entire stream attach opencode:<id>` via `node:child_process`, tracks streams per session ID, and stops them (`SIGTERM` → `SIGKILL`) on `/entire stream off`, `session.deleted`, `server.instance.disposed`, or `dispose()`.
+`plugins/opencode/` is the matching optional OpenCode 1.x plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`): it registers `/entire` (`stream`, `stream off`, `stream status`) via `config` and `command.execute.before`, spawns `entire stream attach opencode:<id>` via `node:child_process`, tracks streams per session ID, and stops the full process tree on `/entire stream off`, `session.deleted`, `server.instance.disposed`, or `dispose()`.
 
 ### Protocol: `livestream`
 

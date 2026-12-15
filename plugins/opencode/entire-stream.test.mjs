@@ -117,13 +117,26 @@ test("explains missing session and refuses invalid session ID", async (t) => {
   assert.match(missing.parts[0].text, /Waiting for the first message/);
 });
 
-test("explains missing entire binary cleanly", async (t) => {
+test("explains missing entire binary cleanly without a second close toast", async (t) => {
   const env = withFakeEntire(t, null);
-  const hooks = await EntireStreamPlugin({ directory: env.dir });
+  const toasts = [];
+  const hooks = await EntireStreamPlugin({
+    directory: env.dir,
+    client: {
+      tui: {
+        showToast: async ({ body }) => {
+          toasts.push(body);
+        },
+      },
+    },
+  });
 
   const out = { parts: [] };
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out);
   assert.match(out.parts[0].text, /Could not find `entire` on PATH/);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].message, /Could not find `entire` on PATH/);
 });
 
 test("returns background-starting message when attach takes longer than startTimeoutMs", async (t) => {
@@ -184,75 +197,62 @@ exec sleep 30
   await hooks.dispose();
 });
 
-test("entire_stream tool requires confirmation and works in-process", async (t) => {
-  const env = withFakeEntire(t, LIVE_SCRIPT);
-  const hooks = await EntireStreamPlugin({ directory: env.dir });
-
-  // Missing context.ask must refuse rather than starting silently.
-  const noAskMsg = await hooks.tool.entire_stream.execute({ action: "start" }, { sessionID: "ses_t1" });
-  assert.match(noAskMsg, /without explicit user confirmation/);
-
-  // Rejected confirmation must cancel without starting.
-  const deniedMsg = await hooks.tool.entire_stream.execute(
-    { action: "start" },
-    {
-      sessionID: "ses_t1",
-      ask: async () => {
-        throw new Error("rejected");
-      },
-    },
-  );
-  assert.match(deniedMsg, /Cancelled by user/);
-
-  const asked = [];
-  const allowAsk = async (req) => {
-    asked.push(req);
-  };
-
-  const startMsg = await hooks.tool.entire_stream.execute({ action: "start" }, { sessionID: "ses_t1", ask: allowAsk });
-  assert.match(startMsg, /Streaming to Entire/);
-  assert.equal(asked.length, 1);
-  assert.equal(asked[0].permission, "entire_stream");
-  assert.deepEqual(asked[0].patterns, ["start"]);
-  assert.deepEqual(asked[0].always, []);
-
-  // status does not prompt.
-  const statusMsg = await hooks.tool.entire_stream.execute({ action: "status" }, { sessionID: "ses_t1", ask: allowAsk });
-  assert.match(statusMsg, /Streaming session ses_t1/);
-  assert.equal(asked.length, 1);
-
-  const stopMsg = await hooks.tool.entire_stream.execute({ action: "stop" }, { sessionID: "ses_t1", ask: allowAsk });
-  assert.match(stopMsg, /Stopped streaming/);
-  assert.equal(asked.length, 2);
-  assert.deepEqual(asked[1].patterns, ["stop"]);
-
-  const badMsg = await hooks.tool.entire_stream.execute({ action: "bogus" }, { sessionID: "ses_t1", ask: allowAsk });
-  assert.match(badMsg, /Expected action/);
-});
-
-test("escalates to SIGKILL when attach child ignores SIGTERM", async (t) => {
+test("escalates to SIGKILL on the full process group when dispatcher and worker ignore SIGTERM", async (t) => {
   const pidDir = mkdtempSync(path.join(tmpdir(), "oc-kill-"));
   t.after(() => rmSync(pidDir, { recursive: true, force: true }));
-  const pidFile = path.join(pidDir, "pid");
+  const dispatcherPidFile = path.join(pidDir, "dispatcher.pid");
+  const workerPidFile = path.join(pidDir, "worker.pid");
+  // Models `entire` spawning an `entire-stream` child worker that also ignores SIGTERM.
   const stubbornScript = `
 trap '' TERM
-echo $$ > "${pidFile}"
+echo $$ > "${dispatcherPidFile}"
+sh -c 'trap "" TERM; echo $$ > "${workerPidFile}"; while true; do sleep 1; done' &
+while [ ! -s "${workerPidFile}" ]; do sleep 0.01; done
 echo "entire stream: live: session ses_k1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_k1/events (OpenCode)"
-while true; do sleep 1; done
+wait
 `;
   const env = withFakeEntire(t, stubbornScript);
   const hooks = await EntireStreamPlugin({ directory: env.dir }, { stopWaitMs: 80 });
 
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_k1", arguments: "stream" }, { parts: [] });
-  const pid = Number(readFileSync(pidFile, "utf8").trim());
-  assert.ok(pid > 0, "expected child PID to be recorded");
+  const dispatcherPid = Number(readFileSync(dispatcherPidFile, "utf8").trim());
+  const workerPid = Number(readFileSync(workerPidFile, "utf8").trim());
+  assert.ok(dispatcherPid > 0 && workerPid > 0, "expected both dispatcher and worker PIDs");
 
   const offOut = { parts: [] };
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_k1", arguments: "stream off" }, offOut);
   assert.match(offOut.parts[0].text, /Stopped streaming/);
 
-  // Child must be terminated after SIGKILL escalation.
-  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  // Both dispatcher and child worker must be terminated after SIGKILL escalation.
+  assert.throws(() => process.kill(dispatcherPid, 0), { code: "ESRCH" });
+  assert.throws(() => process.kill(workerPid, 0), { code: "ESRCH" });
+});
+
+test("pending start is cancelled if a stop or dispose arrives while waiting", async (t) => {
+  const slowExitScript = `
+trap 'sleep 0.08; exit 0' TERM
+echo "entire stream: live: session ses_c1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_c1/events (OpenCode)"
+while true; do sleep 0.02; done
+`;
+  const env = withFakeEntire(t, slowExitScript);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream" }, { parts: [] });
+
+  const off1 = { parts: [] };
+  const startPending = { parts: [] };
+  const off2 = { parts: [] };
+  const p1 = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream off" }, off1);
+  const p2 = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream" }, startPending);
+  const p3 = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream off" }, off2);
+  await Promise.all([p1, p2, p3]);
+
+  assert.match(startPending.parts[0].text, /Streaming cancelled/);
+  const statusOut = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream status" }, statusOut);
+  assert.match(statusOut.parts[0].text, /Not streaming/);
+
+  await hooks.dispose();
 });
 
 test("stops all active streams on server.instance.disposed", async (t) => {
