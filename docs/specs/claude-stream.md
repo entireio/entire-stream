@@ -1562,7 +1562,7 @@ and cloud sessions, and long-running sessions).
   session's stream lock via `agentrun.StartStreaming` (refusing
   already-streamed sessions with `*agentrun.SessionStreamedError`), prints
   the live link to stdout, and follows the transcript in the foreground
-  (`agentrun.Attach`, `end == nil`) through the same pipeline and built-in
+  (`agentrun.Attach`, its `end` closed only by a Ctrl-C) through the same pipeline and built-in
   redaction rules as a launched run.
 - The first `Ctrl-C` (`SIGINT`) closes the session's stream as after a
   launched agent quits (`agentrun.windDown`, shared with `Launch`): the
