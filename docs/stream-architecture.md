@@ -691,7 +691,10 @@ sessions it lists now and `Follow` finds the new one), `Locate(ctx, cfg,
 id)` (a top-level session of the checkout by its full ID), `Latest(ctx,
 cfg, dir)` (the newest session that ran in `dir`), `List(repo)` (the
 sessions with a session log in the checkout, as `Listed`: `ID`, `Modified`
-and `Size`, the log's; nothing of OpenCode runs), and
+and `Size`, the log's; nothing of OpenCode runs), `Sessions(ctx, cfg)`
+(the checkout's top-level sessions as `opencode session list` gives them,
+size -1, for `list --unstreamed`; `Config.OutputDir` puts the run's output
+file outside the checkout), and
 `Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s stop and
 final-flush semantics. `Config` holds `Repo`, `Bin` (opencode), `Version`,
 `DataDir` (`$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode`, for

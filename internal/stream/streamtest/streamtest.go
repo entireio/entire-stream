@@ -97,6 +97,12 @@ func fakeEntire(t *testing.T) string {
 func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Helper()
 	path := filepath.Dir(fakeEntire(t))
+	// An opencode with no sessions, ahead of the developer's own: list
+	// --unstreamed asks OpenCode, and tests never run the real one. A test's
+	// fake opencode goes ahead of it.
+	if err := os.WriteFile(filepath.Join(path, "opencode"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if fakeClaude != "" {
 		path = filepath.Dir(fakeClaude) + string(os.PathListSeparator) + path
 	}

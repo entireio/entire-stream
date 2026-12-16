@@ -38,6 +38,8 @@ isn't shown. OpenCode's come from their session logs here
 
 With --unstreamed, lists instead the agent sessions run in this repo that
 were never streamed from it, the ones you can still resume and stream.
+For those, opencode (on PATH) is asked for its sessions; their size isn't
+shown.
 
 With --live, lists the repo's live sessions in Entire instead (everyone's,
 with write access to the repo; else your own); with --touching, only those that
@@ -111,8 +113,8 @@ func takesValue(flags *flag.FlagSet, args []string) bool {
 // stream state has them) or are streaming now, newest first, as
 // <agent>:<id> references. A session never streamed from the checkout is
 // left out; with --unstreamed only those are listed, by SESSION, LAST
-// ACTIVITY and SIZE (the stream's columns would say nothing). It needs no credentials, writes nothing and runs nothing of
-// Codex or OpenCode. With --live, it is agentrun.ListLive. If an agent's sessions can't be listed, it says so
+// ACTIVITY and SIZE (the stream's columns would say nothing). It needs no credentials, writes nothing in the checkout and runs nothing of
+// Codex, nor of OpenCode but its session list for --unstreamed (a session never streamed has no log). With --live, it is agentrun.ListLive. If an agent's sessions can't be listed, it says so
 // and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	var o listOptions
@@ -145,6 +147,9 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	}{{"Claude", claude.List}, {"Pi", pi.List}, {"Droid", droid.List}, {"Cursor", cursor.List}, {"Codex", func(repo string) ([]agentrun.Listed, error) {
 		return codex.List(ctx, repo, func(msg string) { fmt.Fprintln(errout, msg) })
 	}}, {"OpenCode", func(repo string) ([]agentrun.Listed, error) {
+		if o.unstreamed {
+			return opencode.ListUnstreamed(ctx, repo) // a session never streamed has no log: OpenCode is asked
+		}
 		return opencode.List(ctx, repo)
 	}}}
 	for _, a := range agents {
