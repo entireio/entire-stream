@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -47,6 +48,10 @@ type Stream struct {
 	cancel   context.CancelFunc
 	flushReq chan *flushWaiter
 	done     chan struct{}
+	// opened is closed once the server is known to have the session's
+	// session.open: an ack, or a resumed stream's saved one (AwaitOpen).
+	opened   chan struct{}
+	openOnce sync.Once
 
 	// Owned by the run goroutine.
 	streamID    string    // replaced when the source changed
@@ -109,7 +114,11 @@ func newStream(c *Client, sessionID, format, target string, src Source, st strea
 		version: st.version, ctx: ctx, cancel: cancel,
 		flushReq: make(chan *flushWaiter),
 		done:     make(chan struct{}),
+		opened:   make(chan struct{}),
 		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck, pos: st.pos,
+	}
+	if st.lastAck > 0 {
+		s.markOpened() // an earlier run's stream, whose session.open the server acked
 	}
 	return s
 }
@@ -133,6 +142,9 @@ func (s *Stream) Flush(ctx context.Context) error {
 		return fmt.Errorf("flush live stream %s: %w", s.sessionID, ctx.Err())
 	}
 }
+
+// markOpened notes that the server has the session's session.open.
+func (s *Stream) markOpened() { s.openOnce.Do(func() { close(s.opened) }) }
 
 // Stop stops sending and leaves the stream open, so a later run resumes it.
 // It aborts a POST in flight and returns once the stream's goroutine has
@@ -427,6 +439,7 @@ func (s *Stream) send() error {
 			return s.restart(errors.New("the server closed this stream with an earlier run's session.close"))
 		}
 		s.c.report("live stream %s: the server already closed this session", s.sessionID)
+		s.markOpened()
 		s.ackPos(ack)
 		s.lastAck = ack
 		s.save(true, true, 0)
@@ -484,6 +497,9 @@ func (s *Stream) acked(ack, last int64) error {
 		s.c.report("live stream %s: delivering again", s.sessionID)
 	}
 	s.fails, s.retryAt, s.lastErr, s.reported = 0, time.Time{}, nil, ""
+	if ack > 0 {
+		s.markOpened() // seq 1 is session.open
+	}
 	s.ackPos(ack)
 	n, bytes := 0, 0
 	for n < len(s.buf) && s.buf[n].seq <= ack {

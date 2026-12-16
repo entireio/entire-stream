@@ -492,6 +492,8 @@ type Saved struct {
 	LastSeq  int64 // the last event numbered
 	LastAck  int64 // the last event the server acknowledged
 	Closed   bool  // the server has the session's session.close
+	// RepoID is the repo the stream's events went to; "" when unknown.
+	RepoID string
 	// SourcePos is how far into its input the acked events cover
 	// (stateEntry.SourcePos): for a transcript, the bytes the server has.
 	// Told only when SourcePosKnown.
@@ -528,7 +530,8 @@ func ReadSaved(dir *os.Root) (map[string]Saved, error) {
 		if err != nil || e.SessionID == "" || stateFileName(e.SessionID)+".json" != name {
 			continue
 		}
-		s := Saved{StreamID: e.StreamID, LastSeq: e.LastSeq, LastAck: e.LastAck, Closed: e.Closed}
+		repoID, _, _ := strings.Cut(e.Target, " ") // targetOf's "<repo ID> <API URL>"
+		s := Saved{StreamID: e.StreamID, LastSeq: e.LastSeq, LastAck: e.LastAck, Closed: e.Closed, RepoID: repoID}
 		if e.SourcePos != nil {
 			s.SourcePos, s.SourcePosKnown = *e.SourcePos, true
 		}

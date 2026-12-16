@@ -196,7 +196,10 @@ type Client struct {
 
 	mu       sync.Mutex
 	sessions map[string]*Stream // open streams by session ID; nil while Open opens one
-	closed   bool
+	// last is each session's latest stream, kept once it ended, for
+	// AwaitOpen.
+	last   map[string]*Stream
+	closed bool
 
 	reportMu sync.Mutex
 
@@ -234,7 +237,7 @@ func NewClient(cfg Config) *Client {
 		hc = &http.Client{Transport: transport, CheckRedirect: noRedirect}
 	}
 	ctx, fail := context.WithCancelCause(context.Background())
-	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}, randN: rand.N[time.Duration]}
+	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}, last: map[string]*Stream{}, randN: rand.N[time.Duration]}
 	c.state, c.stateErr = openState(cfg.StateDir, cfg.Holder)
 	return c
 }
@@ -350,6 +353,7 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
 	}
 	c.sessions[sessionID] = s
+	c.last[sessionID] = s
 	go s.run()
 	return s, nil
 }
