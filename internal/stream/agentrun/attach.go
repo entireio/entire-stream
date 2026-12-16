@@ -52,7 +52,9 @@ type AttachConfig struct {
 // it is the same press doubled. A later Ctrl-C, a SIGTERM or a SIGHUP
 // (detached workers ignore SIGHUP) stops at once and leaves the stream open,
 // so attaching again (or resuming) picks up from the last ack: what
-// `/entire stream off` sends.
+// `/entire stream off` sends. With Options.EndOn (--end-on-stdin-eof), its
+// EOF closes the session as that first Ctrl-C does: the plugin host's
+// session ended, or the host died.
 func Attach(ctx context.Context, c AttachConfig) error {
 	detached := IsDetached()
 	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, "entire stream attach")
@@ -89,6 +91,17 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	}
 	defer signal.Stop(signals)
 
+	var ended chan struct{} // nil, never closed, without --end-on-stdin-eof
+	if c.Options.EndOn != nil {
+		// The host gone, a write to its stdout must not end this process
+		// before the session is closed.
+		ignoreBrokenPipe()
+		ended = make(chan struct{})
+		go func() {
+			_, _ = io.Copy(io.Discard, c.Options.EndOn) //nolint:errcheck // an error ends it as EOF does
+			close(ended)
+		}()
+	}
 	end := make(chan struct{})
 	observed := make(chan error, 1)
 	go func() { observed <- c.Follow(followCtx, s, end) }()
@@ -99,7 +112,7 @@ func Attach(ctx context.Context, c AttachConfig) error {
 		}
 	}
 	done := make(chan error, 1)
-	go func() { done <- windDown(signals, observed, time.Time{}, windUp, cancel, c.Status, say) }()
+	go func() { done <- windDown(signals, ended, observed, time.Time{}, windUp, cancel, c.Status, say) }()
 	var followErr error
 	select {
 	case followErr = <-done:

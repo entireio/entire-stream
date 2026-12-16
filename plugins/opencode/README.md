@@ -26,7 +26,12 @@ Inside an OpenCode session (after at least one message has been saved):
 
 Note: OpenCode 1.x's `command.execute.before` hook cannot end a slash command without running a model turn, so each `/entire` command shows a TUI toast and echoes the status message through one model turn (which also appears in the session transcript).
 
-Streams are tracked per session ID and stopped automatically on `/entire stream off`, `session.deleted`, `server.instance.disposed`, `dispose()`, and host termination signals (`SIGTERM`, `SIGHUP`, `SIGINT`): on POSIX, the detached process group receives `SIGTERM` with a 7 s grace window before `SIGKILL`; on Windows, the process tree is terminated via `taskkill /F /T /PID`.
+Streams are tracked per session ID. Each runs `entire stream attach --end-on-stdin-eof opencode:<id>` with its stdin held by the plugin:
+
+- `/entire stream off` stops the stream and leaves it open, to pick up again: on POSIX the detached process group receives `SIGTERM` with a 7 s grace window before `SIGKILL`; on Windows the process tree is terminated via `taskkill /F /T /PID`.
+- `session.deleted`, `server.instance.disposed`, `dispose()`, OpenCode exiting, and OpenCode dying (a termination signal, a crash, `SIGKILL`) close attach's stdin: attach closes the session's stream and exits. One still running 15 s after that is killed as above.
+
+This needs an `entire-stream` newer than v0.3.0 (for `--end-on-stdin-eof`); with an older one, `/entire stream` says to run `entire plugin upgrade stream`.
 
 ## Tests
 

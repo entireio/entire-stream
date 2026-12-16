@@ -132,7 +132,7 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 			}
 		}
 		say := func(msg string) { fmt.Fprintln(c.Errout, msg) } // the agent's TUI is gone
-		if err := windDown(signals, observed, time.Now(), windUp, cancel, c.Status, say); err != nil {
+		if err := windDown(signals, nil, observed, time.Now(), windUp, cancel, c.Status, say); err != nil {
 			c.Status.Printf("%v", err)
 		}
 	}
@@ -163,13 +163,26 @@ func follow(ctx context.Context, end <-chan struct{}, c LaunchConfig) (err error
 // a Ctrl-C within InterruptGrace of graceFrom, or of that first one, is
 // the same press doubled, and is ignored. A later Ctrl-C, a SIGTERM or a
 // SIGHUP stops the streams at once (cancel), leaving them open for the
-// next run. It returns the follow's error.
-func windDown(signals <-chan os.Signal, observed <-chan error, graceFrom time.Time, windUp, cancel func(), status *Status, say func(string)) error {
-	var closingAt time.Time // the first Ctrl-C past the grace
+// next run. ended closing (Attach's --end-on-stdin-eof: the plugin host's
+// session ended, or the host died) winds it up as that first Ctrl-C does;
+// nil never closes. It returns the follow's error.
+func windDown(signals <-chan os.Signal, ended <-chan struct{}, observed <-chan error, graceFrom time.Time, windUp, cancel func(), status *Status, say func(string)) error {
+	var closingAt time.Time // the first Ctrl-C past the grace, or ended
 	for {
 		select {
 		case err := <-observed:
 			return err
+		case <-ended:
+			ended = nil
+			if closingAt.IsZero() {
+				closingAt = time.Now()
+				msg := "stdin closed (the session ended in its agent): winding up the session's stream"
+				status.Line(msg)
+				if say != nil {
+					say(msg)
+				}
+				windUp()
+			}
 		case sig := <-signals:
 			if sig == os.Interrupt && time.Since(graceFrom) < InterruptGrace {
 				continue // the Ctrl-C that quit the agent, pressed twice

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -21,6 +22,14 @@ function withFakeEntire(t, script) {
   });
   return {
     dir,
+    /** How the fake attach ended: "eof" (its stdin closed: the session closes) or "term" (SIGTERM: left open). */
+    readEnded: () => {
+      try {
+        return readFileSync(path.join(dir, "ended.log"), "utf8").trim();
+      } catch {
+        return "";
+      }
+    },
     readArgs: () => {
       try {
         return readFileSync(argsFile, "utf8");
@@ -31,10 +40,31 @@ function withFakeEntire(t, script) {
   };
 }
 
-const LIVE_SCRIPT = `
-echo "entire stream: live: session ses_1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_1/events (OpenCode)"
-exec sleep 30
+// What \`entire stream attach --end-on-stdin-eof\` does: it closes the session
+// and exits at its stdin's end, and stops at SIGTERM (the stream left open).
+// It records which in ended.log beside it. It prints `line` first.
+function untilEOF(line = "") {
+  return `
+ended="$(dirname "$0")/ended.log"
+trap 'echo term >> "$ended"; exit 143' TERM
+${line}
+cat <&0 >/dev/null &
+wait $!
+echo eof >> "$ended"
 `;
+}
+
+const LIVE_SCRIPT = untilEOF(
+  'echo "entire stream: live: session ses_1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_1/events (OpenCode)"',
+);
+
+async function waitFor(check, ms = 5000) {
+  const until = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > until) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
 
 test("registers /entire command, starts streaming, reports status, and stops cleanly", async (t) => {
   const env = withFakeEntire(t, LIVE_SCRIPT);
@@ -56,6 +86,7 @@ test("registers /entire command, starts streaming, reports status, and stops cle
 
   const out1 = { parts: [{ type: "text", text: "placeholder" }] };
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: '"stream"' }, out1);
+  assert.equal(env.readArgs().trim(), "stream attach --end-on-stdin-eof opencode:ses_1");
   assert.match(out1.parts[0].text, /built-in, repository, and user redaction/);
   assert.doesNotMatch(out1.parts[0].text, /\/api\/v0\//);
   assert.equal(toasts.at(-1).variant, "success");
@@ -73,6 +104,8 @@ test("registers /entire command, starts streaming, reports status, and stops cle
   const outOff = { parts: [] };
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream  off" }, outOff);
   assert.match(outOff.parts[0].text, /Stopped streaming/);
+  // Off leaves the stream open, to resume: SIGTERM, not stdin's end.
+  assert.equal(env.readEnded(), "term");
 
   const outAfter = { parts: [] };
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream status" }, outAfter);
@@ -89,6 +122,8 @@ test("keeps streams isolated per session and stops on session.deleted / dispose"
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_b", arguments: "stream" }, { parts: [] });
 
   await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_a" } } } });
+  // The session is gone: its stream is closed (stdin's end), not left open.
+  assert.equal(env.readEnded(), "eof");
 
   const statusA = { parts: [] };
   const statusB = { parts: [] };
@@ -98,6 +133,7 @@ test("keeps streams isolated per session and stops on session.deleted / dispose"
   assert.match(statusB.parts[0].text, /Streaming session ses_b/);
 
   await hooks.dispose();
+  assert.equal(env.readEnded(), "eof\neof");
   const statusBAfter = { parts: [] };
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_b", arguments: "stream status" }, statusBAfter);
   assert.match(statusBAfter.parts[0].text, /Not streaming/);
@@ -156,7 +192,7 @@ test("explains missing entire binary cleanly without a second close toast", asyn
 });
 
 test("returns background-starting message when attach takes longer than startTimeoutMs", async (t) => {
-  const env = withFakeEntire(t, "exec sleep 30\n");
+  const env = withFakeEntire(t, untilEOF());
   const hooks = await EntireStreamPlugin({ directory: env.dir }, { startTimeoutMs: 50 });
 
   const out = { parts: [{ type: "text", text: "placeholder" }] };
@@ -199,10 +235,9 @@ exit 2
 });
 
 test("shows web viewer URL when attach prints one", async (t) => {
-  const webScript = `
-echo "entire stream: live: session ses_1 at https://entire.com/gh/entireio/entire-stream/live/ses_1 (OpenCode)"
-exec sleep 30
-`;
+  const webScript = untilEOF(
+    'echo "entire stream: live: session ses_1 at https://entire.com/gh/entireio/entire-stream/live/ses_1 (OpenCode)"',
+  );
   const env = withFakeEntire(t, webScript);
   const hooks = await EntireStreamPlugin({ directory: env.dir });
 
@@ -279,6 +314,7 @@ test("stops all active streams on server.instance.disposed", async (t) => {
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_d2", arguments: "stream" }, { parts: [] });
 
   await hooks.event({ event: { type: "server.instance.disposed" } });
+  assert.equal(env.readEnded(), "eof\neof");
 
   const s1 = { parts: [] };
   const s2 = { parts: [] };
@@ -297,7 +333,7 @@ echo "entire stream: live: session ses_r1 at https://api.entire.io/api/v0/repos/
 while true; do sleep 0.02; done
 `;
   const env = withFakeEntire(t, slowExitScript);
-  const hooks = await EntireStreamPlugin({ directory: env.dir });
+  const hooks = await EntireStreamPlugin({ directory: env.dir }, { endWaitMs: 100 });
 
   await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_r1", arguments: "stream" }, { parts: [] });
 
@@ -316,3 +352,46 @@ while true; do sleep 0.02; done
 
   await hooks.dispose();
 });
+
+test("ends an attach that doesn't close at its stdin's end", async (t) => {
+  const env = withFakeEntire(t, `
+echo "entire stream: live: session ses_h1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_h1/events (OpenCode)"
+exec sleep 30
+`);
+  const hooks = await EntireStreamPlugin({ directory: env.dir }, { endWaitMs: 80 });
+
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_h1", arguments: "stream" }, { parts: [] });
+  const started = Date.now();
+  await hooks.event({ event: { type: "session.deleted", properties: { sessionID: "ses_h1" } } });
+  assert.ok(Date.now() - started < 3000, "the stuck attach is ended after the wait");
+
+  await hooks.dispose();
+});
+
+// OpenCode exiting, or dying, closes the attach's stdin: its stream is
+// closed, never left open with a SIGTERM.
+for (const [name, how] of [
+  ["exits", "process.exit(0)"],
+  ["is terminated", 'process.kill(process.pid, "SIGTERM")'],
+  ["is killed", 'process.kill(process.pid, "SIGKILL")'],
+]) {
+  test(`closes the session when OpenCode ${name}`, { skip: process.platform === "win32" }, async (t) => {
+    const env = withFakeEntire(t, LIVE_SCRIPT);
+    const plugin = new URL("./entire-stream.ts", import.meta.url).href;
+    const host = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const { default: P } = await import(${JSON.stringify(plugin)});
+const hooks = await P({ directory: ${JSON.stringify(env.dir)} });
+await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, { parts: [] });
+${how};`,
+      ],
+      { stdio: "ignore", env: process.env },
+    );
+    await new Promise((resolve) => host.once("exit", resolve));
+    await waitFor(() => env.readEnded() !== "");
+    assert.equal(env.readEnded(), "eof");
+  });
+}

@@ -228,6 +228,9 @@ session of the agent it runs inside (from `CLAUDE_CODE_SESSION_ID`,
 
 These start and stop `entire stream attach` for the session you're in. Each
 does nothing until you run one of its commands or confirm its tool.
+`/entire stream off` stops the stream and leaves it open, to pick up again;
+the session's end (`/clear`, `/resume`, a deleted or switched session) and
+the agent quitting, crashing or being killed close it.
 
 - **Claude Code**: install the plugin with
   `claude plugin marketplace add entireio/entire-stream` and
@@ -244,6 +247,7 @@ does nothing until you run one of its commands or confirm its tool.
   [its README](plugins/opencode/README.md).
 - **Pi**: `entire stream init-agents --pi` (above) writes a Pi extension with
   the same three commands and an `entire_stream` tool that asks you first.
+  Run it again to update an extension written by an earlier version.
 
 ## What is sent and who sees it
 

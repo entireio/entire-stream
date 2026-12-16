@@ -2,7 +2,7 @@
 // plugin from this folder, and the hooks a test registers on `on` sit beneath
 // it, standing for the engine (the `entire` child, the clock, the status line).
 
-import type { On, ProcessSpawnChunk, ProcessSpawnResult } from "claude-code";
+import type { ChildPiece, On, ProcessSpawnResult } from "claude-code";
 import type { Engine } from "claude-code/testing";
 import { expect, mock, test } from "claude-code/testing";
 
@@ -13,6 +13,9 @@ function liveLine(id: string): string {
   return `entire stream: live: session ${id} at https://api.example.test/api/v0/repos/r1/stream/sessions/${id}/events\n`;
 }
 
+// A held child (`$.process.open`) as `entire stream attach
+// --end-on-stdin-eof` behaves: it prints pieces; its stdin's end closes the
+// session and it exits 0; SIGTERM stops it (the stream left open).
 type Child = {
   /** Writes a piece to the child's stderr. */
   push: (text: string) => void;
@@ -20,64 +23,94 @@ type Child = {
   exit: (code: number) => void;
   /** Whether the child is gone: it exited, or the plugin ended it. */
   readonly closed: boolean;
-  run: (signal: AbortSignal) => AsyncGenerator<ProcessSpawnChunk, ProcessSpawnResult>;
+  /** Whether the plugin closed its stdin ($.process.end). */
+  readonly inputEnded: boolean;
+  /** The signals the plugin sent it. */
+  readonly signals: string[];
+  /** Whether the plugin ended its token ($.process.close). */
+  readonly killed: boolean;
+  /** The plugin's calls, as the stand-ins below take them. */
+  open: () => void;
+  read: () => Promise<ChildPiece>;
+  end: () => void;
+  signal: (sig: string) => void;
+  close: () => void;
 };
 
-// A child that prints `pieces`, then waits for more until it exits or is ended.
-function child(pieces: string[] = [], exitCode?: number): Child {
+// A child that prints `pieces`, then waits for more until it exits or is
+// ended. With hangOnEnd, its stdin's end doesn't end it (a stuck close).
+function child(pieces: string[] = [], exitCode?: number, hangOnEnd = false): Child {
   const queue: string[] = [...pieces];
-  let code: number | undefined = exitCode;
-  let closed = false;
+  let result: ProcessSpawnResult | undefined = exitCode === undefined ? undefined : { code: exitCode, signal: null };
+  let reported = false;
   let wake: (() => void) | undefined;
+  const state = { closed: false, inputEnded: false, killed: false, signals: [] as string[] };
   const poke = () => {
     wake?.();
     wake = undefined;
+  };
+  const finish = (r: ProcessSpawnResult) => {
+    result ??= r;
+    poke();
   };
   return {
     push(text) {
       queue.push(text);
       poke();
     },
-    exit(c) {
-      code = c;
-      poke();
+    exit(code) {
+      finish({ code, signal: null });
     },
     get closed() {
-      return closed;
+      return state.closed;
     },
-    async *run(signal) {
-      // Ending the stream aborts the dispatch: the child is killed.
-      signal.addEventListener("abort", poke);
-      try {
-        while (true) {
-          if (signal.aborted) return { code: null, signal: "SIGTERM" };
-          const text = queue.shift();
-          if (text !== undefined) {
-            yield { stream: "stderr", text };
-            continue;
-          }
-          if (code !== undefined) return { code, signal: null };
-          await new Promise<void>((resolve) => {
-            wake = resolve;
-          });
+    get inputEnded() {
+      return state.inputEnded;
+    },
+    get signals() {
+      return state.signals;
+    },
+    get killed() {
+      return state.killed;
+    },
+    open() {},
+    async read() {
+      while (true) {
+        const text = queue.shift();
+        if (text !== undefined) return { stream: "stderr", text };
+        if (result !== undefined) {
+          if (reported) throw new Error("the child's token has ended");
+          reported = true;
+          state.closed = true;
+          return { exit: result };
         }
-      } finally {
-        closed = true;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
       }
+    },
+    end() {
+      state.inputEnded = true;
+      if (!hangOnEnd) finish({ code: 0, signal: null });
+    },
+    signal(sig) {
+      state.signals.push(sig);
+      finish({ code: null, signal: sig });
+    },
+    close() {
+      state.killed = true;
+      finish({ code: null, signal: "SIGKILL" });
     },
   };
 }
 
-// A binary that cannot be started: the stream's first pull rejects.
+// A binary that cannot be started: the open rejects.
 function unstartable(message: string): Child {
-  return {
-    push() {},
-    exit() {},
-    closed: true,
-    async *run() {
-      throw new Error(message);
-    },
+  const c = child();
+  c.open = () => {
+    throw new Error(message);
   };
+  return c;
 }
 
 type World = {
@@ -89,9 +122,12 @@ type World = {
   sessionId: string;
 };
 
-// The engine beneath the plugin: each spawn takes the next of `children`.
+// The engine beneath the plugin: each open takes the next of `children`,
+// and the calls on its token go to it. The engine mints the plugin's token,
+// so a stand-in tells the child by its argv (the latest opened with it).
 function world(on: On, children: Child[], sessionId = SID): World {
   const w: World = { statuses: [], logs: [], spawned: [], registered: [], registeredTools: [], sessionId };
+  const held = new Map<string, Child>();
   on("session.id", () => ({ value: w.sessionId }));
   on("ui.status", (_, e) => {
     w.statuses.push(e.text);
@@ -111,12 +147,31 @@ function world(on: On, children: Child[], sessionId = SID): World {
   });
   on("session.start", (_, e) => ({ cwd: e.cwd }));
   on("session.end", (_, e) => ({ sessionId: e.sessionId }));
-  on("process.spawn", async function* (_, e, next) {
+  on("process.open", (_, e) => {
     w.spawned.push(e.argv);
     const c = children.shift();
-    if (!c) throw new Error(`unexpected spawn: ${e.argv.join(" ")}`);
-    // A stand-in for a call on $ answers { value }: here, how the child ended.
-    return { value: yield* c.run(next.signal) };
+    if (!c) throw new Error(`unexpected open: ${e.argv.join(" ")}`);
+    c.open();
+    held.set(e.argv.join(" "), c);
+    return { value: { token: `child-${w.spawned.length}` as never, pid: 100 + w.spawned.length } };
+  });
+  const of = (e: { subject: { argv: readonly string[] } }): Child => {
+    const c = held.get(e.subject.argv.join(" "));
+    if (!c) throw new Error("unknown child");
+    return c;
+  };
+  on("process.read", async (_, e) => ({ value: await of(e).read() }));
+  on("process.end", (_, e) => {
+    of(e).end();
+    return { value: undefined };
+  });
+  on("process.signal", (_, e) => {
+    of(e).signal(e.signal);
+    return { value: undefined };
+  });
+  on("process.close", (_, e) => {
+    of(e).close();
+    return { value: undefined };
   });
   return w;
 }
@@ -148,15 +203,18 @@ test("registers /entire, starts streaming, reports status, and stops cleanly", a
   expect(started.text).toMatch(/conversation so far/);
   // The API's event URL is not a page for people: it is not shown.
   expect(started.text).not.toMatch(/api\/v0/);
-  expect(w.spawned).toEqual([["entire", "stream", "attach", `claude:${SID}`]]);
+  expect(w.spawned).toEqual([["entire", "stream", "attach", "--end-on-stdin-eof", `claude:${SID}`]]);
   expect(w.statuses.at(-1)).toBe("● streaming");
 
   expect((await entire($, "stream")).text).toMatch(/Already streaming/);
   expect(w.spawned.length).toBe(1);
   expect((await entire($, "stream status")).text).toMatch(/Streaming this session \(485eb122/);
 
+  // Off stops the stream and leaves it open, to resume: SIGTERM, stdin kept.
   expect((await entire($, "stream off")).text).toMatch(/Stopped streaming/);
   expect(c.closed).toBe(true);
+  expect(c.signals).toEqual(["SIGTERM"]);
+  expect(c.inputEnded).toBe(false);
   expect(w.statuses.at(-1)).toBeUndefined();
   expect((await entire($, "stream off")).text).toMatch(/not streaming/);
 });
@@ -166,7 +224,7 @@ test("uses the configured entire binary", { options: { entireBinary: " /opt/enti
   mock.clock(on);
 
   await entire($, "stream");
-  expect(w.spawned).toEqual([["/opt/entire/bin/entire", "stream", "attach", "claude:s1"]]);
+  expect(w.spawned).toEqual([["/opt/entire/bin/entire", "stream", "attach", "--end-on-stdin-eof", "claude:s1"]]);
 });
 
 test("explains a binary that cannot be started", async ($, on) => {
@@ -187,6 +245,7 @@ const EXPLAINED: [string, string, RegExp][] = [
   ["a stream plugin without attach", 'unknown command "attach" for "entire stream"\n', /entire plugin upgrade stream/],
   ["a missing stream plugin", "Usage:\n  entire [flags]\n  entire [command]\n", /entire plugin install stream/],
   ["an entire CLI without redaction-config", "start the live stream: load redaction config: your entire CLI does not support 'entire redaction-config'; upgrade entire\n", /upgrade `entire` to v0\.14\.1/],
+  ["a stream plugin without --end-on-stdin-eof", "parse stream attach flags: flag provided but not defined: -end-on-stdin-eof\n", /entire plugin upgrade stream/],
   ["a session another run streams", "entire stream: not streaming: session s1 is already being streamed by pid 42: stop that one first, or stream another session\n", /already being streamed by another run/],
 ];
 
@@ -228,7 +287,10 @@ for (const reason of ["clear", "resume"] as const) {
 
     await entire($, "stream");
     await end($, reason, "s1");
+    // The session ended: its stream is closed (stdin's end), not left open.
     expect(c.closed).toBe(true);
+    expect(c.inputEnded).toBe(true);
+    expect(c.signals).toEqual([]);
     expect(w.statuses.at(-1)).toBeUndefined();
     expect(w.logs.some((m) => m.includes("Run `/entire stream` to stream this one"))).toBe(true);
 
@@ -461,4 +523,23 @@ test("tool.run error fallback returns isError when session lookup fails", async 
   } as never);
   expect(runFallback.isError).toBe(true);
   expect(runFallback.result).toMatch(/Could not run entire stream tool:/);
+});
+
+test("closes the session when Claude Code exits, and ends a child that doesn't stop", async ($, on) => {
+  const c = child([liveLine("s1")], undefined, true);
+  const w = world(on, [c], "s1");
+  const clock = mock.clock(on);
+
+  await entire($, "stream");
+  const ending = $.session.end({ reason: "prompt_input_exit", sessionId: "s1" } as never);
+  await clock.settle();
+  expect(c.inputEnded).toBe(true);
+  expect(c.killed).toBe(false);
+  // It should close within the settle and the final flush; past the wait,
+  // the plugin ends it rather than leave it running.
+  await clock.advance(20_000);
+  await ending;
+  expect(c.killed).toBe(true);
+  expect(c.closed).toBe(true);
+  expect(w.statuses.at(-1)).toBeUndefined();
 });

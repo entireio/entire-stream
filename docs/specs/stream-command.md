@@ -105,7 +105,11 @@ variable.
    second Ctrl-C past 2 s, a SIGTERM or a SIGHUP stops at once and leaves
    the stream open, and the next `attach` (or an `entire stream claude --
    --resume <id>`) resumes it. There is no end signal for a session someone
-   else started: a session that ends while attached stays open until then.
+   else started: a session that ends while attached stays open until then,
+   unless its host gave one: with `--end-on-stdin-eof` (the agent plugins,
+   which hold attach's stdin), stdin's end closes the stream as that first
+   Ctrl-C does. The plugins close it when the session ends; the system does
+   when the agent exits or dies. Not with `--detach`.
 
 ### `entire stream list`
 
@@ -186,10 +190,12 @@ entries an earlier development build (of it, or of the ACP prototype's
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session id that isn't followed; the first session's stream
   goes quiet. `list` shows the new id at the top, to `attach` it.
-- An attached session gets `session.close` only from a Ctrl-C (no end signal
-  when the agent quits). Stopped otherwise, it stays open until the next run
-  or the server's retention; after 1 h of silence it drops out of the
-  server's session list, still reachable by id (follow-up 118).
+- An attached session gets `session.close` only from a Ctrl-C, or, run by
+  an agent plugin with `--end-on-stdin-eof`, from its stdin's end (the
+  session or the agent ended). Stopped otherwise (in another terminal, or
+  `--detach` from an agent's shell), it stays open until the next run or
+  the server's retention; after 1 h of silence it drops out of the server's
+  session list, still reachable by id (follow-up 118).
 - The `--resume` picker and `--fork-session` without an id are refused.
 
 ## Plan
@@ -237,7 +243,8 @@ Done when:
 - [x] `attach claude:<id>` streams history then live, refuses a bare id, a
       subagent id, another checkout's session, and an unknown id; Ctrl-C
       closes the stream, a SIGTERM leaves it open and a second `attach`
-      resumes it.
+      resumes it; with `--end-on-stdin-eof`, stdin's end closes it, and a
+      host gone (stdout closed) doesn't stop it first.
 - [x] `list` prints `claude:<id>` references that `attach` accepts.
 - [x] `entire stream claude` and `attach` write nothing to `.claude/`.
 

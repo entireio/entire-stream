@@ -4,7 +4,9 @@ package stream
 
 import (
 	"bytes"
+	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -197,6 +199,99 @@ func TestAttachCodexCtrlCMidTurnClosesAtOnce(t *testing.T) {
 		t.Fatalf("stderr = %q, want attach's own command to stream it again", errout)
 	}
 	if stored := e.in.Stored(id); len(stored) == 0 || stored[len(stored)-1] != streamtest.KindClose {
+		t.Fatalf("stored kinds = %v, want the session closed", stored)
+	}
+}
+
+// With --end-on-stdin-eof, the host closing attach's stdin (its session
+// ended) closes the session on the server, and attach returns.
+func TestAttachEndOnStdinEOFClosesTheSession(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	stdin, host := io.Pipe()
+	var out, errout streamtest.SyncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(t.Context(), []string{attachCmd, endOnEOFFlag, "claude:" + id}, stdin, &out, &errout)
+	}()
+	streamtest.WaitFor(t, "history delivered", func() bool { return len(e.in.Events(id)) >= 1 })
+	if stored := e.in.Stored(id); stored[len(stored)-1] == streamtest.KindClose {
+		t.Fatalf("stored kinds = %v before EOF, want open", stored)
+	}
+	_ = host.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("attach: %v (stderr=%q)", err, errout.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("attach did not return after stdin closed")
+	}
+	if stored := e.in.Stored(id); stored[len(stored)-1] != streamtest.KindClose {
+		t.Fatalf("stored kinds = %v, want the session closed", stored)
+	}
+}
+
+func TestAttachEndOnStdinEOFRefusesDetach(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	err := Run(t.Context(), []string{attachCmd, "--detach", endOnEOFFlag, "claude:11111111-1111-4111-8111-111111111111"}, strings.NewReader(""), io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), endOnEOFFlag) {
+		t.Fatalf("err = %v, want --detach with --end-on-stdin-eof refused", err)
+	}
+}
+
+// TestAttachHostGoneHelper is re-executed by TestAttachHostGoneClosesTheSession
+// as the attach worker a plugin host starts: its stdin and stdout are the
+// host's pipes.
+func TestAttachHostGoneHelper(t *testing.T) {
+	if os.Getenv("ENTIRE_TEST_ATTACH_HOST") != "1" {
+		return
+	}
+	i := slices.Index(os.Args, "--")
+	if err := Run(t.Context(), os.Args[i+1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		os.Exit(3)
+	}
+}
+
+// A host that dies (SIGKILL, a crash) closes both its ends: the worker's
+// stdin reaches EOF and its stdout has no reader. The worker still closes
+// the session (a write to the dead stdout doesn't kill it) and exits, so
+// it never outlives the host holding the session's lock.
+func TestAttachHostGoneClosesTheSession(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "dededede-dede-4ede-8ede-dededededede"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAttachHostGoneHelper$", "--", attachCmd, endOnEOFFlag, "claude:"+id)
+	cmd.Env = append(os.Environ(), "ENTIRE_TEST_ATTACH_HOST=1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "history delivered", func() bool { return len(e.in.Events(id)) >= 1 })
+	_ = stdout.Close() // the host is gone: no reader
+	_ = stdin.Close()
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatalf("worker: %v, want a clean exit", err)
+		}
+	case <-time.After(30 * time.Second):
+		_ = cmd.Process.Kill() //nolint:errcheck // failing anyway
+		t.Fatal("worker outlived its host")
+	}
+	if stored := e.in.Stored(id); stored[len(stored)-1] != streamtest.KindClose {
 		t.Fatalf("stored kinds = %v, want the session closed", stored)
 	}
 }

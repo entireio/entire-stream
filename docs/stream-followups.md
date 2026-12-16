@@ -13,34 +13,21 @@ stream attach` returned in `entire-stream/100` (see 118 and 119 below).
 
 Content the stream must not send, or a stream that silently sends nothing.
 
-- **118. Attached sessions do not close when their agent's session ends (`entire stream attach`).** _(Command shape)_
-   What: close an attached stream once the agent session is gone, instead
-   of leaving it open on the server. Why: a Ctrl-C now closes it (as after a
-   launched agent quits), but nothing else does: `agentrun.Attach` doesn't
-   own the agent process, so it never learns the session ended, and a
-   `SIGTERM` (the plugins' stop on session end as on `/entire stream off`)
-   stops without `session.close`. The session then counts as live on the
-   server for an hour (`livesession.IdleAfter`: the live list, the overlap
-   check). A `--detach` worker also keeps holding the session lock until
-   stopped (`kill <pid>` / `taskkill /PID <pid>`). Where: plugin hosts, with
-   170's stdin pipe read as "the session ended" (EOF closes, `SIGTERM` still
-   leaves it open): `internal/stream/agentrun` (`Attach`, `DetachAttach`),
-   `plugins/claude-code` (`$.process.open` and `$.process.end` on
-   `session.end`), `plugins/opencode`, the Pi extension. Attach outside a
-   plugin (in another terminal, or `--detach` from an agent's shell) has no
-   such signal; an idle timeout would close a session that only paused.
-
-- **170. Tie `entire stream attach` lifetime to parent stdin EOF for plugin hosts.** _(Command shape)_
-   What: add an opt-in flag (e.g. `--exit-on-stdin-eof`) to `entire stream attach`
-   so plugin hosts (Pi, OpenCode) can pass stdin as a pipe and guarantee the
-   `attach` worker exits immediately if the host crashes or is killed with
-   `SIGKILL`. Why: plugin extensions spawn `entire stream attach` in a detached
-   process group on POSIX so `/entire stream off` can terminate both the `entire`
-   dispatcher and `entire-stream` worker together; `SIGTERM`/`SIGHUP`/`SIGINT`
-   handlers cover normal kills and terminal closes, but `SIGKILL` or a hard host
-   crash cannot be caught and would leave the worker holding the session lock.
-   Where: `internal/stream/attach.go`, `internal/stream/agentrun/attach.go`,
-   `internal/agentguide/pi-extension.ts`, and `plugins/opencode/entire-stream.ts`.
+- **118. Attached sessions do not close when their agent's session ends (`entire stream attach` outside a plugin).** _(Command shape)_
+   What: close an attached stream once the agent session is gone, when
+   attach runs outside an agent plugin. Why: a Ctrl-C closes it, and the
+   plugins' `--end-on-stdin-eof` closes it when the session ends or the
+   agent exits or dies, but attach in another terminal, or `--detach` from
+   an agent's shell (asked in chat), has no such signal: `agentrun.Attach`
+   doesn't own the agent process, and `kill <pid>` (`SIGTERM`) stops
+   without `session.close` (`kill -INT <pid>` closes). The session then
+   counts as live on the server for an hour (`livesession.IdleAfter`: the
+   live list, the overlap check), and a `--detach` worker keeps holding the
+   session lock until stopped. Where: `internal/stream/agentrun`
+   (`DetachAttach`, `Attach`): watching the agent's process (its pid from
+   the agent's environment, where it is the shell's parent) or the
+   transcript's end markers where an agent writes them; an idle timeout
+   would close a session that only paused.
 
 - **119. Contract tests for agent session-ID environment variables.** _(Agent contracts)_
    What: verify in the nightly agent contract tests that real Codex,

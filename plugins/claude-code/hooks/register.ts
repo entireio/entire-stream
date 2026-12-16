@@ -14,23 +14,25 @@
 //   - Streaming is per session and only starts when the user runs /entire stream
 //     or confirms the stream tool prompt: it sends the whole conversation so far,
 //     then follows it live.
-//   - $.process.spawn ties the child to this module: /entire stream off,
-//     session end, a module reload or exit stops it.
+//   - The child is `entire stream attach --end-on-stdin-eof`, held open
+//     ($.process.open), so its stdin is this module's: /entire stream off
+//     sends SIGTERM (the stream stops, left open to resume); the session's
+//     end closes its stdin (the stream is closed); Claude Code exiting or
+//     dying closes it too. A module reload or exit ends the child.
 //   - /clear and /resume end the session the person opted in for, so both
 //     stop streaming; the next session streams only after /entire stream.
 //   - State is kept per session id, so a module instance that serves more
 //     than one session never mixes their streams.
 
-import type {
-  EngineInterface,
-  HookStream,
-  ProcessSpawnChunk,
-  ProcessSpawnResult,
-  Register,
-} from "claude-code";
+import type { Child, EngineInterface, Register } from "claude-code";
 
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const START_TIMEOUT_MS = 10_000;
+// How long a stopped child may take to exit: off's SIGTERM is quick; a
+// session's close waits for the transcript to settle and the final flush
+// (at most 5 s each).
+const STOP_WAIT_MS = 5_000;
+const END_WAIT_MS = 15_000;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 // The line `entire stream` prints once a session's stream has started.
 const LIVE_RE = /(^|\n)entire stream: live: /;
@@ -41,7 +43,10 @@ const STATUS_STARTING = "● streaming (starting)";
 type Outcome = { live: true } | { live: false; code?: number | null; error?: string };
 
 type Stream = {
-  proc: HookStream<ProcessSpawnChunk, ProcessSpawnResult>;
+  /** The held child's token once it opened; undefined if it couldn't. */
+  opened: Promise<Child | undefined>;
+  /** Settles once the child is gone. */
+  exited: Promise<void>;
   live: boolean;
   stopped: boolean;
   /** What the child printed before it went live, for explaining a failure. */
@@ -76,7 +81,7 @@ function formatStartError(output: string, outcome: Outcome, bin: string): string
   if (msg.includes("no such Claude session")) {
     return "Waiting for the first message in this session: send a message first, then run `/entire stream` again.";
   }
-  if (msg.includes('unknown command "attach"')) {
+  if (msg.includes('unknown command "attach"') || msg.includes("not defined: -end-on-stdin-eof")) {
     return "Your Entire stream plugin is too old for `/entire stream`: run `entire plugin upgrade stream`.";
   }
   if (/^Usage:\s*\n\s*entire \[flags\]/.test(msg)) {
@@ -99,10 +104,16 @@ function formatStartError(output: string, outcome: Outcome, bin: string): string
 // The engine follows $ only into top-level functions, so the per-module
 // state (the binary and the sessions) is passed in as ctx.
 function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
-  const proc = $.process.spawn({ argv: [ctx.bin, "stream", "attach", `claude:${id}`] });
   let settle!: (outcome: Outcome) => void;
+  let opened!: (token: Child | undefined) => void;
+  let exited!: () => void;
   const entry: Stream = {
-    proc,
+    opened: new Promise<Child | undefined>((resolve) => {
+      opened = resolve;
+    }),
+    exited: new Promise<void>((resolve) => {
+      exited = resolve;
+    }),
     live: false,
     stopped: false,
     output: "",
@@ -117,14 +128,18 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
   void (async () => {
     let outcome: Outcome = { live: false };
     try {
+      const { token } = await $.process.open({
+        argv: [ctx.bin, "stream", "attach", "--end-on-stdin-eof", `claude:${id}`],
+      });
+      opened(token);
       while (true) {
-        const step = await proc.next();
-        if (step.done) {
-          outcome = { live: false, code: step.value?.code };
+        const piece = await $.process.read({ token });
+        if ("exit" in piece) {
+          outcome = { live: false, code: piece.exit.code };
           break;
         }
-        if (!entry.live) {
-          entry.output = appendBounded(entry.output, step.value.text);
+        if (!entry.live && "text" in piece) {
+          entry.output = appendBounded(entry.output, piece.text);
           if (LIVE_RE.test(entry.output)) {
             entry.live = true;
             if (ctx.sessions.get(id) === entry) $.ui.status(STATUS_STREAMING);
@@ -135,6 +150,8 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
     } catch (err) {
       outcome = { live: false, error: err instanceof Error ? err.message : String(err) };
     } finally {
+      opened(undefined);
+      exited();
       if (ctx.sessions.get(id) === entry) {
         ctx.sessions.delete(id);
         $.ui.status(undefined);
@@ -149,15 +166,41 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
   return entry;
 }
 
-async function stopStream(ctx: Ctx, id: string): Promise<boolean> {
+// stopStream stops session id's stream. "off" (/entire stream off, the
+// tool's stop) sends SIGTERM: the stream stops and stays open, to resume.
+// "end" (the session ended) closes the child's stdin: it closes the stream
+// and exits. A child still there after the wait is ended.
+async function stopStream($: EngineInterface, ctx: Ctx, id: string, how: "off" | "end"): Promise<boolean> {
   const entry = ctx.sessions.get(id);
   if (!entry) return false;
   ctx.sessions.delete(id);
   entry.stopped = true;
+  const token = await entry.opened;
+  if (!token) return true;
   try {
-    await entry.proc.return(undefined as never);
+    if (how === "end") {
+      await $.process.end({ token });
+    } else {
+      await $.process.signal({ token, signal: "SIGTERM" });
+    }
   } catch {
     // The child may have exited already.
+  }
+  const timer = new AbortController();
+  const gone = await Promise.race([
+    entry.exited.then(() => true),
+    $.clock.sleep(how === "end" ? END_WAIT_MS : STOP_WAIT_MS, { signal: timer.signal }).then(
+      () => false,
+      () => false,
+    ),
+  ]);
+  timer.abort();
+  if (!gone) {
+    try {
+      await $.process.close({ token });
+    } catch {
+      // Gone meanwhile.
+    }
   }
   return true;
 }
@@ -255,7 +298,7 @@ export const register: Register = (on, options) => {
     }
 
     if (arg === "stream off" || arg === "off") {
-      if (!(await stopStream(ctx, id))) {
+      if (!(await stopStream($, ctx, id, "off"))) {
         return { text: "This session is not streaming." };
       }
       $.ui.status(undefined);
@@ -322,7 +365,7 @@ export const register: Register = (on, options) => {
       return { result: "Could not determine a valid Claude session ID.", isError: true as const };
     }
     if (action === "stop") {
-      if (!(await stopStream(ctx, id))) {
+      if (!(await stopStream($, ctx, id, "off"))) {
         return { result: "This session is not streaming." };
       }
       $.ui.status(undefined);
@@ -348,7 +391,7 @@ export const register: Register = (on, options) => {
   }));
 
   on("session.end", async ($, e, next) => {
-    if (await stopStream(ctx, e.sessionId)) {
+    if (await stopStream($, ctx, e.sessionId, "end")) {
       $.ui.status(undefined);
       if (e.reason === "clear" || e.reason === "resume") {
         $.ui.log("Entire: stopped streaming the previous session. Run `/entire stream` to stream this one.");

@@ -20,7 +20,7 @@ import (
 
 const (
 	attachCmd   = "attach"
-	attachUsage = "entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]"
+	attachUsage = "entire stream attach [--detach | --end-on-stdin-eof] [--context NAME] [<agent>:<session-id>]"
 )
 
 // attachAbout describes `entire stream attach` in its -h.
@@ -44,6 +44,11 @@ agent process, it does not close the session's stream when the agent exits:
 press Ctrl-C to close it (the agent keeps running). A second Ctrl-C, a
 SIGTERM or the printed stop command stops at once and leaves the stream
 open; attaching again resumes from the last acked event.
+
+With --end-on-stdin-eof (for agent plugins that start attach), the end of
+standard input closes the session's stream as Ctrl-C does: the plugin
+closes it when the agent's session ends, and the system does when the
+agent dies, so attach never outlives it. Not with --detach.
 
 Examples:
   entire stream attach claude:<session-id>
@@ -85,18 +90,25 @@ func attachFromEnv() (agent, id string, err error) {
 
 // runAttach is `entire stream attach`: follows an existing session in this
 // checkout without launching or controlling its agent.
-func runAttach(ctx context.Context, args []string, out, errout io.Writer) error {
+func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
 	var o agentrun.Options
-	var detach bool
+	var detach, endOnEOF bool
 	flags := agentrun.NewFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.Define(flags)
 	flags.BoolVar(&detach, "detach", false, "run in the background, print the live link, and return")
+	flags.BoolVar(&endOnEOF, "end-on-stdin-eof", false, "close the session's stream when standard input ends (for agent plugins)")
 	pos, err := parseInterleaved(flags, args)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("parse stream attach flags: %w", err)
+	}
+	if detach && endOnEOF {
+		return errors.New("--end-on-stdin-eof is for a plugin holding attach's stdin; --detach leaves none: use one")
+	}
+	if endOnEOF {
+		o.EndOn = in
 	}
 	var agentName, id string
 	switch len(pos) {

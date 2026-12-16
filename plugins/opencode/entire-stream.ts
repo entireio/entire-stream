@@ -10,12 +10,20 @@
 //
 // Uses node:child_process so hooks work under both Bun (OpenCode CLI/TUI) and
 // Node (OpenCode Desktop) with no shell interpolation.
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+//
+// The attach runs with --end-on-stdin-eof and its stdin held by this plugin:
+// /entire stream off sends SIGTERM (the stream stops and stays open, to
+// resume); the session's deletion, OpenCode's exit or its death close that
+// stdin, and attach closes the session's stream.
+import { spawn, type ChildProcess } from "node:child_process";
 
 const START_TIMEOUT_MS = 10_000;
 // Longer than the Entire CLI's 5 s pluginCancelGrace so the dispatcher can
 // forward SIGTERM and let entire-stream flush before we escalate to SIGKILL.
 const STOP_WAIT_MS = 7_000;
+// How long a closing attach may take: the transcript's settle and the final
+// flush (at most 5 s each), then the close.
+const END_WAIT_MS = 15_000;
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 const IS_WIN = process.platform === "win32";
@@ -78,7 +86,7 @@ function formatAttachError(output: string, code: number | null): string {
 	if (/unknown command "stream"|plugin.*not installed/i.test(msg) || /^Usage:\s*\n\s*entire \[flags\]/.test(msg)) {
 		return "The entire-stream plugin is not installed. Run `entire plugin install stream` and try again.";
 	}
-	if (/unexpected argument "attach"|unknown command "attach"/i.test(msg)) {
+	if (/unexpected argument "attach"|unknown command "attach"|not defined: -end-on-stdin-eof/i.test(msg)) {
 		return "Your entire-stream plugin is too old for /entire stream. Run `entire plugin upgrade stream` and try again.";
 	}
 	if (/does not support 'entire redaction-config'/i.test(msg)) {
@@ -90,7 +98,7 @@ function formatAttachError(output: string, code: number | null): string {
 // signalTree delivers sig to the `entire` dispatcher and its `entire-stream`
 // child process together: on POSIX via the detached process group (-pid), and
 // on Windows via taskkill /T so the plugin worker is not orphaned.
-function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL", sync = false): void {
+function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL"): void {
 	const pid = child.pid;
 	if (!pid) return;
 	if (IS_WIN) {
@@ -98,11 +106,7 @@ function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL", sync = fals
 		// non-forced taskkill close message, so terminate the tree directly.
 		const args = ["/F", "/T", "/PID", String(pid)];
 		try {
-			if (sync) {
-				spawnSync("taskkill", args, { stdio: "ignore", windowsHide: true });
-			} else {
-				spawn("taskkill", args, { stdio: "ignore", windowsHide: true }).unref();
-			}
+			spawn("taskkill", args, { stdio: "ignore", windowsHide: true }).unref();
 		} catch {
 			// Best effort: process may have already exited.
 		}
@@ -122,6 +126,7 @@ function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL", sync = fals
 type PluginOptions = {
 	startTimeoutMs?: number;
 	stopWaitMs?: number;
+	endWaitMs?: number;
 };
 
 const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: PluginOptions) => {
@@ -133,6 +138,8 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		typeof options?.stopWaitMs === "number" && options.stopWaitMs > 0
 			? options.stopWaitMs
 			: STOP_WAIT_MS;
+	const endWaitMs =
+		typeof options?.endWaitMs === "number" && options.endWaitMs > 0 ? options.endWaitMs : END_WAIT_MS;
 	const streams = new Map<string, StreamState>();
 	const stopping = new Map<string, Promise<void>>();
 	const generations = new Map<string, number>();
@@ -152,7 +159,11 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		}
 	};
 
-	const stopSession = (sessionId: string): Promise<boolean> => {
+	// stopSession stops a session's attach. "off" sends SIGTERM: the stream
+	// stops and stays open, to resume. "end" (the session or OpenCode is
+	// going) closes its stdin: attach closes the stream and exits. One still
+	// there after the wait is killed.
+	const stopSession = (sessionId: string, how: "off" | "end" = "off"): Promise<boolean> => {
 		bumpGeneration(sessionId);
 		const cur = streams.get(sessionId);
 		if (!cur) return Promise.resolve(false);
@@ -171,11 +182,15 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 						const t = setTimeout(() => {
 							signalTree(cur.child, "SIGKILL");
 							killTimer = setTimeout(done, 1000);
-						}, stopWaitMs);
+						}, how === "end" ? endWaitMs : stopWaitMs);
 						cur.child.once("close", done);
 						cur.child.once("error", done);
 					});
-		signalTree(cur.child, "SIGTERM");
+		if (how === "end") {
+			cur.child.stdin?.end();
+		} else {
+			signalTree(cur.child, "SIGTERM");
+		}
 		const wait = exited.finally(() => {
 			if (stopping.get(sessionId) === wait) stopping.delete(sessionId);
 		});
@@ -187,14 +202,16 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		for (const sid of generations.keys()) {
 			bumpGeneration(sid);
 		}
-		await Promise.all([...streams.keys()].map((sid) => stopSession(sid)));
+		await Promise.all([...streams.keys()].map((sid) => stopSession(sid, "end")));
 	};
 
+	// OpenCode is exiting: each attach's stdin closes (as it would at its
+	// death), and attach closes its session's stream and exits on its own.
 	const onProcessExit = () => {
 		disposed = true;
 		for (const cur of streams.values()) {
 			cur.stopped = true;
-			signalTree(cur.child, "SIGTERM", true);
+			cur.child.stdin?.destroy();
 		}
 		streams.clear();
 	};
@@ -254,13 +271,15 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 			};
 		}
 
-		const child = spawn("entire", ["stream", "attach", `opencode:${sessionId}`], {
+		const child = spawn("entire", ["stream", "attach", "--end-on-stdin-eof", `opencode:${sessionId}`], {
 			cwd: directory,
 			shell: false,
 			detached: !IS_WIN,
 			windowsHide: true,
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: ["pipe", "pipe", "pipe"],
 		});
+		// Nothing is written to it; closing it after the child is gone is fine.
+		child.stdin?.on("error", () => {});
 		const state: StreamState = { child, sessionId, live: false, link: null, stopped: false, failed: false };
 		streams.set(sessionId, state);
 
@@ -412,7 +431,7 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		event: async ({ event }: { event: { type?: string; properties?: { info?: { id?: string }; sessionID?: string } } }) => {
 			if (event?.type === "session.deleted") {
 				const sid = event.properties?.info?.id || event.properties?.sessionID;
-				if (sid) await stopSession(sid);
+				if (sid) await stopSession(sid, "end");
 			} else if (event?.type === "server.instance.disposed") {
 				await stopAll();
 			}

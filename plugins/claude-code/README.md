@@ -43,8 +43,10 @@ The plugin also registers a passive, watch-only `stream` tool (`mcp__entire-stre
 ### Lifecycle
 
 - Streaming is opt-in per session and passive (nothing prompts or controls Claude).
-- The plugin spawns `entire stream attach claude:<session-id>` via `$.process.spawn`, so Claude Code owns the child process and stops it on `/entire stream off`, session end, module reload, or exit.
-- `/clear` and `/resume` stop streaming: each ends the session you opted in for. Run `/entire stream` again to stream the new one.
+- The plugin runs `entire stream attach --end-on-stdin-eof claude:<session-id>` held open (`$.process.open`), so Claude Code owns the child process and its stdin.
+- `/entire stream off` (or the tool's `stop`) sends it `SIGTERM`: the stream stops and stays open, and `/entire stream` picks it up from the last acknowledged event.
+- The session's end closes the child's stdin, and attach closes the session's stream (`session.close`) and exits; it is ended if it is still there after 15 s. `/clear` and `/resume` end the session you opted in for: run `/entire stream` again to stream the new one. Claude Code quitting, crashing or being killed closes the stdin too, so the stream is closed, not left open.
+- This needs an `entire-stream` newer than v0.3.0 (for `--end-on-stdin-eof`); with an older one, `/entire stream` says to run `entire plugin upgrade stream`.
 
 ## Validation & Tests
 

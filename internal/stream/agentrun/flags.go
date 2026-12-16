@@ -32,7 +32,13 @@ func defaults(flags *flag.FlagSet) string {
 }
 
 // Options are the flags of the commands that stream (the agent commands).
-type Options struct{ Context string }
+type Options struct {
+	Context string
+	// EndOn, set by `entire stream attach --end-on-stdin-eof` (not a flag of
+	// Define), is the plugin host's pipe: its EOF (the host's session ended,
+	// or the host died) closes the attached session (Attach).
+	EndOn io.Reader
+}
 
 func (o *Options) Define(flags *flag.FlagSet) {
 	flags.StringVar(&o.Context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")

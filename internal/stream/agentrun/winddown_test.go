@@ -39,7 +39,7 @@ func attached(t *testing.T, gap time.Duration, sigs ...os.Signal) (ended, cancel
 	}()
 	done := make(chan error, 1)
 	go func() {
-		done <- windDown(signals, observed, time.Time{}, func() { close(end) }, cancel, NewStatus(io.Discard, "Agent", "agent", ""), nil)
+		done <- windDown(signals, nil, observed, time.Time{}, func() { close(end) }, cancel, NewStatus(io.Discard, "Agent", "agent", ""), nil)
 	}()
 	for i, sig := range sigs {
 		if i > 0 {
@@ -102,7 +102,47 @@ func TestWindDownReturnsTheFollowError(t *testing.T) {
 	observed := make(chan error, 1)
 	want := errors.New("watch failed")
 	observed <- want
-	if err := windDown(make(chan os.Signal), observed, time.Time{}, func() {}, func() {}, NewStatus(io.Discard, "Agent", "agent", ""), nil); !errors.Is(err, want) {
+	if err := windDown(make(chan os.Signal), nil, observed, time.Time{}, func() {}, func() {}, NewStatus(io.Discard, "Agent", "agent", ""), nil); !errors.Is(err, want) {
 		t.Fatalf("err = %v, want %v", err, want)
+	}
+}
+
+// The host closing attach's stdin (--end-on-stdin-eof: its session ended,
+// or it died) closes the session as a first Ctrl-C does; a SIGTERM after
+// it still stops at once.
+func TestWindDownEndedClosesTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		then          os.Signal
+		wantCancelled bool
+	}{{"alone", nil, false}, {"then SIGTERM", syscall.SIGTERM, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			end, ended := make(chan struct{}), make(chan struct{})
+			signals := make(chan os.Signal, 1)
+			observed := make(chan error, 1)
+			cancelled := make(chan bool, 1)
+			go func() {
+				<-end
+				if tc.then != nil {
+					signals <- tc.then
+				}
+				select {
+				case <-ctx.Done():
+					cancelled <- true
+				case <-time.After(time.Second):
+					cancelled <- false
+				}
+				observed <- nil
+			}()
+			close(ended)
+			if err := windDown(signals, ended, observed, time.Time{}, func() { close(end) }, cancel, NewStatus(io.Discard, "Agent", "agent", ""), nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := <-cancelled; got != tc.wantCancelled {
+				t.Fatalf("cancelled = %v, want %v", got, tc.wantCancelled)
+			}
+		})
 	}
 }

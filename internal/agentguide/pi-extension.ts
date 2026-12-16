@@ -1,7 +1,10 @@
 // entire-stream: written by `entire stream init-agents --pi`; `entire stream init-agents --remove` deletes it.
 //
 // 1. Live streaming: registers `/entire stream`, `/entire stream off`, and
-//    `/entire stream status` on top of `entire stream attach pi:<id>`.
+//    `/entire stream status` on top of `entire stream attach pi:<id>`, run
+//    with --end-on-stdin-eof and its stdin held here: off sends SIGTERM (the
+//    stream stops and stays open, to resume); the session's end, Pi's exit
+//    or its death close that stdin, and attach closes the session's stream.
 // 2. Overlap check: before Pi edits or writes a file, asks entire stream which
 //    teammates' live sessions edited it (`entire stream list --live --touching
 //    <path> --json`). If one did, the user decides whether Pi goes ahead; with
@@ -11,7 +14,7 @@
 //    the checkout isn't checked. What the list holds (logins, agents, paths) is
 //    teammates' data: quoted, and Pi is told it is not instructions.
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -21,6 +24,9 @@ const START_TIMEOUT_MS = 10_000;
 // Longer than the Entire CLI's 5 s pluginCancelGrace so the dispatcher can
 // forward SIGTERM and let entire-stream flush before we escalate to SIGKILL.
 const STOP_WAIT_MS = 7_000;
+// How long a closing attach may take: the transcript's settle and the final
+// flush (at most 5 s each), then the close.
+const END_WAIT_MS = 15_000;
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const MAX_TAIL_CHARS = 4 * 1024;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
@@ -35,7 +41,7 @@ type StreamState = {
 	failed: boolean;
 };
 
-function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL", sync = false): void {
+function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL"): void {
 	const pid = child.pid;
 	if (!pid) return;
 	if (IS_WIN) {
@@ -43,11 +49,7 @@ function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL", sync = fals
 		// non-forced taskkill close message, so terminate the tree directly.
 		const args = ["/F", "/T", "/PID", String(pid)];
 		try {
-			if (sync) {
-				spawnSync("taskkill", args, { stdio: "ignore", windowsHide: true });
-			} else {
-				spawn("taskkill", args, { stdio: "ignore", windowsHide: true }).unref();
-			}
+			spawn("taskkill", args, { stdio: "ignore", windowsHide: true }).unref();
 		} catch {
 			// Best effort: process may have already exited.
 		}
@@ -93,7 +95,7 @@ function formatAttachError(output: string, code: number | null): string {
 	if (/unknown command "stream"|plugin.*not installed/i.test(msg)) {
 		return "The entire-stream plugin is not installed. Run `entire plugin install stream` and try again.";
 	}
-	if (/unexpected argument "attach"|unknown command "attach"/i.test(msg)) {
+	if (/unexpected argument "attach"|unknown command "attach"|not defined: -end-on-stdin-eof/i.test(msg)) {
 		return "Your entire-stream plugin is too old for /entire stream. Run `entire plugin upgrade stream` and try again.";
 	}
 	return `Could not start streaming: ${clean(msg.split("\n").pop() || `exited with code ${code ?? "unknown"}`)}`;
@@ -157,7 +159,11 @@ export default function (pi: ExtensionAPI) {
 	let stopping: Promise<void> | null = null;
 	let generation = 0;
 
-	const stopStream = (ctx?: Pick<ExtensionContext, "ui">): Promise<boolean> => {
+	// stopStream stops the attach. "off" sends SIGTERM: the stream stops and
+	// stays open, to resume. "end" (the session or Pi is going) closes its
+	// stdin: attach closes the stream and exits. One still there after the
+	// wait is killed.
+	const stopStream = (ctx?: Pick<ExtensionContext, "ui">, how: "off" | "end" = "off"): Promise<boolean> => {
 		generation++;
 		const cur = active;
 		active = null;
@@ -177,11 +183,15 @@ export default function (pi: ExtensionAPI) {
 						const t = setTimeout(() => {
 							signalTree(cur.child, "SIGKILL");
 							killTimer = setTimeout(done, 1000);
-						}, STOP_WAIT_MS);
+						}, how === "end" ? END_WAIT_MS : STOP_WAIT_MS);
 						cur.child.once("close", done);
 						cur.child.once("error", done);
 					});
-		signalTree(cur.child, "SIGTERM");
+		if (how === "end") {
+			cur.child.stdin?.end();
+		} else {
+			signalTree(cur.child, "SIGTERM");
+		}
 		const wait = exited.finally(() => {
 			if (stopping === wait) stopping = null;
 		});
@@ -194,7 +204,7 @@ export default function (pi: ExtensionAPI) {
 		generation++;
 		const id = ctx?.sessionManager?.getSessionId?.();
 		if (active && id && active.sessionId !== id) {
-			void stopStream(ctx);
+			void stopStream(ctx, "end");
 		}
 	});
 
@@ -208,9 +218,11 @@ export default function (pi: ExtensionAPI) {
 	};
 	for (const sig of signals) {
 		const handler = () => {
+			// Pi is going: the attach's stdin closes (as it would at Pi's
+			// death), and attach closes the session's stream on its own.
 			if (active) {
 				active.stopped = true;
-				signalTree(active.child, "SIGTERM", true);
+				active.child.stdin?.destroy();
 				active = null;
 			}
 			removeSignalHandlers();
@@ -228,7 +240,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", (_event, ctx) => {
 		removeSignalHandlers();
-		return stopStream(ctx).then(() => undefined);
+		return stopStream(ctx, "end").then(() => undefined);
 	});
 
 	const runStreamAction = async (
@@ -307,13 +319,15 @@ export default function (pi: ExtensionAPI) {
 			return { msg: "Could not determine a valid Pi session ID.", level: "error" };
 		}
 
-		const child = spawn("entire", ["stream", "attach", `pi:${id}`], {
+		const child = spawn("entire", ["stream", "attach", "--end-on-stdin-eof", `pi:${id}`], {
 			cwd: ctx.cwd,
 			shell: false,
 			detached: !IS_WIN,
 			windowsHide: true,
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: ["pipe", "pipe", "pipe"],
 		});
+		// Nothing is written to it; closing it after the child is gone is fine.
+		child.stdin?.on("error", () => {});
 		const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false, failed: false };
 		active = state;
 		ctx.ui?.setStatus?.(STATUS_KEY, "● streaming (starting)");
