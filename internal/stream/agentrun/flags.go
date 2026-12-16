@@ -32,8 +32,18 @@ func defaults(flags *flag.FlagSet) string {
 }
 
 // Options are the flags of the commands that stream (the agent commands).
-type Options struct{ Context string }
+type Options struct {
+	Context string
+	// Share makes each root session streamed public once the server has
+	// it: its public link is printed (DefineShare).
+	Share bool
+}
 
 func (o *Options) Define(flags *flag.FlagSet) {
 	flags.StringVar(&o.Context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")
+}
+
+// DefineShare defines --share, for the commands that stream.
+func (o *Options) DefineShare(flags *flag.FlagSet) {
+	flags.BoolVar(&o.Share, "share", false, "share the session publicly once it streams: print a link anyone can watch it at, signed out (redaction is the only filter); subagents are not shared on their own")
 }

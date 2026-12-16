@@ -102,6 +102,9 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		agentrun.Command(attachCmd, "Stream an already-running session in this checkout", func(ctx context.Context, args []string) error {
 			return runAttach(ctx, args, out, errout)
 		}),
+		agentrun.Command(shareCmd, "Share a streamed session publicly (--off: revoke its link)", func(ctx context.Context, args []string) error {
+			return runShare(ctx, args, out, errout)
+		}),
 		agentrun.Command("list", "List this checkout's sessions", func(ctx context.Context, args []string) error {
 			return runList(ctx, args, out, errout)
 		}),

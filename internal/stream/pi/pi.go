@@ -34,7 +34,7 @@ func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	})
 }
 
-const piUsage = "entire stream pi [--context NAME] [-- pi-args...]"
+const piUsage = "entire stream pi [--share] [--context NAME] [-- pi-args...]"
 
 // piAbout describes `entire stream pi` in its -h.
 const piAbout = `Runs Pi in this terminal and streams the session to Entire while it runs.
@@ -91,7 +91,8 @@ type piOptions struct {
 // piFlags defines `entire stream pi`'s flags on o.
 func piFlags(o *piOptions, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream pi", piUsage, piAbout, errout)
-	o.Define(flags) // agentrun.Options'
+	o.Define(flags)      // agentrun.Options'
+	o.DefineShare(flags) // --share
 	return flags
 }
 

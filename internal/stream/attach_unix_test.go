@@ -107,3 +107,45 @@ func TestAttachDetachAndSIGTERM(t *testing.T) {
 		t.Fatalf("stored kinds = %v, want stream left open after SIGTERM", stored)
 	}
 }
+
+// attach --detach --share returns once the session is shared: its output
+// has the live link, then the public link and the warning, then the stop
+// command.
+func TestAttachDetachSharePrintsThePublicLink(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	t.Setenv("ENTIRE_WEB_BASE_URL", "https://web.example")
+	const id = "dededede-dede-4ede-8ede-dededededede"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+
+	var out bytes.Buffer
+	if err := agentrun.DetachAttach(t.Context(), agentrun.DetachAttachConfig{
+		Bin:  os.Args[0],
+		Args: []string{"-test.run=^TestAttachDetachHelper$", "--", attachCmd, shareArg, "claude:" + id},
+		Out:  &out,
+	}); err != nil {
+		t.Fatalf("DetachAttach: %v", err)
+	}
+	t.Logf("attach --detach --share stdout:\n%s", out.String())
+	pidMatch := regexp.MustCompile(`pid ([0-9]+)`).FindStringSubmatch(out.String())
+	if pidMatch == nil {
+		t.Fatalf("stdout = %q, want pid", out.String())
+	}
+	pid, err := strconv.Atoi(pidMatch[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(pid, syscall.SIGTERM) //nolint:errcheck // worker may already have exited
+		var ws syscall.WaitStatus
+		_, _ = syscall.Wait4(pid, &ws, 0, nil) //nolint:errcheck // reap it
+	})
+	got := out.String()
+	live, public, stop := strings.Index(got, "entire stream: live: session "+id), strings.Index(got, "entire stream: "+shareLink(id)+"\n"), strings.Index(got, "streaming in the background")
+	if live < 0 || public < live || stop < public || !strings.Contains(got, "redaction is the only filter") {
+		t.Fatalf("stdout = %q, want the live link, the public link and warning, then the stop command", got)
+	}
+	if shares := e.in.Shares(); len(shares) != 1 || !shares[0].Opened {
+		t.Fatalf("share requests %+v, want one POST after the session's open", shares)
+	}
+}

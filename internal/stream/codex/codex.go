@@ -43,7 +43,7 @@ func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	})
 }
 
-const codexUsage = "entire stream codex [--context NAME] [-- codex-args...]"
+const codexUsage = "entire stream codex [--share] [--context NAME] [-- codex-args...]"
 
 // codexAbout describes `entire stream codex` in its -h.
 const codexAbout = `Runs codex in this terminal and streams its session to Entire, from the
@@ -77,7 +77,8 @@ type codexOptions struct {
 // codexFlags defines `entire stream codex`'s flags on o.
 func codexFlags(o *codexOptions, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream codex", codexUsage, codexAbout, errout)
-	o.Define(flags) // agentrun.Options'
+	o.Define(flags)      // agentrun.Options'
+	o.DefineShare(flags) // --share
 	return flags
 }
 

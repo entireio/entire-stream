@@ -227,6 +227,71 @@ type Ingest struct {
 	// (its request cancelled: livestream's Stop, which follows a flush
 	// given up on) stores nothing (DelayClose).
 	closeDelay time.Duration
+	// shares is every request to a session's share route, in order;
+	// shareRefusal, when set, answers POSTs with it (RefuseShare).
+	shares       []ShareRequest
+	shareRefusal *shareRefusal
+}
+
+// ShareRequest is one request to a session's share route.
+type ShareRequest struct {
+	Method    string // POST or DELETE
+	SessionID string
+	// Opened is whether the ingest had stored (and acked) the session's
+	// session.open when the request came.
+	Opened bool
+}
+
+type shareRefusal struct {
+	status int
+	code   string
+}
+
+// RefuseShare makes the ingest refuse share POSTs with status and the
+// error code code, as entire-api does (409 "public_sharing_disabled").
+func (in *Ingest) RefuseShare(status int, code string) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.shareRefusal = &shareRefusal{status: status, code: code}
+}
+
+// Shares returns the requests to the share routes so far.
+func (in *Ingest) Shares() []ShareRequest {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return slices.Clone(in.shares)
+}
+
+// ShareCell is the cell the ingest's shares name.
+const ShareCell = "c1"
+
+// ShareID is the share ID the ingest gives session id.
+func ShareID(id string) string { return "shr-" + strings.ReplaceAll(id, ":", "-") }
+
+// serveShare answers entire-api's owner share routes: POST gives session
+// id's share (ShareID, its sharePath on ShareCell), or RefuseShare's
+// refusal; DELETE answers 204.
+func (in *Ingest) serveShare(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("session")
+	in.mu.Lock()
+	in.shares = append(in.shares, ShareRequest{Method: r.Method, SessionID: id, Opened: len(in.kinds[id]) > 0 && in.kinds[id][0] == KindOpen})
+	refusal := in.shareRefusal
+	in.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case r.Method == http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+	case refusal != nil:
+		w.WriteHeader(refusal.status)
+		if err := json.NewEncoder(w).Encode(map[string]string{"error": refusal.code}); err != nil {
+			return // the client reports it
+		}
+	default:
+		share := ShareID(id)
+		if err := json.NewEncoder(w).Encode(map[string]string{"shareId": share, "cell": ShareCell, "sharePath": "/live/" + ShareCell + "/" + share}); err != nil {
+			return // as above
+		}
+	}
 }
 
 // ingestEvent is one event of a request to the ingest.
@@ -285,6 +350,8 @@ func NewIngest(t *testing.T) (*Ingest, string) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int{"ack": len(in.kinds[id])}) //nolint:errcheck // the client retries
 	})
+	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/share", in.serveShare)
+	mux.HandleFunc("DELETE /api/v0/repos/{repo}/stream/sessions/{session}/share", in.serveShare)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return in, srv.URL

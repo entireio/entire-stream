@@ -34,7 +34,7 @@ func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	})
 }
 
-const cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
+const cursorUsage = "entire stream cursor [--share] [--context NAME] [-- cursor-agent-args...]"
 
 // cursorAbout describes `entire stream cursor` in its -h.
 const cursorAbout = `Runs cursor-agent in this terminal and streams the session to Entire while
@@ -71,7 +71,8 @@ type cursorOptions struct {
 func parseCursorFlags(args []string, errout io.Writer) (cursorOptions, error) {
 	var o cursorOptions
 	flags := agentrun.NewFlagSet("entire stream cursor", cursorUsage, cursorAbout, errout)
-	o.Define(flags) // agentrun.Options'
+	o.Define(flags)      // agentrun.Options'
+	o.DefineShare(flags) // --share
 	if err := flags.Parse(args); err != nil {
 		return o, err //nolint:wrapcheck // flag printed it; ErrHelp must stay recognizable
 	}

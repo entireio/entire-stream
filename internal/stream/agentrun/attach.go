@@ -18,6 +18,9 @@ import (
 // startup readiness on stdout and ignores SIGHUP.
 const detachedEnv = "ENTIRE_STREAM_ATTACH_DETACHED"
 
+// maxDetachNotes bounds the "note" lines read from a detached worker.
+const maxDetachNotes = 16
+
 // detachStartTimeout bounds how long DetachAttach waits for the background
 // worker to claim the session and check credentials before killing it.
 const detachStartTimeout = 60 * time.Second
@@ -58,13 +61,33 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if err := c.Status.toLog(logPath); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
-	if c.Out != nil {
+	// --share's outcome: printed with the link in the foreground; a
+	// detached worker waits for it (shareWait) and reports it before "ok".
+	var shared chan []string
+	if s.sharer != nil {
 		if detached {
-			fmt.Fprintf(c.Out, "ok %s (%s)\n", s.Link(c.SessionID), c.Agent)
-		} else {
-			fmt.Fprintf(c.Out, "entire stream: %s (%s)\n", s.Link(c.SessionID), c.Agent)
-			fmt.Fprintln(c.Out, "entire stream: press Ctrl-C to stop (the session keeps running; attach again to resume)")
+			shared = make(chan []string, 1)
 		}
+		s.sharer.setDeliver(func(id string, lines []string) {
+			for _, l := range lines {
+				c.Status.Line(l)
+			}
+			switch {
+			case shared != nil && id == c.SessionID:
+				select {
+				case shared <- lines:
+				default:
+				}
+			case !detached && c.Out != nil:
+				for _, l := range lines {
+					fmt.Fprintf(c.Out, "entire stream: %s\n", l)
+				}
+			}
+		})
+	}
+	if c.Out != nil && !detached {
+		fmt.Fprintf(c.Out, "entire stream: %s (%s)\n", s.Link(c.SessionID), c.Agent)
+		fmt.Fprintln(c.Out, "entire stream: press Ctrl-C to stop (the session keeps running; attach again to resume)")
 	}
 	followCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -81,6 +104,12 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	observed := make(chan error, 1)
 	go func() { observed <- c.Follow(followCtx, s, nil) }()
 
+	if detached {
+		if ended, early := reportDetached(c, s, shared, observed); ended {
+			observed <- early // the follow ended while the worker waited for its link
+		}
+	}
+
 	var followErr error
 	select {
 	case followErr = <-observed:
@@ -95,6 +124,37 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	s.Client.Close()
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
 	return followErr
+}
+
+// reportDetached is a detached worker's report that it started, on c.Out:
+// with --share (shared), first a "note <line>" per line of the share's
+// outcome, once it is known or shareWait passed, then "ok <link>
+// (<agent>)". ended is set, with the follow's result, when the follow
+// ended while it waited.
+func reportDetached(c AttachConfig, s *Streaming, shared <-chan []string, observed <-chan error) (ended bool, followErr error) {
+	var notes []string
+	if shared != nil {
+		timer := time.NewTimer(shareWait)
+		defer timer.Stop()
+		select {
+		case notes = <-shared:
+		case <-timer.C:
+			notes = []string{"Public link: not known yet (the server hasn't acknowledged the session); it will be in the log, " + c.Status.logFile()}
+		case followErr = <-observed:
+			ended = true
+			select {
+			case notes = <-shared:
+			default:
+			}
+		}
+	}
+	if c.Out != nil {
+		for _, n := range notes {
+			fmt.Fprintf(c.Out, "note %s\n", strings.ReplaceAll(n, "\n", " "))
+		}
+		fmt.Fprintf(c.Out, "ok %s (%s)\n", s.Link(c.SessionID), c.Agent)
+	}
+	return ended, followErr
 }
 
 // DetachAttachConfig is what DetachAttach needs to start a detached
@@ -139,14 +199,20 @@ func DetachAttach(ctx context.Context, c DetachAttachConfig) error {
 	pid := cmd.Process.Pid
 
 	type result struct {
-		line string
-		err  error
+		line  string
+		notes []string // the worker's "note" lines before it
+		err   error
 	}
 	got := make(chan result, 1)
 	go func() {
 		sc := bufio.NewScanner(r)
-		if sc.Scan() {
-			got <- result{line: sc.Text()}
+		var notes []string
+		for sc.Scan() {
+			if note, ok := strings.CutPrefix(sc.Text(), "note "); ok && len(notes) < maxDetachNotes {
+				notes = append(notes, note)
+				continue
+			}
+			got <- result{line: sc.Text(), notes: notes}
 			return
 		}
 		if err := sc.Err(); err != nil {
@@ -175,6 +241,9 @@ func DetachAttach(ctx context.Context, c DetachAttachConfig) error {
 		if link, ok := strings.CutPrefix(res.line, "ok "); ok {
 			if c.Out != nil {
 				fmt.Fprintf(c.Out, "entire stream: %s\n", link)
+				for _, n := range res.notes {
+					fmt.Fprintf(c.Out, "entire stream: %s\n", n)
+				}
 				fmt.Fprintf(c.Out, "entire stream: streaming in the background (pid %d); to stop: %s\n", pid, stopHint(pid))
 			}
 			return nil

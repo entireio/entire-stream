@@ -41,6 +41,7 @@ type Streaming struct {
 	Client  *livestream.Client
 	Starter *LinkStarter
 	link    func(string) string
+	sharer  *sharer // nil without --share
 }
 
 // Link is the live link line for session id.
@@ -111,11 +112,16 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 			status.Line(liveLink(id, lt))
 		},
 	}
-	return &Streaming{
+	s := &Streaming{
 		Client:  client,
 		Starter: starter,
 		link:    func(id string) string { return liveLink(id, lt) },
-	}, nil
+	}
+	if o.Share {
+		s.sharer = &sharer{client: client, creds: creds, web: lt.web, program: status.program, deliver: func(_ string, lines []string) { status.Announce(lines) }}
+		starter.share = s.sharer.share
+	}
+	return s, nil
 }
 
 // newCredentials is the token and target of checkout repo, for login
@@ -198,8 +204,11 @@ type LinkStarter struct {
 	*sessionsource.Starter
 
 	link func(sessionID string)
-	mu   sync.Mutex
-	ids  []string
+	// share shares a root session the first time it starts, in the
+	// background (--share); nil shares none.
+	share func(sessionID string)
+	mu    sync.Mutex
+	ids   []string
 }
 
 // Started returns the IDs of the sessions Started so far.
@@ -223,6 +232,9 @@ func (s *LinkStarter) Start(ctx context.Context, t sessionsource.Transcript) (se
 	s.mu.Unlock()
 	if first {
 		s.link(t.SessionID)
+		if s.share != nil && t.ParentSessionID == "" { // a subagent is watched with its root
+			go s.share(t.SessionID)
+		}
 	}
 	return sess, nil
 }
