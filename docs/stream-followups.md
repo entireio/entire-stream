@@ -324,18 +324,6 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 
 Missing features, gaps for less common options, and robustness.
 
-- **171. `list --unstreamed` never shows a new OpenCode session.** _(OpenCode)_
-    What: list the checkout's OpenCode sessions that were never streamed,
-    so `entire stream list --unstreamed` offers `opencode:<id>` to attach.
-    Why: `opencode.List` reads only the session logs entire stream wrote
-    (sessions already streamed from this checkout), so a session started in
-    OpenCode alone is missing, while attach's help, the agents' guide and
-    the README send you to `list --unstreamed` for the reference; found in
-    a live attach test (OpenCode 1.19.6), where the ID had to come from
-    `opencode session list`. Where: `opencode` (`List`: also OpenCode's own
-    session list for this checkout, bounded in time, as `Locate` reads it)
-    and `stream` (`list`).
-
 - **22. Subagents of subagents.** _(Subagents)_ What: link a Claude subagent's own launches
     (`subagent.spawned` on the child's stream). Why: for Claude only root
     sessions get `Transcript.Subagents` (OpenCode's and Codex's subagents
