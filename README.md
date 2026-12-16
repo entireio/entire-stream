@@ -250,6 +250,15 @@ does nothing until you run one of its commands or confirm its tool.
 `--share` (on an agent's command or on `attach`) makes the session watchable
 by anyone with its link, signed out, once Entire has the session:
 
+The simplest way is from inside the agent's own session. In Claude Code:
+
+```sh
+! entire stream attach --detach --share
+```
+
+attach picks up the session it runs in, prints the public link and the stop
+command, and returns, so the agent's screen stays yours. The other ways:
+
 ```sh
 entire stream claude --share
 entire stream attach --detach --share codex:<id>   # the output includes the public link
@@ -273,9 +282,10 @@ and the session keeps streaming as usual. Subagents are not shared on their
 own.
 
 The link is printed to the terminal and the session's log once the session
-starts streaming. For an agent's command that is while the agent runs, so
-the line appears over its screen; `entire stream share <agent>:<id>` from
-another terminal prints the same link again.
+starts streaming. For `entire stream <agent> --share` that is while the agent
+runs, so the line appears over its screen; `entire stream attach --detach
+--share` from inside the session, or `entire stream share <agent>:<id>`,
+prints it cleanly.
 
 ## What is sent and who sees it
 

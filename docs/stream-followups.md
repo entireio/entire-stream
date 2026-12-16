@@ -1502,8 +1502,9 @@ Edge cases, checks and tidying.
     known only once the server acked session.open, after the agent started
     (Claude writes its transcript at the first prompt), so it is written to
     stderr while the agent's TUI owns the terminal; a redraw can hide it.
-    `entire stream share <agent>:<id>` from another terminal, or `attach
-    --detach --share`, prints it cleanly, and the session's log has it.
+    `attach --detach --share` from inside the session (Claude Code: `!
+    entire stream attach --detach --share`), or `entire stream share
+    <agent>:<id>`, prints it cleanly, and the session's log has it.
     Where: `stream/agentrun` (`share.go`, `Status.Announce`), `plugins/`.
 
 - **172. A share refused with a 5xx isn't retried.** _(Public share
