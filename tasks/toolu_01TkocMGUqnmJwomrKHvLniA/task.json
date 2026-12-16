@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01TkocMGUqnmJwomrKHvLniA",
+  "agent_id": "a7153e8b78720e990",
+  "task_description": "Security review of public live share",
+  "token_usage": {
+    "input_tokens": 94,
+    "cache_creation_tokens": 196095,
+    "cache_read_tokens": 7272780,
+    "output_tokens": 36572,
+    "api_call_count": 47
+  },
+  "started_at": "2026-12-15T15:36:05.262458-10:00",
+  "completed_at": "2026-12-15T15:43:46.188931-10:00"
+}
