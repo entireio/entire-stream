@@ -1495,6 +1495,26 @@ Edge cases, checks and tidying.
     exports of about 0.4 s each, so the root's next changes wait until
     that look is done. Where: `opencode` (`follow.go`, `seed`).
 
+- **171. `--share`'s link lands over the agent's screen.** _(Public
+    share links)_ What: give the public link of an agent command's session
+    a surface that doesn't draw over the agent's TUI (the in-agent
+    `/entire stream` plugins, or a share action in them). Why: the link is
+    known only once the server acked session.open, after the agent started
+    (Claude writes its transcript at the first prompt), so it is written to
+    stderr while the agent's TUI owns the terminal; a redraw can hide it.
+    `attach --detach --share` run from inside the session (it finds the
+    session from the agent's environment), or
+    `entire stream share <agent>:<id>`, prints it cleanly, and the
+    session's log has it.
+    Where: `stream/agentrun` (`share.go`, `Status.Announce`), `plugins/`.
+
+- **172. A share refused with a 5xx isn't retried.** _(Public share
+    links)_ What: retry `--share`'s POST a few times, with backoff, after a
+    5xx or a network failure. Why: one attempt is made once the session is
+    acked; a passing outage leaves the session unshared until `entire
+    stream share` is run (the refusal says so). Where: `stream/agentrun`
+    (`sharer.share`).
+
 - **125. A resume can export a seeded nested OpenCode subagent twice.**
     _(OpenCode)_ What: export a seeded subagent once on a resume even when
     it is listed before its launcher. Why: seeded subagents are exported in

@@ -20,7 +20,7 @@ import (
 
 const (
 	attachCmd   = "attach"
-	attachUsage = "entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]"
+	attachUsage = "entire stream attach [--detach] [--share] [--context NAME] [<agent>:<session-id>]"
 )
 
 // attachAbout describes `entire stream attach` in its -h.
@@ -44,10 +44,16 @@ attach does not own the agent process, it does not auto-close the session
 when the agent exits (stop it with Ctrl-C or the printed stop command);
 attaching again resumes from the last acked event.
 
+With --share, the session is also shared publicly once the server has it,
+and its public link printed (with --detach, before returning): anyone with
+that link can watch the session, signed out, and redaction is the only
+filter. Revoke it with 'entire stream share --off <agent>:<session-id>'.
+
 Examples:
   entire stream attach claude:<session-id>
   entire stream attach codex:<session-id>
   entire stream attach --detach
+  entire stream attach --detach --share claude:<session-id>
 `
 
 // callerSessionEnvs maps the session-ID environment variables agents set
@@ -89,6 +95,7 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 	var detach bool
 	flags := agentrun.NewFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.Define(flags)
+	o.DefineShare(flags)
 	flags.BoolVar(&detach, "detach", false, "run in the background, print the live link, and return")
 	pos, err := parseInterleaved(flags, args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -116,6 +123,9 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 		childArgs := []string{attachCmd}
 		if o.Context != "" {
 			childArgs = append(childArgs, "--context", o.Context)
+		}
+		if o.Share {
+			childArgs = append(childArgs, "--share")
 		}
 		childArgs = append(childArgs, agentName+":"+id)
 		return agentrun.DetachAttach(ctx, agentrun.DetachAttachConfig{Args: childArgs, Out: out})

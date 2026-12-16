@@ -9,7 +9,9 @@ streams.
   `entire stream codex`, `entire stream opencode`, `entire stream
   <agent>:<id>` (a shortcut for the agent's resume), `entire stream attach
   [--detach] [<agent>:<id>]` (follow an already-running session in this
-  checkout without launching the agent), `entire stream list [--live]`, `entire stream
+  checkout without launching the agent), `entire stream list [--live]`, `entire stream share [--off]
+  <agent>:<id>` (a public link anyone can watch, also `--share` on the agent
+  commands and `attach`), `entire stream
   agent-help`, `entire stream agent-guide`, `entire stream init-agents
   [--pi]`). It installs no hooks; the one agent extension, Pi's, is written
   only on `init-agents --pi`.

@@ -32,7 +32,7 @@ func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	})
 }
 
-const claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
+const claudeUsage = "entire stream claude [--share] [--context NAME] [-- claude-args...]"
 
 // claudeAbout describes `entire stream claude` in its -h.
 const claudeAbout = `Runs Claude in this terminal and streams the session to Entire while it
@@ -60,7 +60,8 @@ type claudeOptions struct {
 // claudeFlags defines `entire stream claude`'s flags on o.
 func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream claude", claudeUsage, claudeAbout, errout)
-	o.Define(flags) // agentrun.Options'
+	o.Define(flags)      // agentrun.Options'
+	o.DefineShare(flags) // --share
 	return flags
 }
 

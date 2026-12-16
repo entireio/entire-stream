@@ -39,7 +39,7 @@ func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	})
 }
 
-const droidUsage = "entire stream droid [--context NAME] [-- droid-args...]"
+const droidUsage = "entire stream droid [--share] [--context NAME] [-- droid-args...]"
 
 // droidAbout describes `entire stream droid` in its -h.
 const droidAbout = `Runs Droid in this terminal and streams the session to Entire while it
@@ -64,7 +64,8 @@ type droidOptions struct {
 func parseDroidFlags(args []string, errout io.Writer) (droidOptions, error) {
 	var o droidOptions
 	flags := agentrun.NewFlagSet("entire stream droid", droidUsage, droidAbout, errout)
-	o.Define(flags) // agentrun.Options'
+	o.Define(flags)      // agentrun.Options'
+	o.DefineShare(flags) // --share
 	if err := flags.Parse(args); err != nil {
 		return o, err //nolint:wrapcheck // flag printed it; ErrHelp must stay recognizable
 	}

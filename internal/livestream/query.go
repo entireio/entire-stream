@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// The read of entire-api's live sessions beside the ingest: the repo's
-// live sessions. It uses the client's credentials,
+// The calls to entire-api's live sessions beside the ingest: the repo's
+// live sessions, and a session's public share (share.go). They use the client's credentials,
 // HTTP client and redirect rule (never followed), refresh the token after a
 // 401 and the target after a 409 wrong_cell once, and stops nothing: a
 // failure is the caller's to retry.
@@ -102,7 +102,7 @@ func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSes
 	var answer struct {
 		Sessions []json.RawMessage `json:"sessions"`
 	}
-	if err := c.get(ctx, "/stream/sessions", q, maxListBytes, &answer); err != nil {
+	if err := c.call(ctx, http.MethodGet, apiV0, "/stream/sessions", q, maxListBytes, &answer); err != nil {
 		return nil, fmt.Errorf("live sessions: %w", err)
 	}
 	out := make([]LiveSession, 0, len(answer.Sessions))
@@ -126,9 +126,17 @@ func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSes
 	return out, nil
 }
 
-// get reads path (under /api/v0/repos/<repo>) with query into v; an answer
+// API version prefixes: the live-session routes are v0; entire-api adds no
+// new v0 routes, so a live session's share is v1.
+const (
+	apiV0 = "/api/v0"
+	apiV1 = "/api/v1"
+)
+
+// call sends method to path (under <version>/repos/<repo>) with query and
+// reads a 200's answer into v (a 204, or a nil v, reads none); an answer
 // over limit bytes is an error.
-func (c *Client) get(ctx context.Context, path string, query url.Values, limit int, v any) error {
+func (c *Client) call(ctx context.Context, method, version, path string, query url.Values, limit int, v any) error {
 	creds := c.cfg.Credentials
 	if creds == nil {
 		return errors.New("no credentials")
@@ -138,11 +146,13 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, limit i
 	}
 	refreshedToken, refreshedTarget := false, false
 	for {
-		status, code, data, err := c.read(ctx, path, query, limit)
+		status, code, data, err := c.request(ctx, method, version, path, query, limit)
 		if err != nil {
 			return err
 		}
 		switch {
+		case status == http.StatusNoContent || (status == http.StatusOK && v == nil):
+			return nil
 		case status == http.StatusOK:
 			if err := json.Unmarshal(data, v); err != nil {
 				return fmt.Errorf("an unreadable answer: %w", err)
@@ -167,9 +177,9 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, limit i
 	}
 }
 
-// read sends one GET and returns its status, error code and body (at most
-// limit bytes).
-func (c *Client) read(ctx context.Context, path string, query url.Values, limit int) (status int, code string, data []byte, err error) {
+// request sends one request, without a body, and returns its status, error
+// code and body (at most limit bytes).
+func (c *Client) request(ctx context.Context, method, version, path string, query url.Values, limit int) (status int, code string, data []byte, err error) {
 	creds := c.cfg.Credentials
 	token, err := creds.Token(ctx)
 	if err != nil {
@@ -179,13 +189,13 @@ func (c *Client) read(ctx context.Context, path string, query url.Values, limit 
 	if err != nil {
 		return 0, "", nil, fmt.Errorf("get repo target: %w", err)
 	}
-	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(repoID) + path
+	u := strings.TrimRight(apiURL, "/") + version + "/repos/" + url.PathEscape(repoID) + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
 		return 0, "", nil, fmt.Errorf("build request: %w", err)
 	}

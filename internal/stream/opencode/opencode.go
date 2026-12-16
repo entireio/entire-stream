@@ -44,7 +44,7 @@ func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	})
 }
 
-const openCodeUsage = "entire stream opencode [--context NAME] [-- opencode-args...]"
+const openCodeUsage = "entire stream opencode [--share] [--context NAME] [-- opencode-args...]"
 
 // openCodeAbout describes `entire stream opencode` in its -h.
 const openCodeAbout = `Runs OpenCode (1.x or 2.x) in this terminal and streams the session to
@@ -76,7 +76,8 @@ type openCodeOptions struct {
 func parseOpenCodeFlags(args []string, errout io.Writer) (openCodeOptions, error) {
 	var o openCodeOptions
 	flags := agentrun.NewFlagSet("entire stream opencode", openCodeUsage, openCodeAbout, errout)
-	o.Define(flags) // agentrun.Options'
+	o.Define(flags)      // agentrun.Options'
+	o.DefineShare(flags) // --share
 	if err := flags.Parse(args); err != nil {
 		return o, err //nolint:wrapcheck // flag printed it; ErrHelp must stay recognizable
 	}

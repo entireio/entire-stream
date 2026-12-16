@@ -20,10 +20,10 @@ import (
 
 // The agent commands' synopses, as their -h starts them.
 const (
-	claudeUsage   = "entire stream claude [--context NAME] [-- claude-args...]"
-	piUsage       = "entire stream pi [--context NAME] [-- pi-args...]"
-	codexUsage    = "entire stream codex [--context NAME] [-- codex-args...]"
-	openCodeUsage = "entire stream opencode [--context NAME] [-- opencode-args...]"
+	claudeUsage   = "entire stream claude [--share] [--context NAME] [-- claude-args...]"
+	piUsage       = "entire stream pi [--share] [--context NAME] [-- pi-args...]"
+	codexUsage    = "entire stream codex [--share] [--context NAME] [-- codex-args...]"
+	openCodeUsage = "entire stream opencode [--share] [--context NAME] [-- opencode-args...]"
 )
 
 // listCmd is entire stream list.
@@ -46,9 +46,10 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 	}
 	const contextFlag = "context"
 	const logs = ".entire/tmp/logs/"
-	streaming := []string{contextFlag} // the agent commands' flags
+	const shareFlag = "share"
+	streaming := []string{contextFlag, shareFlag} // the agent commands' flags
 	top := []string{"entire stream <agent>:<session-id>", "entire stream claude -- --resume <id>", "entire stream pi -- --session <id>", "entire stream codex -- resume <id>", "entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  agent-guide "}
-	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, opencode.Name, attachCmd, listCmd, versionCmd, agentGuideCmd, initAgentsCmd} {
+	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, opencode.Name, attachCmd, shareCmd, listCmd, versionCmd, agentGuideCmd, initAgentsCmd} {
 		top = append(top, "\n  "+c+" ")
 	}
 	topFlags := []string{"h"} // cobra's -h, --help
@@ -65,8 +66,9 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"pi -h":          {run("pi", "-h"), []string{piUsage, "--continue", logs}, streaming},
 		"codex -h":       {run("codex", "-h"), []string{codexUsage, "resume <session-id>", "resume --last", "saves in its home", logs}, streaming},
 		"opencode -h":    {run("opencode", "-h"), []string{openCodeUsage, "-- --session <session-id>", "-- --continue", ".entire/tmp/opencode/", "Log: .entire/tmp/logs/opencode-"}, streaming},
-		"attach -h":      {run(attachCmd, "-h"), []string{attachUsage, "CLAUDE_CODE_SESSION_ID", "entire stream list --unstreamed", "--detach"}, strings.Fields(contextFlag + " detach")},
+		"attach -h":      {run(attachCmd, "-h"), []string{attachUsage, "CLAUDE_CODE_SESSION_ID", "entire stream list --unstreamed", "--detach", shareArg}, strings.Fields(contextFlag + " detach " + shareFlag)},
 		"list -h":        {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "codex:<session-id>", "opencode:<session-id>", liveArg}, strings.Fields(contextFlag + " json live touching unstreamed")},
+		"share -h":       {run(shareCmd, "-h"), []string{shareUsage, "Anyone with the link", "--off"}, strings.Fields(contextFlag + " off")},
 		"version -h":     {run("version", "-h"), []string{versionUsage, logs}, nil},
 		"agent-guide -h": {run(agentGuideCmd, "-h"), []string{"entire stream agent-guide", "Writes nothing"}, nil},
 		"init-agents -h": {run(initAgentsCmd, "-h"), []string{"entire stream init-agents [--pi] [--remove]", "AGENTS.md and CLAUDE.md", "no agent's settings", agentguide.PiExtensionFile}, []string{"pi", "remove"}},
