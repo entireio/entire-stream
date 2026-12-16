@@ -1,0 +1,37 @@
+after v3 was released in stream, can you see the critical follow ups in the markdown file
+
+---
+
+lets start with closing issues first, yes dig into those
+
+---
+
+i thought we keep control c as closing session, look at repo history?
+
+---
+
+so right now, does the live session end when you control c or does it persist? also check on codex
+
+---
+
+yes
+
+---
+
+when you do control c does it session display what's happening?
+
+---
+
+yes
+
+---
+
+can you test first with live session using attach? not with claude
+
+---
+
+okay do you want ot check on the other agents first with attach?
+
+---
+
+yes and then lets do the follow up now
