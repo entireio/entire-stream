@@ -3,7 +3,7 @@
   "checkpoint_id": "01MA0CS6H0XYDQ7A4CBJ167V7N",
   "strategy": "manual-commit",
   "branch": "peyton/attach-ctrl-c-closes",
-  "checkpoints_count": 2,
+  "checkpoints_count": 5,
   "files_touched": [
     "README.md",
     "docs/specs/claude-stream.md",
@@ -15,6 +15,7 @@
     "internal/codex/subagents.go",
     "internal/stream/agentrun/attach.go",
     "internal/stream/agentrun/launch.go",
+    "internal/stream/agentrun/winddown_test.go",
     "internal/stream/attach.go",
     "internal/stream/attach_unix_test.go",
     "internal/stream/codex/attach.go"
@@ -33,14 +34,21 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 19306,
-    "cache_creation_tokens": 0,
+    "input_tokens": 19316,
+    "cache_creation_tokens": 8492,
     "cache_read_tokens": 101065,
-    "output_tokens": 296,
-    "api_call_count": 6
+    "output_tokens": 577,
+    "api_call_count": 10
   },
   "redaction": {
     "replacements": 0,
