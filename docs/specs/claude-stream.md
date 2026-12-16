@@ -870,9 +870,10 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 ## `entire stream`
 
 ```text
-entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it (codex, opencode, pi, cursor, droid the same)
-entire stream claude:<session-id> [--context NAME] [-- claude-args…]  start streaming a listed session (codex:, opencode:, pi:, cursor:, droid: too)
-entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent
+entire stream claude [--share] [--context NAME] [-- claude-args…]   start a Claude session and stream it (codex, opencode, pi, cursor, droid the same)
+entire stream claude:<session-id> [--share] [--context NAME] [-- claude-args…]  start streaming a listed session (codex:, opencode:, pi:, cursor:, droid: too)
+entire stream attach [--detach] [--share] [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent
+entire stream share [--off] [--context NAME] <agent>:<session-id>  share a session this checkout streamed publicly (--off: revoke its link)
 entire stream list [--unstreamed]                          sessions streamed from this checkout, as claude:<id>, codex:<id>, … (--unstreamed: those never streamed instead)
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
@@ -1410,7 +1411,9 @@ differs).
 ### Flags and environment
 
 The flags are `--context NAME` (the `entire` login context), on `claude`,
-`pi`, `droid`, `cursor`, `codex`, `opencode` and `list --live`, and `list`'s `--live`,
+`pi`, `droid`, `cursor`, `codex`, `opencode`, `attach`, `share` and `list --live`,
+`--share` on the agent commands and `attach` ([public share
+links](#public-share-links)), and `list`'s `--live`,
 `--touching` and `--json` ([below](#live-sessions-touching-files)); `ENTIRE_CONTEXT=NAME entire stream …` works too (the
 dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire --context
 NAME stream …` does not: the CLI rejects `live` as an unknown command.
@@ -1466,8 +1469,9 @@ Everything else comes from the environment:
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
   repo view` isn't run), and `ENTIRE_WEB_BASE_URL=URL` overrides the web app
-  origin for the `live:` link (without it, a local API falls back to the API's
-  event stream URL). The API URL
+  origin for the `live:` link and the public link (without it, a local API
+  falls back to the API's event stream URL for `live:`, and the public link
+  is printed as its path). The API URL
   (this one or the resolved one) must be `https`, or plain `http` only to
   `localhost`, `127.0.0.1` or `::1`; anything else is refused before `claude`
   starts.
@@ -1568,6 +1572,52 @@ and cloud sessions, and long-running sessions).
   and exits without closing the stream on the server (the agent may still
   be running); attaching again resumes from the last acked event with no
   lost or duplicated events.
+- With `--share`, the session is shared as [below](#public-share-links);
+  in the foreground its lines go to stdout after the live link. With
+  `--detach --share`, the worker forwards `--share` and waits (up to 30 s,
+  within the 60 s start) for the share's outcome before it reports ready:
+  it writes each outcome line as `note <line>` before `ok <link>`, and the
+  parent prints the live link, those lines, then the stop hint. If the
+  server hasn't acked the session by then, the note says the link will be
+  in the session's log, where it is written when it comes.
+
+#### Public share links
+
+`--share` (on `claude`, `pi`, `droid`, `cursor`, `codex`, `opencode`, their
+`<agent>:<id>` shortcut, and `attach`) shares each root session the run
+streams, once the server has it. `agentrun.LinkStarter.Start` starts, the
+first time a root session (no `ParentSessionID`) starts, a goroutine that
+waits for `livestream.Client.AwaitOpen` (the server acked the stream's
+session.open: an ack ≥ 1 on this run's stream, or a resumed stream's saved
+ack) and then calls `Client.Share`: `POST
+/api/v0/repos/<repo>/stream/sessions/<id>/share`, with the client's
+credentials, one token refresh after a 401 and one target refresh after a
+409 `wrong_cell`, no redirect followed, 15 s per request (the same `call`
+as `LiveSessions`). Subagents are not shared on their own: entire-api may
+serve a shared root's subagents through the same share.
+
+- The link is the web app's origin (`webOrigin`, as for the `live:` link:
+  `ENTIRE_WEB_BASE_URL`, else `https://entire.com` for `entire.io` hosts)
+  plus the answer's `sharePath` when it is a plain `/live/…` path, else
+  `/live/<cell>/<shareId>`. It is printed once, to the terminal (stderr,
+  prefixed `entire stream: `, while the agent runs, so it lands over the
+  agent's screen) and to the session's log:
+  `Public link (anyone can watch): <link>`, then, the first time in the
+  run, a warning that anyone with the link can watch without signing in,
+  that redaction is the only filter, and how to revoke it.
+- A refusal never stops the stream: 409 `public_sharing_disabled` says
+  public sharing is off for the repo, 404 that the server has no live
+  session of the caller's with that ID (or can't share yet), anything else
+  (5xx, a network failure) is told with how to try again (`entire stream
+  share`). A stream that ends before its session.open is acked is told
+  as not shared. Nothing is retried.
+- `entire stream share [--off] <agent>:<id>` (`agentrun.ShareSession`)
+  creates (idempotent: the same link again) or revokes (`DELETE`, 204) the
+  share of a session whose stream state is in this checkout. The request
+  goes to the target the checkout resolves now (never to an API URL read
+  from the state file, which a cloned checkout could carry), and the state's
+  repo ID must match it. It refuses a subagent's reference, and fails with
+  the server's refusal, said as above.
 
 #### Optional Claude Code plugin (`plugins/claude-code`)
 

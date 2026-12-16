@@ -169,9 +169,10 @@ Once the guide is in place, you can ask in plain language:
 
 | Command | What it does |
 | --- | --- |
-| `entire stream <agent> [-- agent-args…]` | Runs the agent here and streams its session. |
-| `entire stream <agent>:<session-id>` | Resumes a session `list` shows and streams it. |
-| `entire stream attach [--detach] [<agent>:<session-id>]` | Streams a session already running in this checkout, without launching or controlling the agent. `--detach`: in the background. |
+| `entire stream <agent> [--share] [-- agent-args…]` | Runs the agent here and streams its session. `--share`: also share it publicly and print its public link (see below). |
+| `entire stream <agent>:<session-id> [--share]` | Resumes a session `list` shows and streams it. |
+| `entire stream attach [--detach] [--share] [<agent>:<session-id>]` | Streams a session already running in this checkout, without launching or controlling the agent. `--detach`: in the background. `--share`: also share it publicly. |
+| `entire stream share [--off] <agent>:<session-id>` | Shares a session this checkout streamed publicly and prints its public link; `--off` revokes the link. |
 | `entire stream list` | This checkout's streamed sessions, newest first, with whether each is still streaming and up to date. Needs no login. |
 | `entire stream list --unstreamed` | This checkout's agent sessions that were never streamed (the ones you can resume and stream). |
 | `entire stream list --live [--touching [paths…]] [--json]` | The repo's live sessions in Entire; with `--touching` (experimental), only those that edited the given files (or, with none given, the files changed in your working tree). |
@@ -244,6 +245,38 @@ does nothing until you run one of its commands or confirm its tool.
 - **Pi**: `entire stream init-agents --pi` (above) writes a Pi extension with
   the same three commands and an `entire_stream` tool that asks you first.
 
+### Sharing a live session publicly
+
+`--share` (on an agent's command or on `attach`) makes the session watchable
+by anyone with its link, signed out, once Entire has the session:
+
+```sh
+entire stream claude --share
+entire stream attach --detach --share codex:<id>   # the output includes the public link
+entire stream share claude:<id>                    # share one you streamed (prints the same link again)
+entire stream share --off claude:<id>              # revoke it
+```
+
+```text
+entire stream: Public link (anyone can watch): https://entire.com/live/<cell>/<share-id>
+entire stream: Warning: anyone with this link can watch the session live, without signing in; redaction is the only filter. To revoke it: entire stream share --off claude:<id>
+```
+
+**Anyone with the link can watch**, without an Entire account, for as long
+as the link lives: the session as it streams and, once it ends, what it
+streamed. The redaction below is the only filter between your transcript and
+them, so share only sessions you'd show in public. Revoking cuts off anyone
+watching. Public sharing must be allowed for the repository (a public
+repository, or a private one whose admin turned public sharing on); if it
+isn't, or the share is refused for another reason, the refusal is printed
+and the session keeps streaming as usual. Subagents are not shared on their
+own.
+
+The link is printed to the terminal and the session's log once the session
+starts streaming. For an agent's command that is while the agent runs, so
+the line appears over its screen; `entire stream share <agent>:<id>` from
+another terminal prints the same link again.
+
 ## What is sent and who sees it
 
 - **The session's transcript**, redacted before it leaves your machine with
@@ -258,7 +291,8 @@ does nothing until you run one of its commands or confirm its tool.
   own linked to its parent.
 - **The model in use and, experimentally, the files edited** (above).
 - **Who sees it**: people with write access to the repository see its live
-  sessions; with read access you see only your own.
+  sessions; with read access you see only your own. A session you share
+  publicly (`--share`) can be watched by anyone with its link.
 
 Nothing is sent for an agent you start without `entire stream` until you
 attach to its session.
