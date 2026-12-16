@@ -3,7 +3,7 @@
   "checkpoint_id": "01MA0CS6H0XYDQ7A4CBJ167V7N",
   "strategy": "manual-commit",
   "branch": "peyton/attach-ctrl-c-closes",
-  "checkpoints_count": 16,
+  "checkpoints_count": 17,
   "files_touched": [
     "README.md",
     "docs/specs/claude-stream.md",
@@ -62,14 +62,21 @@
       "compact_transcript": "/5/transcript.jsonl",
       "content_hash": "/5/content_hash.txt",
       "prompt": "/5/prompt.txt"
+    },
+    {
+      "metadata": "/6/metadata.json",
+      "transcript": "/6/full.jsonl",
+      "compact_transcript": "/6/transcript.jsonl",
+      "content_hash": "/6/content_hash.txt",
+      "prompt": "/6/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 27639,
+    "input_tokens": 48027,
     "cache_creation_tokens": 357617,
-    "cache_read_tokens": 20362723,
-    "output_tokens": 68982,
-    "api_call_count": 124
+    "cache_read_tokens": 20374953,
+    "output_tokens": 69094,
+    "api_call_count": 126
   },
   "redaction": {
     "replacements": 0,
