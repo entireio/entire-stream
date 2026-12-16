@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
@@ -127,7 +128,7 @@ func TestAttachDetachSharePrintsThePublicLink(t *testing.T) {
 		t.Fatalf("DetachAttach: %v", err)
 	}
 	t.Logf("attach --detach --share stdout:\n%s", out.String())
-	pidMatch := regexp.MustCompile(`pid ([0-9]+)`).FindStringSubmatch(out.String())
+	pidMatch := regexp.MustCompile(`in the background \(pid ([0-9]+)\)`).FindStringSubmatch(out.String())
 	if pidMatch == nil {
 		t.Fatalf("stdout = %q, want pid", out.String())
 	}
@@ -135,11 +136,7 @@ func TestAttachDetachSharePrintsThePublicLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = syscall.Kill(pid, syscall.SIGTERM) //nolint:errcheck // worker may already have exited
-		var ws syscall.WaitStatus
-		_, _ = syscall.Wait4(pid, &ws, 0, nil) //nolint:errcheck // reap it
-	})
+	defer stopWorker(t, pid)
 	got := out.String()
 	live, public, stop := strings.Index(got, "entire stream: live: session "+id), strings.Index(got, "entire stream: "+shareLink(id)+"\n"), strings.Index(got, "streaming in the background")
 	if live < 0 || public < live || stop < public || !strings.Contains(got, "redaction is the only filter") {
@@ -147,5 +144,33 @@ func TestAttachDetachSharePrintsThePublicLink(t *testing.T) {
 	}
 	if shares := e.in.Shares(); len(shares) != 1 || !shares[0].Opened {
 		t.Fatalf("share requests %+v, want one POST after the session's open", shares)
+	}
+}
+
+// stopWorker stops detached worker pid with SIGTERM and waits for it to
+// exit cleanly; one still running after 10 s fails the test and is killed.
+func stopWorker(t *testing.T, pid int) {
+	t.Helper()
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Errorf("SIGTERM %d: %v", pid, err)
+		return
+	}
+	var ws syscall.WaitStatus
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		wpid, err := syscall.Wait4(pid, &ws, syscall.WNOHANG, nil)
+		if err != nil || wpid == pid {
+			if err != nil {
+				t.Errorf("wait for detached worker %d: %v", pid, err)
+			} else if !ws.Exited() || ws.ExitStatus() != 0 {
+				t.Errorf("detached worker status = %v, want a clean exit", ws)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL) //nolint:errcheck // it may exit meanwhile
+			_, _ = syscall.Wait4(pid, &ws, 0, nil) //nolint:errcheck // reap it
+			t.Errorf("detached worker %d still running 10 s after SIGTERM", pid)
+			return
+		}
 	}
 }
