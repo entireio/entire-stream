@@ -84,7 +84,7 @@ func (c *Client) Share(ctx context.Context, sessionID string) (Share, error) {
 		return Share{}, errors.New("share live session: empty session id")
 	}
 	var sh Share
-	if err := c.call(ctx, http.MethodPost, sharePath(sessionID), nil, maxShareBytes, &sh); err != nil {
+	if err := c.call(ctx, http.MethodPost, apiV1, sharePath(sessionID), nil, maxShareBytes, &sh); err != nil {
 		return Share{}, fmt.Errorf("share live session %s: %w", sessionID, err)
 	}
 	if sh.ShareID == "" || sh.Path() == "" {
@@ -99,7 +99,7 @@ func (c *Client) Unshare(ctx context.Context, sessionID string) error {
 	if sessionID == "" {
 		return errors.New("revoke live session share: empty session id")
 	}
-	if err := c.call(ctx, http.MethodDelete, sharePath(sessionID), nil, maxShareBytes, nil); err != nil {
+	if err := c.call(ctx, http.MethodDelete, apiV1, sharePath(sessionID), nil, maxShareBytes, nil); err != nil {
 		return fmt.Errorf("revoke the public share of live session %s: %w", sessionID, err)
 	}
 	return nil
@@ -108,5 +108,5 @@ func (c *Client) Unshare(ctx context.Context, sessionID string) error {
 // safePathChars are the characters of a SharePath used as given.
 const safePathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./"
 
-// sharePath is session id's share route, under /api/v0/repos/<repo>.
+// sharePath is session id's share route, under /api/v1/repos/<repo>.
 func sharePath(id string) string { return "/stream/sessions/" + url.PathEscape(id) + "/share" }

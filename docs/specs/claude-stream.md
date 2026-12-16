@@ -1590,7 +1590,8 @@ first time a root session (no `ParentSessionID`) starts, a goroutine that
 waits for `livestream.Client.AwaitOpen` (the server acked the stream's
 session.open: an ack ≥ 1 on this run's stream, or a resumed stream's saved
 ack) and then calls `Client.Share`: `POST
-/api/v0/repos/<repo>/stream/sessions/<id>/share`, with the client's
+/api/v1/repos/<repo>/stream/sessions/<id>/share` (v1: entire-api adds no
+new v0 routes), with the client's
 credentials, one token refresh after a 401 and one target refresh after a
 409 `wrong_cell`, no redirect followed, 15 s per request (the same `call`
 as `LiveSessions`). Subagents are not shared on their own: entire-api may

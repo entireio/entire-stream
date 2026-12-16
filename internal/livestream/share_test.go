@@ -45,7 +45,7 @@ func newShareModel(t *testing.T, answer string) (*shareModel, *fakeCreds, *lives
 	t.Helper()
 	m := &shareModel{answer: answer}
 	mux := http.NewServeMux()
-	mux.Handle("/api/v0/repos/"+testRepo+"/stream/sessions/s1/share", m)
+	mux.Handle("/api/v1/repos/"+testRepo+"/stream/sessions/s1/share", m)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	creds := &fakeCreds{token: goodToken, apiURL: srv.URL, repoID: testRepo}

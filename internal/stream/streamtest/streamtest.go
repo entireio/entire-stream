@@ -350,8 +350,8 @@ func NewIngest(t *testing.T) (*Ingest, string) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int{"ack": len(in.kinds[id])}) //nolint:errcheck // the client retries
 	})
-	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/share", in.serveShare)
-	mux.HandleFunc("DELETE /api/v0/repos/{repo}/stream/sessions/{session}/share", in.serveShare)
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/share", in.serveShare)
+	mux.HandleFunc("DELETE /api/v1/repos/{repo}/stream/sessions/{session}/share", in.serveShare)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return in, srv.URL
