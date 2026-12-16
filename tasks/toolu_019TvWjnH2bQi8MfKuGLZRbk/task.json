@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_019TvWjnH2bQi8MfKuGLZRbk",
+  "agent_id": "a40a144c5db5740ac",
+  "task_description": "Build entire-stream --share",
+  "token_usage": {
+    "input_tokens": 202,
+    "cache_creation_tokens": 272769,
+    "cache_read_tokens": 20520035,
+    "output_tokens": 75111,
+    "api_call_count": 101
+  },
+  "started_at": "2026-12-15T15:03:13.868069-10:00",
+  "completed_at": "2026-12-15T15:36:39.325848-10:00"
+}
