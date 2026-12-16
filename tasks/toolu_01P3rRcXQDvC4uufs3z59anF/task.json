@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01P3rRcXQDvC4uufs3z59anF",
+  "agent_id": "a6698f998142aac3b",
+  "task_description": "Local end-to-end live share test",
+  "token_usage": {
+    "input_tokens": 382,
+    "cache_creation_tokens": 240664,
+    "cache_read_tokens": 31449804,
+    "output_tokens": 73678,
+    "api_call_count": 189
+  },
+  "started_at": "2026-12-15T16:04:56.190516-10:00",
+  "completed_at": "2026-12-15T16:37:14.207425-10:00"
+}
