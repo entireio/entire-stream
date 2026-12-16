@@ -250,14 +250,18 @@ does nothing until you run one of its commands or confirm its tool.
 `--share` (on an agent's command or on `attach`) makes the session watchable
 by anyone with its link, signed out, once Entire has the session:
 
-The simplest way is from inside the agent's own session. In Claude Code:
+The simplest way is from inside the agent's own session, as a shell command
+the agent runs for you (`!` in Claude Code, Codex, OpenCode and Pi):
 
 ```sh
-! entire stream attach --detach --share
+entire stream attach --detach --share
 ```
 
-attach picks up the session it runs in, prints the public link and the stop
-command, and returns, so the agent's screen stays yours. The other ways:
+With no `<agent>:<id>`, attach picks up the session it runs in (from
+`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`,
+`PI_SESSION_ID` or `CURSOR_CONVERSATION_ID`; Droid sets none, so pass
+`droid:<id>`), prints the public link and the stop command, and returns, so
+the agent's screen stays yours. The other ways:
 
 ```sh
 entire stream claude --share
