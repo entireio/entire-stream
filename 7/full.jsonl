@@ -1,0 +1,140 @@
+{
+  "info": {
+    "id": "ses_d7f3f56cdffeqSDhILsS2ytXyh",
+    "slug": "calm-eagle",
+    "projectID": "cd594953c1ba54673365965add90460763d129da",
+    "directory": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+    "path": "",
+    "title": "New session - 2026-12-16T21:27:19.603Z",
+    "agent": "build",
+    "model": {
+      "id": "claude-haiku-5-5",
+      "providerID": "anthropic",
+      "variant": "default"
+    },
+    "version": "1.19.6",
+    "summary": {
+      "additions": 0,
+      "deletions": 0,
+      "files": 0
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "reasoning": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    },
+    "permission": [
+      {
+        "permission": "question",
+        "pattern": "*",
+        "action": "deny"
+      },
+      {
+        "permission": "plan_enter",
+        "pattern": "*",
+        "action": "deny"
+      },
+      {
+        "permission": "plan_exit",
+        "pattern": "*",
+        "action": "deny"
+      }
+    ],
+    "time": {
+      "created": 1797456439603,
+      "updated": 1797456440113
+    }
+  },
+  "messages": [
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797456439629
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "anthropic",
+          "modelID": "claude-haiku-5-5"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_280c0a94d001ysSYaANSKqWVTD",
+        "sessionID": "ses_d7f3f56cdffeqSDhILsS2ytXyh"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "\"Run the shell command 'sleep 30' and wait for it to finish, then reply with exactly: done waiting. Do not read or change any files.\"",
+          "id": "prt_280c0a951001MA9Wwdds5TOZxW",
+          "sessionID": "ses_d7f3f56cdffeqSDhILsS2ytXyh",
+          "messageID": "msg_280c0a94d001ysSYaANSKqWVTD"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_280c0a94d001ysSYaANSKqWVTD",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups"
+        },
+        "cost": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        },
+        "modelID": "claude-haiku-5-5",
+        "providerID": "anthropic",
+        "time": {
+          "created": 1797456440047,
+          "completed": 1797456441683
+        },
+        "error": {
+          "name": "APIError",
+          "data": {
+            "message": "invalid x-api-key",
+            "statusCode": 401,
+            "isRetryable": false,
+            "responseHeaders": {
+              "cache-control": "no-store",
+              "cf-cache-status": "DYNAMIC",
+              "cf-ray": "a6b0c5831bcf1172-LAX",
+              "connection": "keep-alive",
+              "content-length": "130",
+              "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+              "content-type": "application/json",
+              "date": "Wed, 16 Dec 2026 21:27:20 GMT",
+              "request-id": "req_011Ci67XUJepgFavNwFZ5Gi3",
+              "server": "cloudflare",
+              "server-timing": "x-originResponse;dur=",
+              "x-robots-tag": "none",
+              "x-should-retry": "false"
+            },
+            "responseBody": "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"},\"request_id\":\"REDACTED\"}",
+            "metadata": {
+              "url": "https://api.anthropic.com/v1/messages"
+            }
+          }
+        },
+        "id": "msg_280c0aaee001zUY71a6CXRIUhy",
+        "sessionID": "ses_d7f3f56cdffeqSDhILsS2ytXyh"
+      },
+      "parts": []
+    }
+  ]
+}
