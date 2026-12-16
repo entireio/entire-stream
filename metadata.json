@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.13.8-nightly.202612110619.1cbf12a83",
+  "checkpoint_id": "01M9Y6ZQHBX0BSQZSZA26D6BJQ",
+  "strategy": "manual-commit",
+  "branch": "peyton/live-share",
+  "checkpoints_count": 14,
+  "files_touched": [
+    "internal/livestream/livestream.go",
+    "internal/livestream/query.go",
+    "internal/livestream/share.go",
+    "internal/livestream/share_test.go",
+    "internal/livestream/state.go",
+    "internal/livestream/stream.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 130,
+    "cache_creation_tokens": 277354,
+    "cache_read_tokens": 14517979,
+    "output_tokens": 41113,
+    "api_call_count": 65,
+    "subagent_tokens": {
+      "input_tokens": 594,
+      "cache_creation_tokens": 887719,
+      "cache_read_tokens": 60058467,
+      "output_tokens": 216777,
+      "api_call_count": 297
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 10,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
