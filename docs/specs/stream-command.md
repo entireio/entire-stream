@@ -100,9 +100,12 @@ variable.
    with what was found.
 3. Stream it: history from line 1, then live writes, with its subagents. Status
    goes to the session's log in `.entire/tmp/logs/`.
-4. Run until Ctrl-C. Stopping never sends `session.close`: the stream stays
-   open, and the next `attach` (or an `entire stream claude -- --resume <id>`)
-   resumes it. There is no end signal for a session someone else started.
+4. Run until Ctrl-C, which closes the session's stream (`session.close`) as
+   a Ctrl-C after a launched agent quits does; Claude keeps running. A
+   second Ctrl-C past 2 s, a SIGTERM or a SIGHUP stops at once and leaves
+   the stream open, and the next `attach` (or an `entire stream claude --
+   --resume <id>`) resumes it. There is no end signal for a session someone
+   else started: a session that ends while attached stays open until then.
 
 ### `entire stream list`
 
@@ -183,9 +186,10 @@ entries an earlier development build (of it, or of the ACP prototype's
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session id that isn't followed; the first session's stream
   goes quiet. `list` shows the new id at the top, to `attach` it.
-- An attached session never gets `session.close` (no end signal). It stays open
-  until the next run or the server's retention; after 1 h of silence it drops
-  out of the server's session list, still reachable by id.
+- An attached session gets `session.close` only from a Ctrl-C (no end signal
+  when the agent quits). Stopped otherwise, it stays open until the next run
+  or the server's retention; after 1 h of silence it drops out of the
+  server's session list, still reachable by id (follow-up 118).
 - The `--resume` picker and `--fork-session` without an id are refused.
 
 ## Plan
@@ -232,7 +236,8 @@ Done when:
       terminal while it runs; the summary prints after.
 - [x] `attach claude:<id>` streams history then live, refuses a bare id, a
       subagent id, another checkout's session, and an unknown id; Ctrl-C
-      leaves the stream open and a second `attach` resumes it.
+      closes the stream, a SIGTERM leaves it open and a second `attach`
+      resumes it.
 - [x] `list` prints `claude:<id>` references that `attach` accepts.
 - [x] `entire stream claude` and `attach` write nothing to `.claude/`.
 

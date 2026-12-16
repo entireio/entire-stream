@@ -37,13 +37,22 @@ type AttachConfig struct {
 	Out       io.Writer
 	Status    *Status
 	Follow    func(ctx context.Context, s *Streaming, end <-chan struct{}) error
+	// Quit, when set, is closed with the follow's end at the first Ctrl-C:
+	// the follow closes the session now rather than waiting on (Codex's
+	// drain of a turn still running, which attach doesn't own). A follow
+	// whose wind-down is short anyway leaves it nil.
+	Quit chan struct{}
 }
 
 // Attach claims an existing session, prints its live link, and follows it in
-// the foreground until ctx ends, Follow returns, or the process receives
-// SIGINT, SIGTERM or SIGHUP (detached workers ignore SIGHUP). Stopping leaves
-// the stream open on the server so attaching again (or resuming) picks up
-// from the last ack without closing a session the agent may still be using.
+// the foreground until ctx ends, Follow returns, or a signal stops it. As
+// after a launched agent quits (windDown), the first Ctrl-C (SIGINT) closes
+// the session: the follow's end closes (and Quit), its last lines are read,
+// and session.close is sent and flushed; a Ctrl-C within InterruptGrace of
+// it is the same press doubled. A later Ctrl-C, a SIGTERM or a SIGHUP
+// (detached workers ignore SIGHUP) stops at once and leaves the stream open,
+// so attaching again (or resuming) picks up from the last ack: what
+// `/entire stream off` sends.
 func Attach(ctx context.Context, c AttachConfig) error {
 	detached := IsDetached()
 	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, "entire stream attach")
@@ -58,18 +67,20 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if err := c.Status.toLog(logPath); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
+	var say func(string) // the detached worker's stdout is the startup pipe, gone after the link
 	if c.Out != nil {
 		if detached {
 			fmt.Fprintf(c.Out, "ok %s (%s)\n", s.Link(c.SessionID), c.Agent)
 		} else {
+			say = func(msg string) { fmt.Fprintln(c.Out, "entire stream: "+msg) }
 			fmt.Fprintf(c.Out, "entire stream: %s (%s)\n", s.Link(c.SessionID), c.Agent)
-			fmt.Fprintln(c.Out, "entire stream: press Ctrl-C to stop (the session keeps running; attach again to resume)")
+			fmt.Fprintln(c.Out, "entire stream: press Ctrl-C to close the session's stream (the agent keeps running); a second Ctrl-C stops at once and leaves it open to resume")
 		}
 	}
 	followCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	signals := make(chan os.Signal, 2)
+	signals := make(chan os.Signal, 4)
 	if detached {
 		ignoreDetachedSignals()
 		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -78,19 +89,23 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	}
 	defer signal.Stop(signals)
 
+	end := make(chan struct{})
 	observed := make(chan error, 1)
-	go func() { observed <- c.Follow(followCtx, s, nil) }()
-
+	go func() { observed <- c.Follow(followCtx, s, end) }()
+	windUp := func() {
+		close(end)
+		if c.Quit != nil {
+			close(c.Quit)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- windDown(signals, observed, time.Time{}, windUp, cancel, c.Status, say) }()
 	var followErr error
 	select {
-	case followErr = <-observed:
-	case sig := <-signals:
-		c.Status.Printf("%v: stopping the stream without closing it; attach again to resume", sig)
-		cancel()
-		followErr = <-observed
+	case followErr = <-done:
 	case <-ctx.Done():
 		cancel()
-		followErr = <-observed
+		followErr = <-done
 	}
 	s.Client.Close()
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)

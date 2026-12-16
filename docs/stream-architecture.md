@@ -927,8 +927,11 @@ its agent (so it cannot carry downstream messages, follow-up 114).
 - `entire stream attach [--detach] [--context NAME] [<agent>:<id>]` (`attach.go`):
   dispatches to the agent package's `Attach`, which locates the existing
   session in this checkout, claims it via `agentrun.StartStreaming`, prints
-  the live link, and follows it via `agentrun.Attach` until interrupted
-  (leaving the stream open so re-attaching resumes from the last ack). With
+  the live link, and follows it via `agentrun.Attach` until interrupted:
+  the first Ctrl-C closes the session (`windDown`, shared with `Launch`:
+  the follow's end and, for Codex, its Quit), a later one, a SIGTERM or a
+  SIGHUP stops at once leaving the stream open so re-attaching resumes from
+  the last ack. With
   `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
   its startup line on stdout, prints the link and PID, and returns at once.
   With no reference given, reads the caller's session-ID environment

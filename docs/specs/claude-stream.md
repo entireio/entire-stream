@@ -1564,10 +1564,16 @@ and cloud sessions, and long-running sessions).
   the live link to stdout, and follows the transcript in the foreground
   (`agentrun.Attach`, `end == nil`) through the same pipeline and built-in
   redaction rules as a launched run.
-- `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` (foreground) stops following
-  and exits without closing the stream on the server (the agent may still
-  be running); attaching again resumes from the last acked event with no
-  lost or duplicated events.
+- The first `Ctrl-C` (`SIGINT`) closes the session's stream as after a
+  launched agent quits (`agentrun.windDown`, shared with `Launch`): the
+  follow's end closes, its last lines are read, and `session.close` is sent
+  and flushed; for Codex, `Quit` closes too, so a turn still running isn't
+  waited for (Codex, which attach doesn't own, runs on). A Ctrl-C within
+  2 s of it is the same press doubled. A later Ctrl-C, a `SIGTERM` or a
+  `SIGHUP` (foreground) stops following at once and exits without closing
+  the stream (what the plugins' `/entire stream off` sends); attaching
+  again resumes from the last acked event with no lost or duplicated
+  events.
 
 #### Optional Claude Code plugin (`plugins/claude-code`)
 

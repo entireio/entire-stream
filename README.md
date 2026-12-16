@@ -211,13 +211,14 @@ the agent:
 
 ```sh
 entire stream list --unstreamed           # find its <agent>:<id>
-entire stream attach codex:<id>           # stream it until Ctrl-C
+entire stream attach codex:<id>           # stream it until Ctrl-C, which closes the stream
 entire stream attach --detach codex:<id>  # or in the background: prints the live link and the stop command
 ```
 
 Attaching sends the conversation so far, then each new message live. It
-doesn't own the agent, so it doesn't close the stream when the agent exits:
-stop it with Ctrl-C or the printed stop command. Attaching again picks up
+doesn't own the agent, so it doesn't close the stream when the agent exits.
+Ctrl-C closes it (the agent keeps running); a second Ctrl-C, or the printed
+stop command, stops at once and leaves it open, and attaching again picks up
 from the last acknowledged event. With no `<agent>:<id>`, attach uses the
 session of the agent it runs inside (from `CLAUDE_CODE_SESSION_ID`,
 `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`, `PI_SESSION_ID` or

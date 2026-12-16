@@ -267,7 +267,7 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 				if plural {
 					it = "them"
 				}
-				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of %s, which Codex still runs ('entire stream codex -- resume %s' streams the session again, with %s)", f.r.ID, what, f.r.ID, it)
+				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of %s, which Codex still runs ('%s' streams the session again, with %s)", f.r.ID, what, f.cfg.again(f.r.ID), it)
 				if kids := f.running.kidsStopped(); kids != "" {
 					msg += "; " + kids
 				}
@@ -403,7 +403,7 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 		if len(f.running.kids) > 0 {
 			streams = "the streams"
 		}
-		msg := fmt.Sprintf("Codex session %s: %s wrote nothing for %s after codex exited; stopped streaming and left %s open ('entire stream codex -- resume %s' resumes it)", f.r.ID, what, f.cfg.TurnIdle, streams, f.r.ID)
+		msg := fmt.Sprintf("Codex session %s: %s wrote nothing for %s after codex exited; stopped streaming and left %s open ('%s' resumes it)", f.r.ID, what, f.cfg.TurnIdle, streams, f.cfg.again(f.r.ID))
 		f.saidKids = f.running.kids
 		f.cfg.report(msg)
 		f.cfg.notice(msg)

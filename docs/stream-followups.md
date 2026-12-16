@@ -13,18 +13,22 @@ stream attach` returned in `entire-stream/100` (see 118 and 119 below).
 
 Content the stream must not send, or a stream that silently sends nothing.
 
-- **118. Attached sessions do not auto-close (`entire stream attach`).** _(Command shape)_
-   What: end or close an attached stream once the agent session is gone (or
-   after an idle timeout), instead of leaving the stream unclosed on the
-   server. Why: `agentrun.Attach` passes `end == nil` because it does not own
-   the agent process, so Ctrl-C / `SIGTERM` stops following without sending
-   `session.close`. A `--detach` worker also keeps holding the session lock
-   until explicitly stopped (`kill <pid>` / `taskkill /PID <pid>`). Agent
-   plugins like Claude Code's `$.process.spawn` terminate the worker process
-   on `session.end` (so no worker leaks), but because that stops via `SIGTERM`
-   the server still never receives `session.close`. Where:
-   `internal/stream/agentrun` (`Attach`, `DetachAttach`) and
-   `plugins/claude-code` (e.g. a dedicated close path or idle timeout).
+- **118. Attached sessions do not close when their agent's session ends (`entire stream attach`).** _(Command shape)_
+   What: close an attached stream once the agent session is gone, instead
+   of leaving it open on the server. Why: a Ctrl-C now closes it (as after a
+   launched agent quits), but nothing else does: `agentrun.Attach` doesn't
+   own the agent process, so it never learns the session ended, and a
+   `SIGTERM` (the plugins' stop on session end as on `/entire stream off`)
+   stops without `session.close`. The session then counts as live on the
+   server for an hour (`livesession.IdleAfter`: the live list, the overlap
+   check). A `--detach` worker also keeps holding the session lock until
+   stopped (`kill <pid>` / `taskkill /PID <pid>`). Where: plugin hosts, with
+   170's stdin pipe read as "the session ended" (EOF closes, `SIGTERM` still
+   leaves it open): `internal/stream/agentrun` (`Attach`, `DetachAttach`),
+   `plugins/claude-code` (`$.process.open` and `$.process.end` on
+   `session.end`), `plugins/opencode`, the Pi extension. Attach outside a
+   plugin (in another terminal, or `--detach` from an agent's shell) has no
+   such signal; an idle timeout would close a session that only paused.
 
 - **170. Tie `entire stream attach` lifetime to parent stdin EOF for plugin hosts.** _(Command shape)_
    What: add an opt-in flag (e.g. `--exit-on-stdin-eof`) to `entire stream attach`
@@ -319,6 +323,18 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 ## Medium
 
 Missing features, gaps for less common options, and robustness.
+
+- **171. `list --unstreamed` never shows a new OpenCode session.** _(OpenCode)_
+    What: list the checkout's OpenCode sessions that were never streamed,
+    so `entire stream list --unstreamed` offers `opencode:<id>` to attach.
+    Why: `opencode.List` reads only the session logs entire stream wrote
+    (sessions already streamed from this checkout), so a session started in
+    OpenCode alone is missing, while attach's help, the agents' guide and
+    the README send you to `list --unstreamed` for the reference; found in
+    a live attach test (OpenCode 1.19.6), where the ID had to come from
+    `opencode session list`. Where: `opencode` (`List`: also OpenCode's own
+    session list for this checkout, bounded in time, as `Locate` reads it)
+    and `stream` (`list`).
 
 - **22. Subagents of subagents.** _(Subagents)_ What: link a Claude subagent's own launches
     (`subagent.spawned` on the child's stream). Why: for Claude only root

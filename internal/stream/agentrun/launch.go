@@ -125,39 +125,15 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 		}
 	}
 	close(end)
-	exitedAt := time.Now()
-	var closingAt time.Time // the first Ctrl-C past the grace
-	for observed != nil {
-		select {
-		case err := <-observed:
-			if err != nil {
-				c.Status.Printf("%v", err)
+	if observed != nil {
+		windUp := func() {
+			if c.Quit != nil {
+				close(c.Quit)
 			}
-			observed = nil
-		case sig := <-signals:
-			if sig == os.Interrupt && time.Since(exitedAt) < InterruptGrace {
-				continue // the Ctrl-C that quit the agent, pressed twice
-			}
-			if sig == os.Interrupt && closingAt.IsZero() {
-				// Whoever presses it is done with the session: wind it up
-				// now, so that it doesn't show live with nothing following
-				// it. The agent's TUI is gone: the terminal hears so too.
-				closingAt = time.Now()
-				msg := fmt.Sprintf("Ctrl-C: winding up the session's stream (a Ctrl-C more than %v from now stops at once and leaves it open)", InterruptGrace)
-				c.Status.Line(msg)
-				fmt.Fprintln(c.Errout, msg)
-				if c.Quit != nil {
-					close(c.Quit)
-				}
-				continue
-			}
-			if sig == os.Interrupt && time.Since(closingAt) < InterruptGrace {
-				continue // the same press, doubled from habit
-			}
-			// Stop streaming now rather than after the settle and the
-			// final flush. c.follow only stops the streams.
-			c.Status.Printf("%v: stopping the streams without closing them; the next run resumes them", sig)
-			cancel()
+		}
+		say := func(msg string) { fmt.Fprintln(c.Errout, msg) } // the agent's TUI is gone
+		if err := windDown(signals, observed, time.Now(), windUp, cancel, c.Status, say); err != nil {
+			c.Status.Printf("%v", err)
 		}
 	}
 	return exitCode(c.Program, waitErr)
@@ -177,6 +153,49 @@ func follow(ctx context.Context, end <-chan struct{}, c LaunchConfig) (err error
 		}
 	}()
 	return c.Follow(ctx, end)
+}
+
+// windDown waits for the follow's end (observed), taking signals as the
+// session's stream winds down. The first Ctrl-C (SIGINT) past graceFrom +
+// InterruptGrace winds it up now (windUp: for Attach, closing the follow's
+// end; for Launch, Quit) and says so in the session's log and on the
+// terminal (say, when set);
+// a Ctrl-C within InterruptGrace of graceFrom, or of that first one, is
+// the same press doubled, and is ignored. A later Ctrl-C, a SIGTERM or a
+// SIGHUP stops the streams at once (cancel), leaving them open for the
+// next run. It returns the follow's error.
+func windDown(signals <-chan os.Signal, observed <-chan error, graceFrom time.Time, windUp, cancel func(), status *Status, say func(string)) error {
+	var closingAt time.Time // the first Ctrl-C past the grace
+	for {
+		select {
+		case err := <-observed:
+			return err
+		case sig := <-signals:
+			if sig == os.Interrupt && time.Since(graceFrom) < InterruptGrace {
+				continue // the Ctrl-C that quit the agent, pressed twice
+			}
+			if sig == os.Interrupt && closingAt.IsZero() {
+				// Whoever presses it is done with the session: wind it up
+				// now, so that it doesn't show live with nothing following
+				// it.
+				closingAt = time.Now()
+				msg := fmt.Sprintf("Ctrl-C: winding up the session's stream (a Ctrl-C more than %v from now stops at once and leaves it open)", InterruptGrace)
+				status.Line(msg)
+				if say != nil {
+					say(msg)
+				}
+				windUp()
+				continue
+			}
+			if sig == os.Interrupt && time.Since(closingAt) < InterruptGrace {
+				continue // the same press, doubled from habit
+			}
+			// Stop streaming now rather than after the settle and the
+			// final flush. The follow only stops the streams.
+			status.Printf("%v: stopping the streams without closing them; the next run resumes them", sig)
+			cancel()
+		}
+	}
 }
 
 // InterruptGrace is how long after the agent exits a Ctrl-C is taken for

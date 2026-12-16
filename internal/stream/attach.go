@@ -39,10 +39,11 @@ droid:<session-id> explicitly).
 
 With --detach, starts streaming in the background, prints the live link
 and stop command, and returns immediately (useful from inside an agent
-session). Otherwise runs in the foreground; press Ctrl-C to stop. Because
-attach does not own the agent process, it does not auto-close the session
-when the agent exits (stop it with Ctrl-C or the printed stop command);
-attaching again resumes from the last acked event.
+session). Otherwise runs in the foreground. Because attach does not own the
+agent process, it does not close the session's stream when the agent exits:
+press Ctrl-C to close it (the agent keeps running). A second Ctrl-C, a
+SIGTERM or the printed stop command stops at once and leaves the stream
+open; attaching again resumes from the last acked event.
 
 Examples:
   entire stream attach claude:<session-id>
