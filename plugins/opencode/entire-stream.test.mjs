@@ -48,7 +48,8 @@ function untilEOF(line = "") {
 ended="$(dirname "$0")/ended.log"
 trap 'echo term >> "$ended"; exit 143' TERM
 ${line}
-cat <&0 >/dev/null &
+exec 3<&0 # dash gives a background job /dev/null for stdin, even with <&0
+cat <&3 >/dev/null &
 wait $!
 echo eof >> "$ended"
 `;

@@ -455,7 +455,8 @@ func runPiCommand(t *testing.T, script string, steps ...piCmdStep) ([]piCmdOutco
 func untilEOF(line string) string {
 	return `trap 'echo term >> "$ENTIRE_TEST_ENDED"; exit 143' TERM
 ` + line + `
-cat <&0 >/dev/null &
+exec 3<&0 # dash gives a background job /dev/null for stdin, even with <&0
+cat <&3 >/dev/null &
 wait $!
 echo eof >> "$ENTIRE_TEST_ENDED"
 `
