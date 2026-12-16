@@ -1503,7 +1503,7 @@ Edge cases, checks and tidying.
     (Claude writes its transcript at the first prompt), so it is written to
     stderr while the agent's TUI owns the terminal; a redraw can hide it.
     `attach --detach --share` run from inside the session (it finds the
-    session from the agent's environment; Droid needs `droid:<id>`), or
+    session from the agent's environment), or
     `entire stream share <agent>:<id>`, prints it cleanly, and the
     session's log has it.
     Where: `stream/agentrun` (`share.go`, `Status.Announce`), `plugins/`.

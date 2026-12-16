@@ -258,10 +258,9 @@ entire stream attach --detach --share
 ```
 
 With no `<agent>:<id>`, attach picks up the session it runs in (from
-`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`,
-`PI_SESSION_ID` or `CURSOR_CONVERSATION_ID`; Droid sets none, so pass
-`droid:<id>`), prints the public link and the stop command, and returns, so
-the agent's screen stays yours. The other ways:
+`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID` or
+`PI_SESSION_ID`), prints the public link and the stop command, and returns,
+so the agent's screen stays yours. The other ways:
 
 ```sh
 entire stream claude --share
