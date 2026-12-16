@@ -1,0 +1,1 @@
+{"v":1,"agent":"opencode","cli_version":"0.13.8-nightly.202612110619.1cbf12a83","type":"user","ts":"2026-12-16T21:16:33.241Z","content":[{"id":"prt_280b6cc5c001QiPdQroQ9uxTka","text":"\"Run the shell command 'sleep 60' and wait for it to finish, then reply with exactly: done waiting. Do not read or change any files.\""}]}
