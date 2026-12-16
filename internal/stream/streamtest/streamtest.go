@@ -248,7 +248,8 @@ type shareRefusal struct {
 }
 
 // RefuseShare makes the ingest refuse share POSTs with status and the
-// error code code, as entire-api does (409 "public_sharing_disabled").
+// error code code, as entire-api does (409 "public_sharing_disabled"), in
+// an application/problem+json body.
 func (in *Ingest) RefuseShare(status int, code string) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
@@ -277,16 +278,20 @@ func (in *Ingest) serveShare(w http.ResponseWriter, r *http.Request) {
 	in.shares = append(in.shares, ShareRequest{Method: r.Method, SessionID: id, Opened: len(in.kinds[id]) > 0 && in.kinds[id][0] == KindOpen})
 	refusal := in.shareRefusal
 	in.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 	case refusal != nil:
+		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(refusal.status)
-		if err := json.NewEncoder(w).Encode(map[string]string{"error": refusal.code}); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"type": "https://entire.com/errors/" + refusal.code, "title": http.StatusText(refusal.status),
+			"status": refusal.status, "detail": "refused by the test ingest", "code": refusal.code, "request_id": "req-test",
+		}); err != nil {
 			return // the client reports it
 		}
 	default:
+		w.Header().Set("Content-Type", "application/json")
 		share := ShareID(id)
 		if err := json.NewEncoder(w).Encode(map[string]string{"shareId": share, "cell": ShareCell, "sharePath": "/live/" + ShareCell + "/" + share}); err != nil {
 			return // as above

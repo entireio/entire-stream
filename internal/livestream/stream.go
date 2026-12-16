@@ -662,6 +662,9 @@ func parseResponse(status int, data []byte) response {
 		Code    string `json:"code"`
 		Error   string `json:"error"`
 		Message string `json:"message"`
+		// Detail is an application/problem+json refusal's message, where
+		// entire-api's v1 routes put it (and its code in Code).
+		Detail string `json:"detail"`
 	}
 	r := response{status: status}
 	if json.Unmarshal(data, &v) != nil {
@@ -675,6 +678,9 @@ func parseResponse(status int, data []byte) response {
 	r.message = v.Message
 	if r.message == "" && v.Error != v.Code {
 		r.message = v.Error
+	}
+	if r.message == "" {
+		r.message = v.Detail
 	}
 	r.message = cutText(r.message, maxMessageBytes)
 	return r

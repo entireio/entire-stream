@@ -2,6 +2,7 @@ package livestream_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,22 @@ type shareModel struct {
 	mu      sync.Mutex
 	answer  string
 	refusal int
-	methods []string
+	// wrongCell is how many 409 refusals are wrong_cell before the rest
+	// are refusal's.
+	wrongCell int
+	methods   []string
+}
+
+// writeProblem refuses as entire-api's v1 routes do: application/problem+json.
+func writeProblem(w http.ResponseWriter, status int, code, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(map[string]any{
+		"type": "https://entire.com/errors/" + code, "title": http.StatusText(status),
+		"status": status, "detail": detail, "code": code, "request_id": "req-1",
+	}); err != nil {
+		return // the client went away
+	}
 }
 
 func (m *shareModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,10 +47,13 @@ func (m *shareModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	case r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
+	case m.refusal == http.StatusConflict && m.wrongCell > 0:
+		m.wrongCell--
+		writeProblem(w, m.refusal, "wrong_cell", "this cell's placement is not the repo group's processing primary")
 	case m.refusal == http.StatusConflict:
-		writeJSON(w, m.refusal, compactError{livestream.CodePublicSharingDisabled})
+		writeProblem(w, m.refusal, livestream.CodePublicSharingDisabled, "Public sharing is disabled for this repo")
 	case m.refusal != 0:
-		writeJSON(w, m.refusal, compactError{http.StatusText(http.StatusNotFound)})
+		writeProblem(w, m.refusal, "not_found", "no live session with that id")
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		writeString(w, m.answer)
@@ -92,8 +111,8 @@ func TestShareAndUnshare(t *testing.T) {
 	}
 }
 
-// A refused share is a *ReadError with the server's status and code; an
-// answer without a share ID is an error.
+// A refused share is a *ReadError with the problem's status, code and
+// detail; an answer without a share ID is an error.
 func TestShareRefusals(t *testing.T) {
 	t.Parallel()
 	m, _, c := newShareModel(t, `{"cell":"c1"}`)
@@ -109,9 +128,35 @@ func TestShareRefusals(t *testing.T) {
 		if !errors.As(err, &re) || re.StatusCode != status {
 			t.Fatalf("Share refused with %d: %v", status, err)
 		}
-		if status == http.StatusConflict && re.Message != livestream.CodePublicSharingDisabled {
-			t.Fatalf("409 = %+v, want %s", re, livestream.CodePublicSharingDisabled)
+		if status == http.StatusConflict && (re.Code != livestream.CodePublicSharingDisabled || re.Message != "Public sharing is disabled for this repo") {
+			t.Fatalf("409 = %+v, want %s and its detail", re, livestream.CodePublicSharingDisabled)
 		}
+		if status == http.StatusNotFound && (re.Code != "not_found" || re.Message != "no live session with that id") {
+			t.Fatalf("404 = %+v, want not_found and its detail", re)
+		}
+	}
+}
+
+// A problem+json wrong_cell refreshes the target once and sends the share
+// again.
+func TestShareWrongCell(t *testing.T) {
+	t.Parallel()
+	m, creds, c := newShareModel(t, `{"shareId":"abc","cell":"c1"}`)
+	m.mu.Lock()
+	m.refusal, m.wrongCell = http.StatusConflict, 1
+	m.mu.Unlock()
+	_, err := c.Share(t.Context(), "s1")
+	var re *livestream.ReadError
+	if !errors.As(err, &re) || re.Code != livestream.CodePublicSharingDisabled {
+		t.Fatalf("Share after wrong_cell: %v, want the next refusal", err)
+	}
+	creds.mu.Lock()
+	refreshed := creds.targetRefresh
+	creds.mu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if refreshed != 1 || len(m.methods) != 2 {
+		t.Fatalf("target refreshed %d times over %v, want once over two POSTs", refreshed, m.methods)
 	}
 }
 

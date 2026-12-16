@@ -106,7 +106,7 @@ func publicLink(apiURL, web string, share livestream.Share) string {
 func shareRefusal(err error, program, id string) string {
 	var re *livestream.ReadError
 	switch {
-	case errors.As(err, &re) && re.StatusCode == http.StatusConflict && (re.Code == livestream.CodePublicSharingDisabled || re.Message == livestream.CodePublicSharingDisabled):
+	case errors.As(err, &re) && re.StatusCode == http.StatusConflict && re.Code == livestream.CodePublicSharingDisabled:
 		return "Not shared publicly: public sharing is off for this repo (a repo admin can allow it on Entire)"
 	case errors.As(err, &re) && re.StatusCode == http.StatusNotFound:
 		return fmt.Sprintf("Not shared publicly: the server has no live session %s of yours to share (or can't share live sessions yet)", id)
