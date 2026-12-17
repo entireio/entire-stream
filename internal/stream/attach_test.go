@@ -311,13 +311,14 @@ func TestConsoleSlashCommands(t *testing.T) {
 
 func TestAttachConsoleRejectsDetach(t *testing.T) {
 	var out, errout bytes.Buffer
-	err := Run(t.Context(), []string{attachCmd, "--console", "--detach", "claude:abc"}, strings.NewReader(""), &out, &errout)
+	err := Run(t.Context(), []string{attachCmd, consoleFlagTest, "--detach", "claude:abc"}, strings.NewReader(""), &out, &errout)
 	if err == nil || !strings.Contains(err.Error(), "--console cannot be combined with --detach") {
 		t.Fatalf("err = %v, want --console/--detach conflict", err)
 	}
 }
 
 const (
+	consoleFlagTest     = "--console"
 	shutdownEOF         = "EOF"
 	shutdownCancel      = "cancel"
 	shutdownSession     = "session.end"
@@ -451,7 +452,7 @@ func runConsoleAttach(t *testing.T, shutdown string) {
 		expected = "console.unavailable"
 	}
 	var out, errout bytes.Buffer
-	args := []string{attachCmd, "--console", "--agent-version", "2.1.345", "claude:" + id}
+	args := []string{attachCmd, consoleFlagTest, "--agent-version", "2.1.345", "claude:" + id}
 	if shutdown != shutdownEOF {
 		driveConsoleShutdown(t, shutdown, expected, transcript, e.repo, id, args, &pageEnd, &out, &errout)
 	} else if err := Run(t.Context(), args, strings.NewReader(""), &out, &errout); err != nil {
@@ -594,6 +595,16 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 	for _, text := range []string{"message 1", "message 2", "message 3"} {
 		if bytes.Count(wire, []byte(text)) != 1 {
 			t.Fatalf("wrong number of %s: %s", text, wire)
+		}
+	}
+}
+
+func TestConsoleUnsupportedAgent(t *testing.T) {
+	t.Parallel()
+	for _, ref := range []string{"pi:abc", "opencode:abc"} {
+		err := Run(t.Context(), []string{attachCmd, consoleFlagTest, ref}, strings.NewReader(""), io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "--console is not supported") {
+			t.Fatalf("%s: %v", ref, err)
 		}
 	}
 }

@@ -130,6 +130,11 @@ func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.
 	default:
 		return fmt.Errorf("attach takes at most one <agent>:<session-id> reference, got %d", len(pos))
 	}
+	// Only the Claude plugin implements the complete control protocol. Other
+	// agents remain watch-only until their adapters support targeted controls.
+	if consoleMode && agentName != claude.Name {
+		return fmt.Errorf("attach: --console is not supported for %s", agentName)
+	}
 	if detach && !agentrun.IsDetached() {
 		childArgs := []string{attachCmd}
 		if o.Context != "" {

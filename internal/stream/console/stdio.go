@@ -245,7 +245,9 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 	initMode := cfg.PermissionMode
 	initCtrl := controlForMode(initMode)
 
-	agentInfo := &livestream.HostAgent{Name: cfg.AgentName, Version: cfg.AgentVersion}
+	agentInfo := &livestream.HostAgent{Name: cfg.AgentName, Version: cfg.AgentVersion,
+		Capabilities: &livestream.HostCapabilities{Prompt: true, Stop: true, Decision: true, End: true, Commands: cfg.AllowedSlashCommands},
+	}
 	reg, err := registerHostWithWait(ctx, cfg.Client, cfg.SessionID, livestream.HostRegister{
 		HostID:  hostID,
 		Machine: machine,
