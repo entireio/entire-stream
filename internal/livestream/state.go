@@ -255,11 +255,15 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 	if err != nil {
 		return err
 	}
+	// The record first: a lock held names its holder, never the one a
+	// crashed run left (HeldBy).
+	writeHolder(lock, st.holder)
 	path := filepath.Join(st.dir.Name(), name+".json")
 	e, err := readEntry(st.dir, name+".json")
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case errors.Is(err, errNotRegular):
+		_ = lock.Truncate(0) //nolint:errcheck // best effort, as on release
 		_ = lock.Close()
 		return fmt.Errorf("the stream state %s: %w", path, err)
 	case err != nil:
@@ -269,9 +273,6 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 	default:
 		st.entries[id] = e
 	}
-	// Only a lock kept names its holder: a claim that fails above leaves no
-	// record (close clears it on release).
-	writeHolder(lock, st.holder)
 	st.locks[id] = lock
 	return nil
 }

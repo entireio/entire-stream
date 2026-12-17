@@ -92,6 +92,9 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	} else {
 		signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	}
+	if closeRequest != nil {
+		signal.Notify(signals, closeRequest)
+	}
 	defer signal.Stop(signals)
 
 	var ended <-chan struct{} // nil, never closed, without --host-pid
@@ -118,6 +121,7 @@ func Attach(ctx context.Context, c AttachConfig) error {
 		followErr = <-done
 	}
 	s.Client.Close()
+	c.Status.resumer = "attaching again"
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
 	return followErr
 }
@@ -127,6 +131,7 @@ func Attach(ctx context.Context, c AttachConfig) error {
 type DetachAttachConfig struct {
 	Bin     string        // executable to run; defaults to os.Executable()
 	Args    []string      // arguments for the detached worker (never including --detach)
+	Ref     string        // the session's <agent>:<id>, for the stop command printed
 	Out     io.Writer     // where the live link and stop instructions are printed
 	Timeout time.Duration // startup timeout; defaults to detachStartTimeout
 }
@@ -200,7 +205,7 @@ func DetachAttach(ctx context.Context, c DetachAttachConfig) error {
 		if link, ok := strings.CutPrefix(res.line, "ok "); ok {
 			if c.Out != nil {
 				fmt.Fprintf(c.Out, "entire stream: %s\n", link)
-				fmt.Fprintf(c.Out, "entire stream: streaming in the background (pid %d); to stop: %s\n", pid, stopHint(pid))
+				fmt.Fprintf(c.Out, "entire stream: streaming in the background (pid %d); to stop: entire stream stop %s (--close: and close its stream)\n", pid, c.Ref)
 			}
 			return nil
 		}

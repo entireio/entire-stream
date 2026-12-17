@@ -23,6 +23,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 const STATUS_KEY = "entire-stream";
 const START_TIMEOUT_MS = 10_000;
+// An entire run that hasn't answered by then is killed: attach --detach waits
+// up to 60 s for its worker, stop up to 20 s for the stream's end.
+const ATTACH_TIMEOUT_MS = 90_000;
+const STOP_TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 
@@ -37,14 +41,23 @@ type StreamState = {
 	started: Promise<boolean>;
 };
 
-type Run = { code: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException };
+type Run = { code: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException; timedOut?: string };
 
 // runEntire runs `entire args...` in cwd (no shell) and resolves when it
-// exits, with the end of its output; it never rejects.
-function runEntire(args: string[], cwd: string): Promise<Run> {
-	return new Promise((done) => {
+// exits, with the end of its output; it never rejects. A run still going
+// after timeoutMs is killed and resolves at once as a failure (timedOut).
+function runEntire(args: string[], cwd: string, timeoutMs: number): Promise<Run> {
+	return new Promise((resolveRun) => {
 		let stdout = "";
 		let stderr = "";
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let settled = false;
+		const done = (r: Run) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolveRun(r);
+		};
 		const tail = (buf: string, chunk: Buffer | string) => (buf + chunk.toString()).slice(-MAX_OUTPUT_CHARS);
 		try {
 			const child = spawn("entire", args, { cwd, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -52,6 +65,14 @@ function runEntire(args: string[], cwd: string): Promise<Run> {
 			child.stderr?.on("data", (c) => (stderr = tail(stderr, c)));
 			child.on("error", (error: NodeJS.ErrnoException) => done({ code: null, stdout, stderr, error }));
 			child.on("close", (code) => done({ code, stdout, stderr }));
+			timer = setTimeout(() => {
+				child.kill();
+				// Don't wait for the pipes: something the child started may hold them.
+				child.stdout?.destroy();
+				child.stderr?.destroy();
+				const what = `\`entire ${args.slice(0, 2).join(" ")}\``;
+				done({ code: null, stdout, stderr, timedOut: `${what} did not finish in ${Math.round(timeoutMs / 1000)} seconds (stopped it)` });
+			}, timeoutMs);
 		} catch (err) {
 			done({ code: null, stdout, stderr, error: err as NodeJS.ErrnoException });
 		}
@@ -60,6 +81,7 @@ function runEntire(args: string[], cwd: string): Promise<Run> {
 
 // failure is why a run failed, in a line.
 function failure(r: Run): string {
+	if (r.timedOut) return r.timedOut;
 	if (r.error?.code === "ENOENT") return "Could not find `entire` on PATH. Install the Entire CLI and try again.";
 	if (r.error) return clean(r.error.message);
 	const out = (r.stderr.trim() || r.stdout.trim()).split("\n").pop() || "";
@@ -79,6 +101,7 @@ function parseLiveLine(text: string): { url: string | null } | null {
 }
 
 function formatAttachError(r: Run): string {
+	if (r.timedOut) return `Could not start streaming: ${failure(r)}`;
 	if (r.error) {
 		return r.error.code === "ENOENT" ? failure(r) : `Could not start streaming: ${failure(r)}`;
 	}
@@ -86,14 +109,17 @@ function formatAttachError(r: Run): string {
 	if (/no such Pi session/i.test(msg)) {
 		return "Waiting for the first message in this session — send a message first, then run /entire stream again.";
 	}
-	if (/already being streamed|ErrSessionLocked/i.test(msg)) {
-		return `This session is already being streamed (${failure(r)}).`;
-	}
-	if (/unknown command "stream"|plugin.*not installed/i.test(msg)) {
-		return "The entire-stream plugin is not installed. Run `entire plugin install stream` and try again.";
-	}
 	if (/unexpected argument "attach"|unknown command "attach"|not defined: -host-pid/i.test(msg)) {
 		return "Your entire-stream plugin is too old for /entire stream. Run `entire plugin upgrade stream` and try again.";
+	}
+	if (/^Usage:\s*\n\s*entire \[flags\]|unknown command "stream"|plugin.*not installed/im.test(msg)) {
+		return "The entire-stream plugin is not installed. Run `entire plugin install stream` and try again.";
+	}
+	if (/does not support 'entire redaction-config'/i.test(msg)) {
+		return "Your Entire CLI is too old for repository/user redaction rules: upgrade `entire` to v0.14.1 or later (or set ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION=1 to stream with built-in rules only).";
+	}
+	if (/already being streamed|ErrSessionLocked/i.test(msg)) {
+		return `This session is already being streamed (${failure(r)}).`;
 	}
 	return `Could not start streaming: ${failure(r)}`;
 }
@@ -174,7 +200,7 @@ export default function (pi: ExtensionAPI) {
 		const wait = cur.started
 			.then(async (started) => {
 				if (!started) return { stopped: true };
-				const r = await runEntire(args, cur.cwd);
+				const r = await runEntire(args, cur.cwd, STOP_TIMEOUT_MS);
 				return r.code === 0 ? { stopped: true } : { stopped: true, error: failure(r) };
 			})
 			.finally(() => {
@@ -193,8 +219,10 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
+	// Pi's quit doesn't wait for the close: the background attach closes the
+	// stream itself when Pi's process ends (--host-pid).
 	pi.on("session_shutdown", (_event, ctx) => {
-		return stopStream(ctx, "end").then(() => undefined);
+		void stopStream(ctx, "end");
 	});
 
 	const runStreamAction = async (
@@ -250,7 +278,9 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 			if (active) {
-				await stopStream(ctx);
+				// Another session's stream (a switch whose session_start didn't
+				// close it): that session is over, so close it as a switch does.
+				await stopStream(ctx, "end");
 				// stopStream increments generation; reclaim it only if nothing else intervened.
 				if (generation !== myGen + 1) {
 					return { msg: "Streaming cancelled.", level: "info" };
@@ -276,7 +306,7 @@ export default function (pi: ExtensionAPI) {
 
 		// attach starts the stream in the background and exits; with Pi's pid,
 		// that stream closes by itself when Pi exits or dies.
-		const run = runEntire(["stream", "attach", "--detach", "--host-pid", String(process.pid), `pi:${id}`], ctx.cwd);
+		const run = runEntire(["stream", "attach", "--detach", "--host-pid", String(process.pid), `pi:${id}`], ctx.cwd, ATTACH_TIMEOUT_MS);
 		const state: StreamState = {
 			sessionId: id,
 			cwd: ctx.cwd,

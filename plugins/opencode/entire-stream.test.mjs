@@ -41,6 +41,7 @@ exit 9
   });
   return {
     dir,
+    argsFile,
     readArgs: () => {
       try {
         return readFileSync(argsFile, "utf8").trim().split("\n").filter(Boolean);
@@ -58,7 +59,7 @@ function liveAttach({ url, delay } = {}) {
   return `${delay ? `sleep ${delay}\n` : ""}for a; do ref="$a"; done
 sid="\${ref#opencode:}"
 echo "entire stream: live: session $sid at ${link} (OpenCode)"
-echo "entire stream: streaming in the background (pid 4242); to stop: kill 4242"
+echo "entire stream: streaming in the background (pid 4242); to stop: entire stream stop opencode:$sid"
 exit 0`;
 }
 
@@ -84,6 +85,11 @@ async function waitFor(check, ms = 5000) {
     if (Date.now() > until) throw new Error("timed out");
     await new Promise((r) => setTimeout(r, 10));
   }
+}
+
+// lastParagraph is the reply itself, without the prompt around it.
+function lastParagraph(text) {
+  return text.split("\n\n").at(-1);
 }
 
 const ATTACH = (sid) => `stream attach --detach --host-pid ${process.pid} opencode:${sid}`;
@@ -131,13 +137,13 @@ test("session.deleted closes that session's stream only; dispose closes the rest
   await run(hooks, "ses_b", "stream");
 
   await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_a" } } } });
-  assert.equal(env.readArgs().at(-1), "stream stop --close opencode:ses_a");
+  await waitFor(() => env.readArgs().at(-1) === "stream stop --close opencode:ses_a");
 
   assert.match(await run(hooks, "ses_a", "stream status"), /Not streaming/);
   assert.match(await run(hooks, "ses_b", "stream status"), /Streaming session ses_b/);
 
   await hooks.dispose();
-  assert.equal(env.readArgs().at(-1), "stream stop --close opencode:ses_b");
+  await waitFor(() => env.readArgs().at(-1) === "stream stop --close opencode:ses_b");
   assert.equal(env.readArgs().filter((a) => a.startsWith("stream stop")).length, 2);
   assert.match(await run(hooks, "ses_b", "stream status"), /Not streaming/);
 });
@@ -149,6 +155,7 @@ test("server.instance.disposed closes every stream", async (t) => {
   await run(hooks, "ses_d1", "stream");
   await run(hooks, "ses_d2", "stream");
   await hooks.event({ event: { type: "server.instance.disposed" } });
+  await waitFor(() => env.readArgs().filter((a) => a.startsWith("stream stop")).length === 2);
 
   const stops = env.readArgs().filter((a) => a.startsWith("stream stop")).sort();
   assert.deepEqual(stops, ["stream stop --close opencode:ses_d1", "stream stop --close opencode:ses_d2"]);
@@ -172,16 +179,21 @@ test("explains a missing session and refuses an invalid session ID", async (t) =
   assert.match(await run(hooks, "ses_1", "stream status"), /Not streaming/);
 });
 
-test("explains an already streamed session", async (t) => {
-  const env = withFakeEntire(t, {
-    attach: failWith("entire stream: opencode:ses_1 is already being streamed (pid 77)"),
-  });
-  const hooks = await EntireStreamPlugin({ directory: env.dir });
-  assert.match(await run(hooks, "ses_1", "stream"), /already being streamed/);
-});
-
 for (const [name, stderr, want] of [
-  ["a missing stream plugin (usage output)", "Usage:\n  entire [flags]\n  entire [command]", /entire plugin install stream/],
+  [
+    "an already streamed session",
+    "entire stream: opencode:ses_1 is already being streamed (pid 77)",
+    /^This session is already being streamed by another run \(for example `entire stream opencode`\)\.$/,
+  ],
+  [
+    "a missing stream plugin (usage output)",
+    "Usage:\n  entire [flags]\n  entire [command]",
+    /^The entire-stream plugin is not installed\. Run `entire plugin install stream` and try again\.$/,
+  ],
+  ["a missing stream plugin (unknown command)", 'Error: unknown command "stream" for "entire"', /entire plugin install stream/],
+  ["a stream plugin that is not installed", "Error: plugin stream is not installed", /entire plugin install stream/],
+  ["a stream plugin with unexpected attach", 'Error: unexpected argument "attach"', /entire plugin upgrade stream/],
+  ["an unknown failure", "some noise\nentire stream: something else broke", /^Could not start streaming: entire stream: something else broke$/],
   [
     "an Entire CLI without redaction-config",
     "start the live stream: load redaction config: your entire CLI does not support 'entire redaction-config'; upgrade entire",
@@ -193,7 +205,7 @@ for (const [name, stderr, want] of [
   test(`explains ${name}`, async (t) => {
     const env = withFakeEntire(t, { attach: failWith(stderr) });
     const hooks = await EntireStreamPlugin({ directory: env.dir });
-    assert.match(await run(hooks, "ses_1", "stream"), want);
+    assert.match(lastParagraph(await run(hooks, "ses_1", "stream")), want);
     assert.match(await run(hooks, "ses_1", "stream status"), /Not streaming/);
     await hooks.dispose();
     assert.equal(env.readArgs().length, 1, "nothing to stop");
@@ -293,6 +305,109 @@ test("a failing stream stop is reported", async (t) => {
   // A failing close (best effort) is toasted.
   await run(hooks, "ses_2", "stream");
   await hooks.event({ event: { type: "session.deleted", properties: { sessionID: "ses_2" } } });
-  assert.equal(env.readArgs().at(-1), "stream stop --close opencode:ses_2");
-  assert.ok(toasts.some((x) => x.variant === "error" && /Could not close the stream: .*is not being streamed/.test(x.message)));
+  await waitFor(() =>
+    toasts.some((x) => x.variant === "error" && /Could not close the stream: .*is not being streamed/.test(x.message)),
+  );
+});
+
+test("dispose and session.deleted don't wait for the close", async (t) => {
+  const env = withFakeEntire(t, { stop: "sleep 1\nexit 0" });
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  await run(hooks, "ses_1", "stream");
+  await run(hooks, "ses_2", "stream");
+
+  let began = Date.now();
+  await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_1" } } } });
+  assert.ok(Date.now() - began < 500, "session.deleted waited for the close");
+
+  began = Date.now();
+  await hooks.dispose();
+  assert.ok(Date.now() - began < 500, "dispose waited for the close");
+
+  await waitFor(() => env.readArgs().filter((a) => a.startsWith("stream stop --close")).length === 2);
+});
+
+test("a start waits for a close still in progress on the same session", async (t) => {
+  const env = withFakeEntire(t, {
+    stop: `sleep 0.3\necho "stopped" >> "$ARGS_FILE"\nexit 0`,
+  });
+  process.env.ARGS_FILE = env.argsFile;
+  t.after(() => delete process.env.ARGS_FILE);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  await run(hooks, "ses_1", "stream");
+  await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_1" } } } });
+  assert.match(await run(hooks, "ses_1", "stream"), /Streaming to Entire/);
+  assert.deepEqual(env.readArgs(), [ATTACH("ses_1"), "stream stop --close opencode:ses_1", "stopped", ATTACH("ses_1")]);
+});
+
+test("a close refused on Windows is not toasted", async (t) => {
+  const env = withFakeEntire(t, {
+    stop: failWith(
+      "entire stream: closing an attach's stream from another process isn't supported on Windows: the stream closes when OpenCode exits",
+    ),
+  });
+  const { toasts, client } = recordToasts();
+  const hooks = await EntireStreamPlugin({ directory: env.dir, client });
+
+  await run(hooks, "ses_1", "stream");
+  await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_1" } } } });
+  await run(hooks, "ses_2", "stream");
+  await hooks.dispose();
+  await waitFor(() => env.readArgs().filter((a) => a.startsWith("stream stop --close")).length === 2);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(
+    toasts.filter((x) => x.variant === "error"),
+    [],
+  );
+});
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readPid(file) {
+  try {
+    return Number(readFileSync(file, "utf8").trim()) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+test("a hung attach is killed after runTimeoutMs and reported", async (t) => {
+  const env = withFakeEntire(t, { attach: `echo $$ > "$PID_FILE"\nexec sleep 30` });
+  const pidFile = path.join(env.dir, "pid");
+  process.env.PID_FILE = pidFile;
+  t.after(() => delete process.env.PID_FILE);
+  const { toasts, client } = recordToasts();
+  const hooks = await EntireStreamPlugin({ directory: env.dir, client }, { runTimeoutMs: 300 });
+
+  const reply = await run(hooks, "ses_1", "stream");
+  assert.match(lastParagraph(reply), /^Could not start streaming: `entire stream attach` did not finish in time/);
+  assert.equal(toasts.at(-1).variant, "error");
+  assert.match(await run(hooks, "ses_1", "stream status"), /Not streaming/);
+  const pid = readPid(pidFile);
+  assert.ok(pid > 0);
+  await waitFor(() => !alive(pid));
+});
+
+test("a hung stop is killed after runTimeoutMs and reported", async (t) => {
+  const env = withFakeEntire(t, { stop: `echo $$ > "$PID_FILE"\nexec sleep 30` });
+  const pidFile = path.join(env.dir, "pid");
+  process.env.PID_FILE = pidFile;
+  t.after(() => delete process.env.PID_FILE);
+  const hooks = await EntireStreamPlugin({ directory: env.dir }, { runTimeoutMs: 300 });
+
+  await run(hooks, "ses_1", "stream");
+  const off = await run(hooks, "ses_1", "stream off");
+  assert.match(lastParagraph(off), /^Could not stop streaming: `entire stream stop` did not finish in time/);
+  const pid = readPid(pidFile);
+  assert.ok(pid > 0);
+  await waitFor(() => !alive(pid));
 });

@@ -1588,19 +1588,26 @@ and cloud sessions, and long-running sessions).
 - `entire stream stop [--close] <agent>:<id>` (`agentrun.StopAttach`)
   stops the attach streaming a session in this checkout: the holder of the
   session's lock now (`livestream.HeldBy`, which tries the lock without
-  waiting, so a record a crashed run left names no one), and only if it is
-  an attach (`agentrun.AttachHolder`): a launched run owns its agent, which
-  a signal would stop too. Without `--close` it sends SIGTERM (the stream
-  stays open); with it SIGINT, a first Ctrl-C (the stream is closed; not on
-  Windows, which has no Ctrl-C to send another process: there it refuses,
-  and the host-pid close still works). It waits for the lock to be let go
-  (10 s, or 20 s for a close).
+  waiting, so a record a crashed run left names no one; a claim writes its
+  record as soon as it has the lock), only if it is an attach
+  (`agentrun.AttachHolder`; a launched run owns its agent, which a signal
+  would stop too), and only for the agent named (another agent's log for
+  the ID refuses it). Without `--close` it sends SIGTERM (the stream stays
+  open); with it a close request (SIGUSR1): a first Ctrl-C's close that is
+  never "stop at once", so a second `stop --close`, or one while a Ctrl-C
+  or the host's exit already closes it, leaves the close running (not on
+  Windows, which has no signal to send another process: there it refuses,
+  and the host-pid close still works). It waits, reading the lock's record
+  (never trying the lock), for attach to let the session go (10 s, or 20 s
+  for a close), then reads the session's saved stream: a close the server
+  didn't acknowledge is an error saying the stream is still open. `attach
+  --detach` prints `entire stream stop <agent>:<id>` as its stop command.
 
 #### Optional Claude Code plugin (`plugins/claude-code`)
 
 An optional Claude Code plugin module registers `/entire` with `/entire stream`, `/entire stream off`, and `/entire stream status`, plus a passive, watch-only `stream` tool (`mcp__entire-stream__stream`, actions `start`, `stop`, `status`) for natural-language requests in chat. It is installed from this repository's marketplace (`.claude-plugin/marketplace.json`) or loaded with `claude --plugin-dir plugins/claude-code`. It writes nothing to Claude's settings and does nothing until invoked:
 
-- `/entire stream` validates the current `$.session.id()` and runs `entire stream attach --detach --host-pid $CLAUDE_PID claude:<id>` (`$.process.run`; `CLAUDE_PID` from `$.process.hookEnv()`), which starts the stream in the background and returns its live link. `/entire stream off` and the tool's `stop` run `entire stream stop claude:<id>` (the stream stops, left open, to resume) and report a failure. The session's end runs `entire stream stop --close claude:<id>` without waiting (Claude Code bounds the hook at 1.5 s); Claude Code's exit, crash or kill closes the stream through `--host-pid`. An off while the start still runs stops what it started once it is live. It waits up to 10 seconds for the `live:` line, then returns and lets the stream keep starting in the background. It runs mid-turn (`immediate`). It says that teammates see the conversation so far: `attach` sends the session from its start (or from the last acked event). It does not show the `live:` line's URL, which is the API's event stream, not a page.
+- `/entire stream` validates the current `$.session.id()` and runs `entire stream attach --detach --host-pid $CLAUDE_PID claude:<id>` (`$.process.run`; `CLAUDE_PID` from `$.process.hookEnv()`), which starts the stream in the background and returns its live link. `/entire stream off` and the tool's `stop` run `entire stream stop claude:<id>` (the stream stops, left open, to resume) and report a failure; an off while the start still runs waits for it, then stops what it started. The session's end runs `entire stream stop --close claude:<id>` without waiting (Claude Code bounds the hook at 1.5 s); a start still running is closed once it is live. A start waits for the same session's stop or close still running. Claude Code's exit, crash or kill closes the stream through `--host-pid`. It waits up to 10 seconds for the `live:` line, then returns and lets the stream keep starting in the background. It runs mid-turn (`immediate`). It says that teammates see the conversation so far: `attach` sends the session from its start (or from the last acked event). It does not show the `live:` line's URL, which is the API's event stream, not a page.
 - `mcp__entire-stream__stream` shares the same per-session lifecycle and status line as `/entire stream`. A fail-closed `tool.check` hook (with `.catch`) returns `decision: "allow"` only for `status` and `decision: "ask"` for `start`, `stop` (so prompt injection cannot silently cut off teammates' live view), and unknown/malformed actions; `tool.run` propagates `isError: true` on start or validation failures and in `.catch`.
 - A failure to start is explained: no transcript on disk yet (send a message first), a stream plugin without `attach` or `--host-pid` (upgrade it), no stream plugin (install it), a session another run already streams, or a binary that cannot be started. The plugin's `entireBinary` option (`userConfig`) sets the path to `entire` for a Claude Code whose `PATH` lacks it.
 - `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) close the session's stream and say so: each ends the session the person opted in for, and the next one streams only after `/entire stream` or a confirmed `stream` tool prompt. A background stream that stops by itself isn't heard of here: `entire stream list` shows its streamer.
@@ -1619,8 +1626,10 @@ background and returns its live link, tracks streams per session ID, reports
 built-in, repository, and user redaction, and shows a TUI toast when
 available. `/entire stream off` runs `entire stream stop opencode:<id>`,
 leaving the stream open; `session.deleted`, `server.instance.disposed` and
-`dispose()` run `entire stream stop --close`; OpenCode's exit, crash or kill
-closes the stream through `--host-pid`. Because OpenCode 1.x's
+`dispose()` start `entire stream stop --close` without waiting for it (a
+failure is toasted, but for Windows' refusal); OpenCode's exit, crash or
+kill closes the stream through `--host-pid`. Each `entire` run is killed
+past 90 s (attach) or 30 s (stop). Because OpenCode 1.x's
 `command.execute.before` hook cannot suppress the model turn, each `/entire`
 command also echoes the status message through one model turn.
 
@@ -1638,9 +1647,10 @@ run `entire stream attach --detach --host-pid <Pi's pid> pi:<id>`, which starts
 the stream in the background and returns its live link, show `● streaming` in
 Pi's status bar, and report built-in, repository, and user redaction rules.
 `/entire stream off` runs `entire stream stop pi:<id>`, leaving the stream
-open; a session switch (`session_start`) and `session_shutdown` run `entire
-stream stop --close`; Pi's exit, crash or kill closes the stream through
-`--host-pid`.
+open; a session switch (`session_start`) and `session_shutdown` start
+`entire stream stop --close` without waiting for it; Pi's exit, crash or
+kill closes the stream through `--host-pid`. Each `entire` run is killed
+past 90 s (attach) or 30 s (stop).
 
 ### `entire stream list`
 

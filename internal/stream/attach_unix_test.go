@@ -21,6 +21,9 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
+// detachHelperRun runs TestAttachDetachHelper as the detached worker.
+const detachHelperRun = "-test.run=^TestAttachDetachHelper$"
+
 // TestAttachDetachHelper is re-executed by TestAttachDetachAndSIGTERM with
 // ENTIRE_STREAM_ATTACH_DETACHED=1 so DetachAttach runs the real Run() path.
 func TestAttachDetachHelper(t *testing.T) {
@@ -42,7 +45,7 @@ func TestAttachDetachAndSIGTERM(t *testing.T) {
 	streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(e.repo, id, 1))
 
 	helperArgs := func(ref string) []string {
-		return []string{detachHelperRun, "--", attachCmd, ref}
+		return []string{detachHelperRun, "--", attachCmd, hostPIDFlag, strconv.Itoa(os.Getpid()), ref}
 	}
 
 	// Missing session reports its error through the startup pipe.
@@ -210,36 +213,16 @@ func TestAttachDetachHostPIDClosesWhenTheHostExits(t *testing.T) {
 	clearCallerSessionEnvs(t)
 	e := newListEnv(t)
 	const id = "abababab-abab-4bab-8bab-abababababab"
-	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
 	host := exec.CommandContext(t.Context(), "sleep", "60")
 	if err := host.Start(); err != nil {
 		t.Fatal(err)
 	}
 	go func() { _ = host.Wait() }() //nolint:errcheck // killed below
-	var out bytes.Buffer
-	if err := agentrun.DetachAttach(t.Context(), agentrun.DetachAttachConfig{
-		Bin:  os.Args[0],
-		Args: []string{detachHelperRun, "--", attachCmd, hostPIDFlag, strconv.Itoa(host.Process.Pid), "claude:" + id},
-		Out:  &out,
-	}); err != nil {
-		t.Fatalf("DetachAttach: %v", err)
-	}
-	m := regexp.MustCompile(`pid ([0-9]+)`).FindStringSubmatch(out.String())
-	if m == nil {
-		t.Fatalf("stdout = %q, want pid", out.String())
-	}
-	pid, _ := strconv.Atoi(m[1])                                 //nolint:errcheck // digits by the pattern
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGTERM) }) //nolint:errcheck // gone already, mostly
-	streamtest.WaitFor(t, "history delivered", func() bool { return len(e.in.Events(id)) >= 1 })
+	pid := detachAttach(t, e, id, hostPIDFlag, strconv.Itoa(host.Process.Pid))
 
 	_ = host.Process.Kill() //nolint:errcheck // the host's death is the point
-	var ws syscall.WaitStatus
-	streamtest.WaitFor(t, "the worker gone", func() bool {
-		wpid, err := syscall.Wait4(pid, &ws, syscall.WNOHANG, nil)
-		return err == nil && wpid == pid
-	})
-	if !ws.Exited() || ws.ExitStatus() != 0 {
-		t.Fatalf("worker status = %v, want a clean exit", ws)
+	if !reaped(t, pid) {
+		t.Fatal("the worker didn't exit cleanly")
 	}
 	if stored := e.in.Stored(id); stored[len(stored)-1] != streamtest.KindClose {
 		t.Fatalf("stored kinds = %v, want the session closed", stored)

@@ -64,7 +64,7 @@ func runStop(ctx context.Context, args []string, out, errout io.Writer) error {
 	if closing {
 		wait = closeWait
 	}
-	h, err := agentrun.StopAttach(project.Repo, id, closing, wait)
+	h, err := agentrun.StopAttach(project.Repo, agentName, id, closing, wait)
 	if err != nil {
 		return err
 	}

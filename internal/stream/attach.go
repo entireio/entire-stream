@@ -48,8 +48,8 @@ stream stop' stops at once and leaves the stream open; attaching again
 resumes from the last acked event.
 
 With --host-pid (for agent plugins, with --detach), attach closes the
-session's stream when that process exits, quit, crashed or killed: the
-plugin's host, so attach never outlives it.
+session's stream when that process exits (quits, crashes or is killed):
+the plugin's host, so attach never outlives it.
 
 Examples:
   entire stream attach claude:<session-id>
@@ -129,7 +129,7 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 			childArgs = append(childArgs, "--host-pid", strconv.Itoa(o.HostPID))
 		}
 		childArgs = append(childArgs, agentName+":"+id)
-		return agentrun.DetachAttach(ctx, agentrun.DetachAttachConfig{Args: childArgs, Out: out})
+		return agentrun.DetachAttach(ctx, agentrun.DetachAttachConfig{Args: childArgs, Ref: agentName + ":" + id, Out: out})
 	}
 	var runErr error
 	switch agentName {

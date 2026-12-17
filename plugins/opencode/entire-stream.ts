@@ -17,10 +17,15 @@
 // itself when OpenCode's process exits (quit, crash, kill). /entire stream off
 // runs `entire stream stop opencode:<id>` (the stream stays open, to resume);
 // the session's deletion and the plugin's disposal run `entire stream stop
-// --close opencode:<id>` (the stream is closed).
+// --close opencode:<id>` (the stream is closed) without OpenCode waiting for
+// it. Every `entire` run is killed if it doesn't finish in time.
 import { spawn } from "node:child_process";
 
 const START_TIMEOUT_MS = 10_000;
+// How long an `entire` run may take before it is killed: attach --detach
+// itself waits up to 60 s for its worker.
+const ATTACH_RUN_TIMEOUT_MS = 90_000;
+const STOP_RUN_TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 const NO_ENTIRE = "Could not find `entire` on PATH. Install the Entire CLI and try again.";
@@ -43,14 +48,20 @@ type PluginConfig = {
 };
 
 // RunResult is how a one-shot `entire` command ended: its exit code (null when
-// it could not run, with spawnError set) and what it printed.
-type RunResult = { code: number | null; stdout: string; stderr: string; spawnError?: NodeJS.ErrnoException };
+// it could not run, with spawnError set, or was killed for taking too long,
+// with timedOut set) and what it printed.
+type RunResult = {
+	code: number | null;
+	stdout: string;
+	stderr: string;
+	spawnError?: NodeJS.ErrnoException;
+	timedOut?: boolean;
+};
 
 type StreamState = {
 	sessionId: string;
 	live: boolean;
 	link: string | null;
-	pid: number | null; // the background worker's, from attach's output
 	// Set when an off ("off") or a session's end or disposal ("close")
 	// arrives while the start is pending: the start is cancelled, and a stream
 	// it started anyway is stopped that way.
@@ -78,15 +89,18 @@ function appendBounded(buf: string, chunk: string): string {
 	return (buf + chunk).slice(0, MAX_OUTPUT_CHARS);
 }
 
-// runEntire runs `entire <args>` in dir, without a shell, to its exit.
-function runEntire(dir: string, args: string[]): Promise<RunResult> {
+// runEntire runs `entire <args>` in dir, without a shell, to its exit, or
+// kills it after timeoutMs (a timedOut result).
+function runEntire(dir: string, args: string[], timeoutMs: number): Promise<RunResult> {
 	return new Promise((resolve) => {
 		let stdout = "";
 		let stderr = "";
 		let done = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		const finish = (res: RunResult) => {
 			if (done) return;
 			done = true;
+			clearTimeout(timer);
 			resolve(res);
 		};
 		let child;
@@ -104,37 +118,47 @@ function runEntire(dir: string, args: string[]): Promise<RunResult> {
 		});
 		child.on("error", (err: NodeJS.ErrnoException) => finish({ code: null, stdout, stderr, spawnError: err }));
 		child.on("close", (code) => finish({ code, stdout, stderr }));
+		timer = setTimeout(() => {
+			try {
+				child.kill("SIGKILL");
+			} catch {
+				// Already gone.
+			}
+			finish({ code: null, stdout, stderr, timedOut: true });
+		}, timeoutMs);
 	});
 }
 
-function parseStarted(stdout: string): { link: string | null; pid: number | null } | null {
+function parseStarted(stdout: string): { link: string | null } | null {
 	const live = stdout.match(/entire stream:\s*live:\s*([^\r\n]+)/);
 	if (!live) return null;
 	const urlMatch = live[1].match(/https?:\/\/\S+/);
 	const link = urlMatch && !/\/api\/v\d+\/repos\/[^/\s]+\/stream\/sessions\//.test(urlMatch[0]) ? urlMatch[0] : null;
-	const pid = stdout.match(/streaming in the background \(pid (\d+)\)/);
-	return { link, pid: pid ? Number(pid[1]) : null };
+	return { link };
 }
 
 function formatAttachError(res: RunResult): string {
 	if (res.spawnError) {
 		return res.spawnError.code === "ENOENT" ? NO_ENTIRE : `Could not start streaming: ${clean(res.spawnError.message)}`;
 	}
+	if (res.timedOut) {
+		return "Could not start streaming: `entire stream attach` did not finish in time and was stopped.";
+	}
 	const msg = (res.stderr.trim() || res.stdout.trim());
 	if (/no such OpenCode session/i.test(msg)) {
 		return "Waiting for the first message in this session — send a message first, then run /entire stream again.";
 	}
-	if (/already being streamed|ErrSessionLocked/i.test(msg)) {
-		return `This session is already being streamed (${lastLine(msg) || msg}).`;
-	}
-	if (/unknown command "stream"|plugin.*not installed/i.test(msg) || /^Usage:\s*\n\s*entire \[flags\]/.test(msg)) {
-		return "The entire-stream plugin is not installed. Run `entire plugin install stream` and try again.";
-	}
-	if (/unexpected argument "attach"|unknown command "attach"|not defined: -(host-pid|detach)/i.test(msg)) {
+	if (/unknown command "attach"|unexpected argument "attach"|not defined: -host-pid/i.test(msg)) {
 		return "Your entire-stream plugin is too old for /entire stream. Run `entire plugin upgrade stream` and try again.";
+	}
+	if (/^Usage:\s*\n\s*entire \[flags\]/.test(msg) || /unknown command "stream"|plugin.*not installed/i.test(msg)) {
+		return "The entire-stream plugin is not installed. Run `entire plugin install stream` and try again.";
 	}
 	if (/does not support 'entire redaction-config'/i.test(msg)) {
 		return "Your Entire CLI is too old for repository/user redaction rules: upgrade `entire` to v0.14.1 or later (or set ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION=1 to stream with built-in rules only).";
+	}
+	if (/already being streamed/i.test(msg)) {
+		return "This session is already being streamed by another run (for example `entire stream opencode`).";
 	}
 	return `Could not start streaming: ${lastLine(msg) || `exited with code ${res.code ?? "unknown"}`}`;
 }
@@ -143,18 +167,31 @@ function formatAttachError(res: RunResult): string {
 function stopError(res: RunResult): string | null {
 	if (res.code === 0) return null;
 	if (res.spawnError) return res.spawnError.code === "ENOENT" ? NO_ENTIRE : clean(res.spawnError.message);
+	if (res.timedOut) return "`entire stream stop` did not finish in time and was stopped.";
 	return lastLine(res.stderr) || lastLine(res.stdout) || `exited with code ${res.code ?? "unknown"}`;
+}
+
+// closeUnsupported reports a `stream stop --close` refused because closing
+// another process's stream isn't supported on Windows: an accepted limit, as
+// the stream still closes when OpenCode exits (--host-pid).
+function closeUnsupported(res: RunResult): boolean {
+	return /isn't supported on Windows/.test(res.stderr);
 }
 
 type PluginOptions = {
 	startTimeoutMs?: number;
+	// Overrides both run timeouts (attach's and stop's); for tests.
+	runTimeoutMs?: number;
 };
 
+function positive(v: unknown): number | null {
+	return typeof v === "number" && v > 0 ? v : null;
+}
+
 const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: PluginOptions) => {
-	const startTimeoutMs =
-		typeof options?.startTimeoutMs === "number" && options.startTimeoutMs > 0
-			? options.startTimeoutMs
-			: START_TIMEOUT_MS;
+	const startTimeoutMs = positive(options?.startTimeoutMs) ?? START_TIMEOUT_MS;
+	const attachRunTimeoutMs = positive(options?.runTimeoutMs) ?? ATTACH_RUN_TIMEOUT_MS;
+	const stopRunTimeoutMs = positive(options?.runTimeoutMs) ?? STOP_RUN_TIMEOUT_MS;
 	const streams = new Map<string, StreamState>();
 	// A session's stop in progress: a new start waits for it.
 	const stopping = new Map<string, Promise<unknown>>();
@@ -169,13 +206,25 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 	};
 
 	const runStop = (sessionId: string, how: "off" | "close") =>
-		runEntire(directory, how === "close" ? ["stream", "stop", "--close", `opencode:${sessionId}`] : ["stream", "stop", `opencode:${sessionId}`]);
+		runEntire(
+			directory,
+			how === "close" ? ["stream", "stop", "--close", `opencode:${sessionId}`] : ["stream", "stop", `opencode:${sessionId}`],
+			stopRunTimeoutMs,
+		);
+
+	// StopOutcome is a stop's error, if any, and whether it was a close
+	// refused on Windows (not worth reporting: see closeUnsupported).
+	type StopOutcome = { error: string | null; unsupported: boolean };
+	const stopOutcome = (res: RunResult | null): StopOutcome => ({
+		error: res ? stopError(res) : null,
+		unsupported: res ? closeUnsupported(res) : false,
+	});
 
 	// stopSession stops the session's stream: "off" leaves it open, to resume;
 	// "close" closes it. A pending start is cancelled, and a stream it starts
 	// anyway is stopped the same way. It returns null when this plugin isn't
-	// streaming the session, and otherwise the stop's error, if any.
-	const stopSession = (sessionId: string, how: "off" | "close"): Promise<{ error: string | null }> | null => {
+	// streaming the session, and otherwise the stop's outcome.
+	const stopSession = (sessionId: string, how: "off" | "close"): Promise<StopOutcome> | null => {
 		const cur = streams.get(sessionId);
 		if (!cur) return null;
 		streams.delete(sessionId);
@@ -183,9 +232,9 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 			if (cur.starting) {
 				cur.cancel = how;
 				const { stopped } = await cur.starting;
-				return { error: stopped ? stopError(stopped) : null };
+				return stopOutcome(stopped);
 			}
-			return { error: stopError(await runStop(sessionId, how)) };
+			return stopOutcome(await runStop(sessionId, how));
 		})();
 		const wait = result.finally(() => {
 			if (stopping.get(sessionId) === wait) stopping.delete(sessionId);
@@ -194,15 +243,19 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		return result;
 	};
 
-	// closeAll closes every stream this plugin started (best effort: a
-	// failure is toasted).
-	const closeAll = async () => {
-		await Promise.all(
-			[...streams.keys()].map(async (sid) => {
-				const res = await stopSession(sid, "close");
-				if (res?.error) await toast(`Could not close the stream: ${res.error}`, "error");
-			}),
-		);
+	// closeSession starts closing the session's stream and returns without
+	// waiting for it (OpenCode's exit closes it anyway, through --host-pid); a
+	// failure is toasted when it comes, except a close refused on Windows. A
+	// start on the session waits for the close (stopping).
+	const closeSession = (sessionId: string) => {
+		void stopSession(sessionId, "close")?.then((res) => {
+			if (res.error && !res.unsupported) return toast(`Could not close the stream: ${res.error}`, "error");
+		});
+	};
+
+	// closeAll starts closing every stream this plugin started.
+	const closeAll = () => {
+		for (const sid of [...streams.keys()]) closeSession(sid);
 	};
 
 	const startedReply = (link: string | null): Reply => ({
@@ -236,17 +289,14 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 			};
 		}
 
-		const state: StreamState = { sessionId, live: false, link: null, pid: null, cancel: null, starting: null };
+		const state: StreamState = { sessionId, live: false, link: null, cancel: null, starting: null };
 		streams.set(sessionId, state);
 		state.starting = (async () => {
-			const res = await runEntire(directory, [
-				"stream",
-				"attach",
-				"--detach",
-				"--host-pid",
-				String(process.pid),
-				`opencode:${sessionId}`,
-			]);
+			const res = await runEntire(
+				directory,
+				["stream", "attach", "--detach", "--host-pid", String(process.pid), `opencode:${sessionId}`],
+				attachRunTimeoutMs,
+			);
 			state.starting = null;
 			const started = res.code === 0 ? parseStarted(res.stdout) : null;
 			if (state.cancel) {
@@ -257,7 +307,6 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 			if (res.code === 0) {
 				state.live = true;
 				state.link = started?.link ?? null;
-				state.pid = started?.pid ?? null;
 				return { reply: startedReply(state.link), stopped: null };
 			}
 			if (streams.get(sessionId) === state) streams.delete(sessionId);
@@ -348,16 +397,15 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		event: async ({ event }: { event: { type?: string; properties?: { info?: { id?: string }; sessionID?: string } } }) => {
 			if (event?.type === "session.deleted") {
 				const sid = event.properties?.info?.id || event.properties?.sessionID;
-				const res = sid ? await stopSession(sid, "close") : null;
-				if (res?.error) await toast(`Could not close the stream: ${res.error}`, "error");
+				if (sid) closeSession(sid);
 			} else if (event?.type === "server.instance.disposed") {
-				await closeAll();
+				closeAll();
 			}
 		},
 
 		dispose: async () => {
 			disposed = true;
-			await closeAll();
+			closeAll();
 		},
 	};
 };

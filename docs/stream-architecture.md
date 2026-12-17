@@ -835,8 +835,8 @@ cobra subcommand, flags and `-h`, the reading of the agent's arguments
 `internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
 `Launch`, `Attach`, `Status` and the logs), which knows no agent. The
 root package, `internal/stream`, is the cobra root (it does nothing itself,
-so it lists the subcommands), `attach`, `list`, which gathers every agent's
-sessions, and `version`. A new agent is a new package next to them, added
+so it lists the subcommands), `attach`, `stop`, `list`, which gathers every
+agent's sessions, and `version`. A new agent is a new package next to them, added
 to the root's commands, `attach` and `list`. `entire stream attach` follows
 an already-running session in the checkout without launching or controlling
 its agent (so it cannot carry downstream messages, follow-up 114).
@@ -924,7 +924,7 @@ its agent (so it cannot carry downstream messages, follow-up 114).
 - `entire stream <agent>:<id> [flags] [-- args…]` (`ref.go`): rewritten,
   before cobra, as `entire stream <agent> [flags] -- <agent>.ResumeArgs(id)
   [args…]`; the agent's command does the rest.
-- `entire stream attach [--detach] [--context NAME] [<agent>:<id>]` (`attach.go`):
+- `entire stream attach [--detach] [--host-pid PID] [--context NAME] [<agent>:<id>]` (`attach.go`):
   dispatches to the agent package's `Attach`, which locates the existing
   session in this checkout, claims it via `agentrun.StartStreaming`, prints
   the live link, and follows it via `agentrun.Attach` until interrupted:
@@ -933,10 +933,23 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   SIGHUP stops at once leaving the stream open so re-attaching resumes from
   the last ack. With
   `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
-  its startup line on stdout, prints the link and PID, and returns at once.
+  its startup line on stdout, prints the link, PID and `entire stream stop
+  <agent>:<id>`, and returns at once. With `--host-pid`, `agentrun.Attach`
+  watches that process (`hostwatch.go`, every 0.5 s) and winds the session
+  up as a first Ctrl-C does once it is gone (a close past 15 s stops, left
+  open); a close request (SIGUSR1, from `stop --close`) does the same and is
+  never "stop at once".
   With no reference given, reads the caller's session-ID environment
   variable (`claude.SessionEnv`, `codex.SessionEnv`, `opencode.SessionEnv`,
   `pi.SessionEnv`, or `cursor.SessionEnv`) when unambiguous.
+- `entire stream stop [--close] <agent>:<id>` (`stop.go`):
+  `agentrun.StopAttach` finds the attach holding the session's lock now
+  (`livestream.HeldBy`, which tries the lock; a record a crashed run left
+  names no one), refuses another agent's session (by its log's name) and a
+  launched run's, and sends SIGTERM (stop, left open) or the close request
+  (Windows: no close; follow-up 172). It waits, reading the lock's record,
+  for the attach to let the session go, and reports a close the server
+  didn't acknowledge as the stream still open.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
   `cursor.List`, `codex.List` and `opencode.List` merged newest first,
   keeping those the stream state has or a run is streaming, as

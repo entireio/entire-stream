@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +39,7 @@ func TestDetachAttachLifecycle(t *testing.T) {
 		err := DetachAttach(ctx, DetachAttachConfig{
 			Bin:     os.Args[0],
 			Args:    []string{"-test.run=^TestDetachAttachHelper$"},
+			Ref:     "claude:test-1",
 			Out:     &out,
 			Timeout: timeout,
 		})
@@ -51,10 +51,8 @@ func TestDetachAttachLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DetachAttach(ok): %v", err)
 		}
-		wantStop := "to stop: kill "
-		if runtime.GOOS == "windows" {
-			wantStop = "to stop: taskkill /PID "
-		}
+		// The same stop command on every system: no pid to get wrong.
+		wantStop := "to stop: entire stream stop claude:test-1"
 		if !strings.Contains(out, "entire stream: live: session test-1 (Claude)") || !strings.Contains(out, wantStop) {
 			t.Fatalf("stdout = %q, want live link and %q", out, wantStop)
 		}

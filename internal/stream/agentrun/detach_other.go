@@ -3,7 +3,6 @@
 package agentrun
 
 import (
-	"fmt"
 	"syscall"
 )
 
@@ -12,7 +11,3 @@ import (
 func detachedAttr() *syscall.SysProcAttr { return nil }
 
 func ignoreDetachedSignals() {}
-
-func stopHint(pid int) string {
-	return fmt.Sprintf("kill %d", pid)
-}

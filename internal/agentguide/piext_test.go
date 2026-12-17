@@ -365,8 +365,15 @@ func TestPiExtensionNotesWhenASpellingFailsAlone(t *testing.T) {
 
 // piCommandHarness loads the Pi extension and runs a sequence of /entire
 // commands and lifecycle events against a fake entire binary on PATH.
+//
+// A "timers" step (args: a divisor) makes the extension's waits of 5 s or
+// more that many times shorter from then on, so a test can wait out the
+// start wait (10 s) and the run timeouts quickly; the harness's own sleep
+// step isn't shortened. Each outcome says how long its step took (ms).
 const piCommandHarness = `
-import { writeSync } from "node:fs";
+const realSetTimeout = globalThis.setTimeout;
+let divisor = 1;
+globalThis.setTimeout = (fn, ms, ...rest) => realSetTimeout(fn, ms >= 5000 ? ms / divisor : ms, ...rest);
 const { default: ext } = await import(process.argv[2]);
 const steps = JSON.parse(process.argv[3]);
 const on = {};
@@ -384,6 +391,7 @@ const out = [];
 for (const s of steps) {
   if (s.sessionId !== undefined) sid = s.sessionId;
   const step = { notes: [], statuses: [], asked: [] };
+  const began = Date.now();
   const ctx = {
     cwd: s.cwd,
     hasUI: s.noUI ? false : true,
@@ -405,13 +413,16 @@ for (const s of steps) {
   } else if (s.kind === "event") {
     await on[s.event]?.({}, ctx);
   } else if (s.kind === "sleep") {
-    await new Promise((r) => setTimeout(r, Number(s.args || 50)));
+    await new Promise((r) => realSetTimeout(r, Number(s.args || 50)));
   } else if (s.kind === "race") {
     await Promise.all((s.args ?? "").split(",").map((a) => cmds.entire.handler(a, ctx)));
+  } else if (s.kind === "timers") {
+    divisor = Number(s.args);
   }
+  step.ms = Date.now() - began;
   out.push(step);
 }
-writeSync(1, JSON.stringify(out) + "\n");
+console.log(JSON.stringify(out));
 `
 
 type piCmdStep struct {
@@ -434,6 +445,7 @@ type piCmdOutcome struct {
 		Text *string `json:"text"`
 	} `json:"statuses"`
 	Asked []string `json:"asked"`
+	Ms    int      `json:"ms"`
 }
 
 // fakeEntire is a fake entire's script: `entire stream attach ...` runs
@@ -459,7 +471,7 @@ esac
 
 // detachOK is what a successful `entire stream attach --detach` prints.
 const detachOK = `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
-echo "entire stream: streaming in the background (pid 4242); to stop: kill 4242"`
+echo "entire stream: streaming in the background (pid 4242); to stop: entire stream stop pi:pi-sess-1"`
 
 // runPiCommand runs steps through the extension in node with script (from
 // fakeEntire) as entire, none on PATH when script is "". It returns what
@@ -537,6 +549,8 @@ const (
 	stopSess1   = "stream stop pi:pi-sess-1"
 	closeSess1  = "stream stop --close pi:pi-sess-1"
 	levelError  = "error"
+	kindTimers  = "timers"
+	kindSleep   = "sleep"
 )
 
 func TestPiExtensionStreamCommand(t *testing.T) {
@@ -585,15 +599,23 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 
 	t.Run("start failures explained", func(t *testing.T) {
 		t.Parallel()
+		const (
+			notInstalled = "plugin is not installed"
+			tooOld       = "too old for /entire stream"
+		)
 		for stderr, want := range map[string]string{
-			"the Pi session to attach: pi: no such Pi session pi-sess-1": "Waiting for the first message",
-			"session pi-sess-1 is already being streamed (pid 7)":        "already being streamed",
-			`unknown command "stream" for "entire"`:                      "plugin is not installed",
-			`unknown command "attach" for "entire stream"`:               "too old for /entire stream",
-			"flag provided but not defined: -host-pid":                   "too old for /entire stream",
-			"background stream did not start: EOF":                       "Could not start streaming: background stream did not start: EOF",
+			"the Pi session to attach: pi: no such Pi session pi-sess-1":                             "Waiting for the first message",
+			"session pi-sess-1 is already being streamed (pid 7)":                                    "already being streamed",
+			`unknown command "stream" for "entire"`:                                                  notInstalled,
+			"Usage:\n  entire [flags]\n  entire [command]\n\nFlags:\n  -h, --help   help for entire": notInstalled,
+			`plugin "stream" is not installed`:                                                       notInstalled,
+			`unknown command "attach" for "entire stream"`:                                           tooOld,
+			`unexpected argument "attach"`:                                                           tooOld,
+			"flag provided but not defined: -host-pid":                                               tooOld,
+			"redaction rules: entire v0.13.0 does not support 'entire redaction-config'":             "upgrade `entire` to v0.14.1 or later (or set ENTIRE_STREAM_ALLOW_BUILTIN_REDACTION=1",
+			"background stream did not start: EOF":                                                   "Could not start streaming: background stream did not start: EOF",
 		} {
-			got, _ := runPiCommand(t, fakeEntire(`echo "`+strings.ReplaceAll(stderr, `"`, `\"`)+`" >&2; exit 1`, ""),
+			got, _ := runPiCommand(t, fakeEntire("cat >&2 <<'EOF'\n"+stderr+"\nEOF\nexit 1", ""),
 				piCmdStep{Kind: kindCmd, Args: streamArg},
 				piCmdStep{Kind: kindCmd, Args: streamStatus},
 			)
@@ -616,6 +638,24 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 		}
 		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "valid Pi session ID") {
 			t.Fatalf("note = %+v", got[0].Notes)
+		}
+	})
+
+	// A start in another session than the one streaming (no session_start
+	// came between) ends the old session's stream as a switch would.
+	t.Run("a start in another session closes the old stream", func(t *testing.T) {
+		t.Parallel()
+		got, args := runPiCommand(t, fakeEntire(strings.ReplaceAll(detachOK, "pi-sess-1", "$6"), ""),
+			piCmdStep{Kind: kindCmd, Args: streamArg, SessionID: "pi-sess-1"},
+			piCmdStep{Kind: kindCmd, Args: streamArg, SessionID: piSess2},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
+		)
+		wantCalls(t, args, attachSess1, closeSess1, "stream attach --detach --host-pid PID pi:pi-sess-2")
+		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Streaming to Entire") {
+			t.Fatalf("second start = %+v", got[1].Notes)
+		}
+		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Streaming session pi-sess-2") {
+			t.Fatalf("status = %+v", got[2].Notes)
 		}
 	})
 
@@ -755,29 +795,75 @@ func TestPiExtensionStreamLifecycle(t *testing.T) {
 		}
 	})
 
-	// attach answers after the 10 s the command waits: the command says the
-	// stream is still starting, and the failure, when it comes, is notified.
+	// attach answers after the 10 s the command waits (100 ms here): the
+	// command says the stream is still starting, and the failure, when it
+	// comes, is notified.
 	t.Run("a start failing after the wait is notified", func(t *testing.T) {
 		t.Parallel()
-		if testing.Short() {
-			t.Skip("waits out the 10 s start timeout")
-		}
-		got, args := runPiCommand(t, fakeEntire(`sleep 11; echo "background stream did not start: connection reset by peer" >&2; exit 1`, ""),
+		got, args := runPiCommand(t, fakeEntire(`sleep 0.4; echo "background stream did not start: connection reset by peer" >&2; exit 1`, ""),
+			piCmdStep{Kind: kindTimers, Args: "100"},
 			piCmdStep{Kind: kindCmd, Args: streamArg},
 			piCmdStep{Kind: kindCmd, Args: streamStatus},
-			piCmdStep{Kind: "sleep", Args: "3000"},
+			piCmdStep{Kind: kindSleep, Args: "800"},
 			piCmdStep{Kind: kindCmd, Args: streamStatus},
 		)
 		wantCalls(t, args, attachSess1)
-		if len(got[0].Notes) != 2 || !strings.Contains(got[0].Notes[0].Msg, "Still starting the stream") ||
-			!strings.Contains(got[0].Notes[1].Msg, "connection reset by peer") || got[0].Notes[1].Level != levelError {
-			t.Fatalf("start notes = %+v, want still starting, then the failure", got[0].Notes)
+		if len(got[1].Notes) != 2 || !strings.Contains(got[1].Notes[0].Msg, "Still starting the stream") ||
+			!strings.Contains(got[1].Notes[1].Msg, "connection reset by peer") || got[1].Notes[1].Level != levelError {
+			t.Fatalf("start notes = %+v, want still starting, then the failure", got[1].Notes)
 		}
-		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Starting stream for session pi-sess-1") {
-			t.Fatalf("status while starting = %+v", got[1].Notes)
+		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Starting stream for session pi-sess-1") {
+			t.Fatalf("status while starting = %+v", got[2].Notes)
+		}
+		if len(got[4].Notes) != 1 || !strings.Contains(got[4].Notes[0].Msg, "Not streaming") {
+			t.Fatalf("status after the failure = %+v", got[4].Notes)
+		}
+	})
+
+	// Pi's quit doesn't wait for the close: the background attach closes the
+	// stream itself when Pi exits.
+	t.Run("shutdown doesn't wait for the close", func(t *testing.T) {
+		t.Parallel()
+		got, args := runPiCommand(t, fakeEntire(detachOK, "sleep 1.5"),
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: "event", Event: "session_shutdown"},
+		)
+		if got[1].Ms > 1000 {
+			t.Fatalf("session_shutdown took %d ms, want it not to wait for stop --close", got[1].Ms)
+		}
+		wantCalls(t, args, attachSess1, closeSess1)
+	})
+
+	// An entire that doesn't answer is killed after the run's timeout (30 s
+	// for stop, 90 s for attach; 300 and 900 ms here), and that is a failure.
+	t.Run("a run that doesn't answer is stopped", func(t *testing.T) {
+		t.Parallel()
+		got, args := runPiCommand(t, fakeEntire(detachOK, "exec sleep 20"),
+			piCmdStep{Kind: kindTimers, Args: "100"},
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: kindCmd, Args: "stream off"},
+		)
+		wantCalls(t, args, attachSess1, stopSess1)
+		if len(got[2].Notes) != 1 || got[2].Notes[0].Level != levelError ||
+			!strings.Contains(got[2].Notes[0].Msg, "Could not stop streaming: `entire stream stop` did not finish in 30 seconds") {
+			t.Fatalf("off note = %+v", got[2].Notes)
+		}
+		if got[2].Ms > 5000 {
+			t.Fatalf("off took %d ms", got[2].Ms)
+		}
+		got, args = runPiCommand(t, fakeEntire("exec sleep 20", ""),
+			piCmdStep{Kind: kindTimers, Args: "100"},
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: kindSleep, Args: "1500"},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
+		)
+		wantCalls(t, args, attachSess1)
+		if len(got[1].Notes) != 2 || !strings.Contains(got[1].Notes[0].Msg, "Still starting the stream") || got[1].Notes[1].Level != levelError ||
+			!strings.Contains(got[1].Notes[1].Msg, "Could not start streaming: `entire stream attach` did not finish in 90 seconds") {
+			t.Fatalf("start notes = %+v, want still starting, then the timeout", got[1].Notes)
 		}
 		if len(got[3].Notes) != 1 || !strings.Contains(got[3].Notes[0].Msg, "Not streaming") {
-			t.Fatalf("status after the failure = %+v", got[3].Notes)
+			t.Fatalf("status after the timeout = %+v", got[3].Notes)
 		}
 	})
 }

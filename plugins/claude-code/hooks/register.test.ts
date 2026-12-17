@@ -274,14 +274,63 @@ test("cancels cleanly if /entire stream off runs while startup is still waiting"
   await clock.settle();
   expect(w.statuses.at(-1)).toBe("● streaming (starting)");
 
-  expect((await entire($, "stream off")).text).toMatch(/Stopped streaming/);
-  // The start then succeeds: the stream it started is stopped, left open.
-  start.answer(detached("s1"));
-  expect((await starting).text).toMatch(/cancelled/i);
+  // Off waits for the start, then stops what it started (left open), and
+  // only then says it stopped.
+  const off = entire($, "stream off");
   await clock.settle();
+  expect(w.runs.length).toBe(1);
+  start.answer(detached("s1"));
+  expect((await off).text).toMatch(/Stopped streaming/);
+  expect((await starting).text).toMatch(/cancelled/i);
   expect(w.runs.at(-1)).toEqual(["entire", "stream", "stop", "claude:s1"]);
   expect(w.statuses.at(-1)).toBeUndefined();
   expect((await entire($, "stream status")).text).toMatch(/Not streaming/);
+});
+
+test("closes the stream when the session ends while the start still runs", async ($, on) => {
+  const start = later();
+  const w = world(on, [start.attach], "s1");
+  const clock = mock.clock(on);
+
+  const starting = entire($, "stream");
+  await clock.settle();
+  await end($, "clear", "s1");
+  start.answer(detached("s1"));
+  expect((await starting).text).toMatch(/cancelled/i);
+  await clock.settle();
+  // The session ended: what the start started is closed, not left open.
+  expect(w.runs.at(-1)).toEqual(["entire", "stream", "stop", "--close", "claude:s1"]);
+});
+
+test("off reports a stop that fails after a pending start", async ($, on) => {
+  const start = later();
+  const w = world(on, [start.attach], "s1");
+  const clock = mock.clock(on);
+  w.stops.push(failing("session claude:s1 is not being streamed in this checkout\n"));
+
+  void entire($, "stream");
+  await clock.settle();
+  const off = entire($, "stream off");
+  start.answer(detached("s1"));
+  expect((await off).text).toMatch(/Could not stop streaming this session: .*not being streamed/);
+});
+
+test("a start waits for the session's close still running", async ($, on) => {
+  const w = world(on, [detached("s1"), detached("s1")], "s1");
+  const clock = mock.clock(on);
+  const closing = later();
+  w.stops.push(closing.attach);
+
+  await entire($, "stream");
+  await $.session.end({ reason: "resume", sessionId: "s1", resume: { id: "s1" } });
+  // /resume came back to the same session, and it streams again at once:
+  // the new attach waits for the old one's close.
+  const again = entire($, "stream");
+  await clock.settle();
+  expect(w.runs.filter((r) => r.includes("attach")).length).toBe(1);
+  closing.answer({ exitCode: 0 });
+  expect((await again).text).toMatch(/Streaming this session \(s1\)/);
+  expect(w.runs.map((r) => r[2])).toEqual(["attach", "stop", "attach"]);
 });
 
 test("returns after the start timeout and goes live in the background", async ($, on) => {

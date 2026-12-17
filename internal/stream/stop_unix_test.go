@@ -7,25 +7,32 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
-// detachAttach starts `entire stream attach --detach claude:<id>` (this test
-// binary as the worker) and returns the worker's pid once id's history is
-// on the server.
-func detachAttach(t *testing.T, e *listEnv, id string) int {
+// detachAttach starts `entire stream attach --detach <args> claude:<id>`
+// (this test binary as the worker) and returns the worker's pid once id's
+// history is on the server. Without a --host-pid in args, the worker's host
+// is this test process, so a test cut short leaves no worker behind.
+func detachAttach(t *testing.T, e *listEnv, id string, args ...string) int {
 	t.Helper()
 	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	if !slices.Contains(args, hostPIDFlag) {
+		args = append(args, hostPIDFlag, strconv.Itoa(os.Getpid()))
+	}
 	var out bytes.Buffer
 	if err := agentrun.DetachAttach(t.Context(), agentrun.DetachAttachConfig{
 		Bin:  os.Args[0],
-		Args: []string{detachHelperRun, "--", attachCmd, "claude:" + id},
+		Args: append(append([]string{detachHelperRun, "--", attachCmd}, args...), "claude:"+id),
+		Ref:  "claude:" + id,
 		Out:  &out,
 	}); err != nil {
 		t.Fatalf("DetachAttach: %v", err)
@@ -113,7 +120,62 @@ func TestStopRefuses(t *testing.T) {
 	}
 }
 
-// detachHelperRun runs TestAttachDetachHelper as the detached worker.
-const detachHelperRun = "-test.run=^TestAttachDetachHelper$"
-
 func TestHoldSessionHelper(t *testing.T) { streamtest.HoldHelper(t) }
+
+// A close the server doesn't acknowledge leaves the stream open: stop
+// --close says so and fails, rather than report it closed.
+func TestStopCloseReportsAStreamLeftOpen(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"
+	pid := detachAttach(t, e, id)
+	e.in.DelayClose(10 * time.Second) // past attach's final flush
+	var out bytes.Buffer
+	err := Run(t.Context(), []string{stopCmd, closeFlag, "claude:" + id}, strings.NewReader(""), &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "open") {
+		t.Fatalf("stop --close: err = %v (%s), want the stream said to be left open", err, out.String())
+	}
+	reaped(t, pid)
+}
+
+// A second stop --close while the first one's close runs (or after a
+// Ctrl-C, or the host's exit) never turns the close into "left open".
+func TestStopCloseTwiceStillCloses(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2"
+	pid := detachAttach(t, e, id)
+	e.in.DelayClose(3 * time.Second) // a close in flight past the Ctrl-C grace
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			errs <- Run(t.Context(), []string{stopCmd, closeFlag, "claude:" + id}, strings.NewReader(""), io.Discard, io.Discard)
+		}()
+		time.Sleep(agentrun.InterruptGrace + 500*time.Millisecond)
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("stop --close: %v", err)
+		}
+	}
+	reaped(t, pid)
+	if stored := e.in.Stored(id); stored[len(stored)-1] != streamtest.KindClose {
+		t.Fatalf("stored kinds = %v, want the session closed", stored)
+	}
+}
+
+// stop names the agent: another agent's prefix on this session's ID is
+// refused, and its attach goes on.
+func TestStopRefusesAnotherAgentsSession(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3"
+	pid := detachAttach(t, e, id)
+	err := Run(t.Context(), []string{stopCmd, "codex:" + id}, strings.NewReader(""), io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "claude:"+id) {
+		t.Fatalf("err = %v, want the session's own reference named", err)
+	}
+	if syscall.Kill(pid, 0) != nil {
+		t.Fatal("the attach was stopped")
+	}
+}

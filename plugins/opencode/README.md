@@ -30,8 +30,9 @@ Streams are tracked per session ID, and every command is a one-shot `entire` run
 
 - `/entire stream` runs `entire stream attach --detach --host-pid <OpenCode's pid> opencode:<id>`, which starts a background worker, prints the live link and exits. If it takes longer than 10 s, the command answers that the stream is still starting and a toast reports the outcome later.
 - `/entire stream off` runs `entire stream stop opencode:<id>`: the stream stops and stays open, to pick up again.
-- `session.deleted`, `server.instance.disposed` and `dispose()` run `entire stream stop --close opencode:<id>`: the session's stream is closed.
+- `session.deleted`, `server.instance.disposed` and `dispose()` start `entire stream stop --close opencode:<id>` and return without waiting for it: the session's stream is closed. A failure is shown as a toast when it comes, except on Windows, where closing another process's stream isn't supported (the stream closes when OpenCode exits instead). A `/entire stream` on a session whose close is still running waits for it.
 - OpenCode quitting, crashing or being killed closes the stream by itself: the background worker watches OpenCode's process (`--host-pid`).
+- An `entire` run that hangs is killed and reported as a failure: `attach --detach` after 90 s (it waits up to 60 s for its worker), `stream stop` after 30 s.
 
 An off or a disposal while a start is still pending cancels it (and stops the stream if it started anyway).
 
@@ -41,4 +42,5 @@ This needs an `entire-stream` newer than v0.3.0 (for `attach --detach --host-pid
 
 ```sh
 node --test plugins/opencode/entire-stream.test.mjs
+bun test ./plugins/opencode/entire-stream.test.mjs
 ```

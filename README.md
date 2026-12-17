@@ -171,7 +171,8 @@ Once the guide is in place, you can ask in plain language:
 | --- | --- |
 | `entire stream <agent> [-- agent-args…]` | Runs the agent here and streams its session. |
 | `entire stream <agent>:<session-id>` | Resumes a session `list` shows and streams it. |
-| `entire stream attach [--detach] [<agent>:<session-id>]` | Streams a session already running in this checkout, without launching or controlling the agent. `--detach`: in the background. |
+| `entire stream attach [--detach] [--host-pid PID] [<agent>:<session-id>]` | Streams a session already running in this checkout, without launching or controlling the agent. `--detach`: in the background. `--host-pid`: closes the stream when that process exits (the agent plugins pass their agent's). |
+| `entire stream stop [--close] <agent>:<session-id>` | Stops the attach streaming a session (the stream stays open, to resume); `--close` closes it. |
 | `entire stream list` | This checkout's streamed sessions, newest first, with whether each is still streaming and up to date. Needs no login. |
 | `entire stream list --unstreamed` | This checkout's agent sessions that were never streamed (the ones you can resume and stream). |
 | `entire stream list --live [--touching [paths…]] [--json]` | The repo's live sessions in Entire; with `--touching` (experimental), only those that edited the given files (or, with none given, the files changed in your working tree). |

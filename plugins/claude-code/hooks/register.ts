@@ -45,15 +45,19 @@ type Outcome = { live: true } | { live: false; code?: number | null; error?: str
 
 type Stream = {
   live: boolean;
-  /** An off or the session's end came: a start still running is stopped once it is live. */
-  stopped: boolean;
+  /** An off or the session's end came: a start still running is stopped (off) or closed (end) once it is live. */
+  stopped?: "off" | "end";
   ready: Promise<Outcome>;
+  /** Settles after the start and whatever it ran next: a stop's error, if one failed. */
+  done: Promise<string | undefined>;
 };
 
 /** The module's own state, passed to the helpers that take `$`. */
 type Ctx = {
   bin: string;
   sessions: Map<string, Stream>;
+  /** Each session's stop or close still running: a start waits for it. */
+  stopping: Map<string, Promise<unknown>>;
 };
 
 function isValidSessionId(id: unknown): id is string {
@@ -101,11 +105,14 @@ function formatStartError(outcome: Outcome, bin: string): string {
 // state (the binary and the sessions) is passed in as ctx.
 function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
   let settle!: (outcome: Outcome) => void;
+  let finish!: (error: string | undefined) => void;
   const entry: Stream = {
     live: false,
-    stopped: false,
     ready: new Promise<Outcome>((resolve) => {
       settle = resolve;
+    }),
+    done: new Promise<string | undefined>((resolve) => {
+      finish = resolve;
     }),
   };
   ctx.sessions.set(id, entry);
@@ -126,9 +133,11 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
     } catch (err) {
       outcome = { live: false, error: err instanceof Error ? err.message : String(err) };
     }
+    let error: string | undefined;
     if (outcome.live && entry.stopped) {
-      // Stopped while it started: stop what it started, left open.
-      await stopRun($, ctx, id, false);
+      // Stopped while it started: stop what it started, left open (off)
+      // or closed (the session ended).
+      error = await stopRun($, ctx, id, entry.stopped === "end");
     } else if (outcome.live) {
       entry.live = true;
       if (ctx.sessions.get(id) === entry) $.ui.status(STATUS_STREAMING);
@@ -137,6 +146,7 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
       $.ui.status(undefined);
     }
     settle(outcome);
+    finish(error);
   })();
 
   return entry;
@@ -156,21 +166,24 @@ async function stopRun($: EngineInterface, ctx: Ctx, id: string, close: boolean)
 }
 
 // stopStream stops session id's stream: "off" (/entire stream off, the
-// tool's stop) leaves it open, to resume, and waits to say how it went;
-// "end" (the session ended) closes it and doesn't wait. A start still
-// running is stopped once it is live (startStream). streaming is false when
-// the session wasn't streaming.
+// tool's stop) leaves it open, to resume, and waits to say how it went; a
+// start still running is waited for, then stopped. "end" (the session
+// ended) closes it and doesn't wait (Claude Code bounds the hook): a start
+// still running is closed once it is live (startStream). Either is kept in
+// ctx.stopping until it is done, for a start of the same session to wait
+// for. streaming is false when the session wasn't streaming.
 async function stopStream($: EngineInterface, ctx: Ctx, id: string, how: "off" | "end"): Promise<{ streaming: boolean; error?: string }> {
   const entry = ctx.sessions.get(id);
   if (!entry) return { streaming: false };
   ctx.sessions.delete(id);
-  entry.stopped = true;
-  if (!entry.live) return { streaming: true };
-  if (how === "end") {
-    void stopRun($, ctx, id, true);
-    return { streaming: true };
-  }
-  return { streaming: true, error: await stopRun($, ctx, id, false) };
+  entry.stopped = how;
+  const stopping = entry.live ? stopRun($, ctx, id, how === "end") : entry.done;
+  ctx.stopping.set(id, stopping);
+  void stopping.finally(() => {
+    if (ctx.stopping.get(id) === stopping) ctx.stopping.delete(id);
+  });
+  if (how === "end") return { streaming: true };
+  return { streaming: true, error: await stopping };
 }
 
 function parseAction(input: unknown): string {
@@ -188,6 +201,14 @@ async function start($: EngineInterface, ctx: Ctx, id: string, viaTool = false):
     };
   }
 
+  const stopping = ctx.stopping.get(id);
+  if (stopping) {
+    // The last stream of this session still stops or closes: the new
+    // attach would find its lock taken.
+    $.ui.status(STATUS_STARTING);
+    await stopping;
+    if (ctx.sessions.get(id)) return { text: `Already starting to stream this session (${id}).` };
+  }
   const entry = startStream($, ctx, id);
   if (!entry.live) $.ui.status(STATUS_STARTING);
   const timer = new AbortController();
@@ -228,6 +249,7 @@ export const register: Register = (on, options) => {
   const ctx: Ctx = {
     bin: String(options.entireBinary ?? "").trim() || "entire",
     sessions: new Map(),
+    stopping: new Map(),
   };
 
   on("session.start", async ($, e, next) => {

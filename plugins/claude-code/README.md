@@ -4,7 +4,7 @@ Adds `/entire stream`, `/entire stream off`, and `/entire stream status` slash c
 
 ## Prerequisites
 
-- The `entire` CLI with the stream plugin (`entire plugin install stream`), new enough to have `entire stream attach`
+- The `entire` CLI with the stream plugin (`entire plugin install stream`), newer than v0.3.0 (for `entire stream attach --host-pid` and `entire stream stop`)
 - Claude Code with plugin module support
 
 ## Install

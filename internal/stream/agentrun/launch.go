@@ -184,6 +184,20 @@ func windDown(signals <-chan os.Signal, ended <-chan struct{}, observed <-chan e
 				windUp()
 			}
 		case sig := <-signals:
+			if closeRequest != nil && sig == closeRequest {
+				// `entire stream stop --close`: close, once; a close
+				// already running goes on, never left open.
+				if closingAt.IsZero() {
+					closingAt = time.Now()
+					msg := "entire stream stop --close: winding up the session's stream"
+					status.Line(msg)
+					if say != nil {
+						say(msg)
+					}
+					windUp()
+				}
+				continue
+			}
 			if sig == os.Interrupt && time.Since(graceFrom) < InterruptGrace {
 				continue // the Ctrl-C that quit the agent, pressed twice
 			}
