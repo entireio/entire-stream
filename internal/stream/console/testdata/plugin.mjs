@@ -56,7 +56,7 @@ const engine = {
       await call("turn.start", { text, turnId: "turn-1" });
       const answer = await call("classic.PermissionRequest", {
         session_id: id, permission_mode: "default", tool_name: "Read",
-        tool_input: { file_path: "README.md" },
+        tool_input: { file_path: "docs/ACME-123456/" + "x".repeat(17000) },
       });
       assert.equal(answer.decision.behavior, "allow");
       for (let i = 0; !stopped && i < 200; i++) await sleep(10);

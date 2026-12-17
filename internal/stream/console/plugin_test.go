@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,8 +17,8 @@ const testModelCmd = "/model"
 
 // Run the shipped plugin hooks against the real stdio bridge. Only the
 // engine and HTTP endpoints are fakes. No Claude installation is needed.
-func TestPluginRoundTrip(t *testing.T) {
-	t.Parallel()
+func TestPluginRoundTrip(t *testing.T) { //nolint:paralleltest // changes process-wide redaction rules
+	configureTestRedaction(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	const flag = "--experimental-strip-types"
@@ -59,10 +60,13 @@ func TestPluginRoundTrip(t *testing.T) {
 	var requestID string
 	api.waitFor(t, "plugin forwards permission", func() bool {
 		for id, summary := range api.permissions {
-			if summary == "README.md" {
-				requestID = id
-				return true
+			if strings.Contains(summary, acmeSecret) || !strings.HasPrefix(summary, "docs/") ||
+				!api.shortened || len(summary) != maxSummaryBytes {
+				t.Errorf("permission preview received by API: secret present=%t, shortened=%t, bytes=%d",
+					strings.Contains(summary, acmeSecret), api.shortened, len(summary))
 			}
+			requestID = id
+			return true
 		}
 		return false
 	})

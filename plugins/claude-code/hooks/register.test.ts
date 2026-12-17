@@ -467,6 +467,25 @@ test("runs page slash commands through Claude and acknowledges completion withou
   await entire($, "off");
 });
 
+test("a multiline page prompt is one literal submission even with command-like lines", async ($, on) => {
+  const w = world(on, [], SID);
+  const c = consoleWorld(on, w, [{ kind: "ready", session_id: SID, host_id: "h" }]);
+  const clock = mock.clock(on);
+  const commands: string[] = [];
+  on("command.run", (_, e) => {
+    commands.push(e.command);
+    return {};
+  });
+  await entire($, "console");
+  const text = "Review these examples:\n/logout\r\n!echo example\n/compact";
+  c.pushStdout({ kind: "cmd.prompt", seq: 1, text });
+  await clock.settle();
+  expect(c.submitted).toEqual([text]);
+  expect(commands).toEqual([]);
+  expect(c.sent.filter((m) => m.kind === "prompt.sent")).toEqual([{ kind: "prompt.sent", seq: 1 }]);
+  await entire($, "off");
+});
+
 test("compaction reports counts without sending summary text", async ($, on) => {
   const w = world(on, [], SID);
   const c = consoleWorld(on, w, [{ kind: "ready", session_id: SID, host_id: "h" }]);
