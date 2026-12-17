@@ -3,7 +3,7 @@
   "checkpoint_id": "01MA1BBPDJER61QE2C4VRXMY0E",
   "strategy": "manual-commit",
   "branch": "peyton/attach-end-on-eof",
-  "checkpoints_count": 7,
+  "checkpoints_count": 8,
   "files_touched": [
     "AGENTS.md",
     "README.md",
@@ -85,14 +85,21 @@
       "compact_transcript": "/6/transcript.jsonl",
       "content_hash": "/6/content_hash.txt",
       "prompt": "/6/prompt.txt"
+    },
+    {
+      "metadata": "/7/metadata.json",
+      "transcript": "/7/full.jsonl",
+      "compact_transcript": "/7/transcript.jsonl",
+      "content_hash": "/7/content_hash.txt",
+      "prompt": "/7/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 62,
-    "cache_creation_tokens": 78944,
-    "cache_read_tokens": 60657,
-    "output_tokens": 740,
-    "api_call_count": 7
+    "input_tokens": 64,
+    "cache_creation_tokens": 136888,
+    "cache_read_tokens": 90238,
+    "output_tokens": 744,
+    "api_call_count": 8
   },
   "redaction": {
     "replacements": 0,
