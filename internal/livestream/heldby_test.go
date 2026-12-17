@@ -4,6 +4,7 @@ package livestream
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -45,4 +46,45 @@ func TestHeldBy(t *testing.T) {
 		t.Fatalf("claim after HeldBy: %v", err)
 	}
 	_ = g.Close()
+}
+
+// A claim that meets the lock held with no holder record (a HeldBy probe,
+// or another claim at the instant before it writes its record) waits for
+// it rather than refuse the session; one a holder keeps, with its record,
+// is refused at once.
+func TestClaimWaitsOutAProbe(t *testing.T) {
+	dir := t.TempDir()
+	st, err := openState(dir, "entire stream attach")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.close(func(string, ...any) {})
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const id = "s1"
+	probe, err := lockFile(root, stateFileName(id)+".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(50*time.Millisecond, func() { _ = probe.Close() })
+	if err := st.claim(id, func(string, ...any) {}); err != nil {
+		t.Fatalf("claim behind a probe: %v", err)
+	}
+
+	other, err := openState(dir, "entire stream claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.close(func(string, ...any) {})
+	start := time.Now()
+	var locked *LockedError
+	if err := other.claim(id, func(string, ...any) {}); !errors.As(err, &locked) || locked.Holder.Command != "entire stream attach" {
+		t.Fatalf("claim of a held session: %v, want it refused naming its holder", err)
+	}
+	if took := time.Since(start); took > 100*time.Millisecond {
+		t.Fatalf("refused after %v, want at once", took)
+	}
 }

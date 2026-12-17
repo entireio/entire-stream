@@ -945,11 +945,12 @@ its agent (so it cannot carry downstream messages, follow-up 114).
 - `entire stream stop [--close] <agent>:<id>` (`stop.go`):
   `agentrun.StopAttach` finds the attach holding the session's lock now
   (`livestream.HeldBy`, which tries the lock; a record a crashed run left
-  names no one), refuses another agent's session (by its log's name) and a
-  launched run's, and sends SIGTERM (stop, left open) or the close request
-  (Windows: no close; follow-up 172). It waits, reading the lock's record,
-  for the attach to let the session go, and reports a close the server
-  didn't acknowledge as the stream still open.
+  names no one; it signals a record only once it has held still for
+  100 ms, and a claim waits out such a probe), refuses another agent's
+  session (by its log's name) and a launched run's, and sends SIGTERM (stop,
+  left open) or the close request (Windows: no close; follow-up 172). It
+  waits for the attach to let the session go, and reports a close the
+  server didn't acknowledge as the stream still open.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
   `cursor.List`, `codex.List` and `opencode.List` merged newest first,
   keeping those the stream state has or a run is streaming, as

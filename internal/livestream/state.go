@@ -113,6 +113,25 @@ func ReadHolder(dir *os.Root, sessionID string) (Holder, bool) {
 	return readHolder(f)
 }
 
+// claimWait is how long a claim waits out a lock held with no holder record:
+// a HeldBy probe, or another claim before it writes its record, which hold
+// it for an instant. A lock with a record is refused at once.
+const claimWait = 250 * time.Millisecond
+
+// claimLock is lockFile, retrying for up to claimWait while the lock is held
+// with no holder record.
+func claimLock(dir *os.Root, name string) (*os.File, error) {
+	deadline := time.Now().Add(claimWait)
+	for {
+		f, err := lockFile(dir, name)
+		var locked *LockedError
+		if !errors.As(err, &locked) || locked.Holder.PID > 0 || time.Now().After(deadline) {
+			return f, err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // HeldBy is who holds session sessionID's stream state lock in dir now: ok
 // only while the lock is held, unlike ReadHolder, so a record a crashed
 // holder left (its pid perhaps reused since) names no one. It checks by
@@ -251,7 +270,7 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 		return nil
 	}
 	name := stateFileName(id)
-	lock, err := lockFile(st.dir, name+".lock")
+	lock, err := claimLock(st.dir, name+".lock")
 	if err != nil {
 		return err
 	}

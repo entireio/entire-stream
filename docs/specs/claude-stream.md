@@ -1588,8 +1588,12 @@ and cloud sessions, and long-running sessions).
 - `entire stream stop [--close] <agent>:<id>` (`agentrun.StopAttach`)
   stops the attach streaming a session in this checkout: the holder of the
   session's lock now (`livestream.HeldBy`, which tries the lock without
-  waiting, so a record a crashed run left names no one; a claim writes its
-  record as soon as it has the lock), only if it is an attach
+  waiting, so a record a crashed run left names no one), and only once that
+  record has held still for 100 ms while the lock is held: a claim writes
+  its record as soon as it has the lock, so a stale one it is about to
+  replace is never signalled. A claim that meets the lock held with no
+  record (a probe, or another claim's first instant) waits up to 250 ms
+  rather than refuse the session. Only if it is an attach
   (`agentrun.AttachHolder`; a launched run owns its agent, which a signal
   would stop too), and only for the agent named (another agent's log for
   the ID refuses it). Without `--close` it sends SIGTERM (the stream stays
@@ -1597,9 +1601,8 @@ and cloud sessions, and long-running sessions).
   never "stop at once", so a second `stop --close`, or one while a Ctrl-C
   or the host's exit already closes it, leaves the close running (not on
   Windows, which has no signal to send another process: there it refuses,
-  and the host-pid close still works). It waits, reading the lock's record
-  (never trying the lock), for attach to let the session go (10 s, or 20 s
-  for a close), then reads the session's saved stream: a close the server
+  and the host-pid close still works). It waits for attach to let the
+  session go (the lock free; 10 s, or 20 s for a close), then reads the session's saved stream: a close the server
   didn't acknowledge is an error saying the stream is still open. `attach
   --detach` prints `entire stream stop <agent>:<id>` as its stop command.
 
