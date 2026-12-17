@@ -256,9 +256,11 @@ func TestAttachHostPIDMustBeRunning(t *testing.T) {
 	if err := gone.Run(); err != nil {
 		t.Fatal(err)
 	}
-	err := Run(t.Context(), []string{attachCmd, hostPIDFlag, strconv.Itoa(gone.Process.Pid), "claude:" + id}, strings.NewReader(""), io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), hostPIDFlag) {
-		t.Fatalf("err = %v, want --host-pid refused", err)
+	for _, pid := range []string{strconv.Itoa(gone.Process.Pid), "-1", "-" + strconv.Itoa(os.Getpid())} {
+		err := Run(t.Context(), []string{attachCmd, hostPIDFlag, pid, "claude:" + id}, strings.NewReader(""), io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), hostPIDFlag) {
+			t.Fatalf("--host-pid %s: err = %v, want it refused", pid, err)
+		}
 	}
 	if n := len(e.in.Events(id)); n != 0 {
 		t.Fatalf("%d events sent, want none", n)

@@ -96,8 +96,8 @@ func Attach(ctx context.Context, c AttachConfig) error {
 
 	var ended <-chan struct{} // nil, never closed, without --host-pid
 	if c.Options.HostPID > 0 {
-		ended = watchHost(c.Options.HostPID, hostPoll)
-		go endBound(ended, cancel)
+		ended = watchHost(followCtx, c.Options.HostPID, hostPoll)
+		go endBound(followCtx, ended, cancel)
 	}
 	end := make(chan struct{})
 	observed := make(chan error, 1)

@@ -47,6 +47,8 @@ type World = {
   sessionId: string;
   /** What each `stream stop` answers, in turn; exit 0 once they run out. */
   stops: Attach[];
+  /** What `$.process.hookEnv()` answers. */
+  hookEnv: Record<string, string>;
 };
 
 const ok = (r: { exitCode: number; stdout?: string; stderr?: string }): ProcessRunResult => ({
@@ -60,7 +62,7 @@ const ok = (r: { exitCode: number; stdout?: string; stderr?: string }): ProcessR
 // The engine beneath the plugin: each `stream attach` takes the next of
 // `attaches`, each `stream stop` the next of `w.stops`.
 function world(on: On, attaches: Attach[], sessionId = SID): World {
-  const w: World = { statuses: [], logs: [], runs: [], registered: [], registeredTools: [], sessionId, stops: [] };
+  const w: World = { statuses: [], logs: [], runs: [], registered: [], registeredTools: [], sessionId, stops: [], hookEnv: { CLAUDE_PID: HOST_PID } };
   on("session.id", () => ({ value: w.sessionId }));
   on("ui.status", (_, e) => {
     w.statuses.push(e.text);
@@ -80,7 +82,7 @@ function world(on: On, attaches: Attach[], sessionId = SID): World {
   });
   on("session.start", (_, e) => ({ cwd: e.cwd }));
   on("session.end", (_, e) => ({ sessionId: e.sessionId }));
-  on("process.hookEnv", () => ({ value: { CLAUDE_PID: HOST_PID } }));
+  on("process.hookEnv", () => ({ value: w.hookEnv }));
   on("process.run", async (_, e) => {
     w.runs.push(e.argv);
     let a: Attach | undefined = e.argv.includes("attach") ? attaches.shift() : (w.stops.shift() ?? { exitCode: 0 });
@@ -141,6 +143,16 @@ test("uses the configured entire binary", { options: { entireBinary: " /opt/enti
 
   await entire($, "stream");
   expect(w.runs).toEqual([attachArgv("/opt/entire/bin/entire", "s1")]);
+});
+
+test("streams without --host-pid when Claude Code names no pid", async ($, on) => {
+  // Then only `stream stop --close` at the session's end closes the stream.
+  const w = world(on, [detached("s1")], "s1");
+  w.hookEnv = {};
+  mock.clock(on);
+
+  expect((await entire($, "stream")).text).toMatch(/Streaming this session \(s1\)/);
+  expect(w.runs).toEqual([["entire", "stream", "attach", "--detach", "claude:s1"]]);
 });
 
 test("explains a binary that cannot be started", async ($, on) => {

@@ -108,9 +108,9 @@ func TestWindDownReturnsTheFollowError(t *testing.T) {
 	}
 }
 
-// The host closing attach's stdin (--end-on-stdin-eof: its session ended,
-// or it died) closes the session as a first Ctrl-C does; a SIGTERM after
-// it still stops at once.
+// The host gone (attach's --host-pid: it quit, crashed or was killed)
+// closes the session as a first Ctrl-C does; a SIGTERM after it still stops
+// at once.
 func TestWindDownEndedClosesTheSession(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -155,7 +155,7 @@ func TestEndBound(t *testing.T) {
 	endDeadline = time.Second
 	t.Cleanup(func() { endDeadline = saved })
 	ended, cancelled := make(chan struct{}), make(chan struct{})
-	go endBound(ended, sync.OnceFunc(func() { close(cancelled) }))
+	go endBound(t.Context(), ended, sync.OnceFunc(func() { close(cancelled) }))
 	select {
 	case <-cancelled:
 		t.Fatal("cancelled before the host was gone")

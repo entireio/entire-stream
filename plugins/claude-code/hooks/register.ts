@@ -114,8 +114,11 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
   void (async () => {
     let outcome: Outcome;
     try {
+      // Claude Code's pid: its exit closes the stream. Without one, only the
+      // session's end (stream stop --close) does.
       const host = (await $.process.hookEnv()).CLAUDE_PID ?? "";
-      const res = await $.process.run([ctx.bin, "stream", "attach", "--detach", "--host-pid", host, `claude:${id}`], {
+      const hostArgs = /^[1-9][0-9]*$/.test(host) ? ["--host-pid", host] : [];
+      const res = await $.process.run([ctx.bin, "stream", "attach", "--detach", ...hostArgs, `claude:${id}`], {
         timeoutMs: RUN_TIMEOUT_MS,
       });
       const output = appendBounded(res.stdout, res.stderr);

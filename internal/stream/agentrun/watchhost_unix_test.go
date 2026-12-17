@@ -16,7 +16,7 @@ func TestWatchHost(t *testing.T) {
 	}
 	reaped := make(chan struct{})
 	go func() { _ = host.Wait(); close(reaped) }() //nolint:errcheck // killed below
-	gone := watchHost(host.Process.Pid, 20*time.Millisecond)
+	gone := watchHost(t.Context(), host.Process.Pid, 20*time.Millisecond)
 	select {
 	case <-gone:
 		t.Fatal("gone while the host runs")
