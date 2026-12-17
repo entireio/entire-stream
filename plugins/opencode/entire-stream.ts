@@ -39,6 +39,8 @@ type StreamState = {
 	child: ChildProcess;
 	sessionId: string;
 	live: boolean;
+	/** Entire has acked the session's content (`entire stream: streaming`). */
+	streaming: boolean;
 	link: string | null;
 	stopped: boolean;
 	failed: boolean;
@@ -56,6 +58,11 @@ function isValidSessionId(id: unknown): id is string {
 function appendBounded(buf: string, chunk: string): string {
 	if (!chunk || buf.length >= MAX_OUTPUT_CHARS) return buf;
 	return (buf + chunk).slice(0, MAX_OUTPUT_CHARS);
+}
+
+/** Whether attach's output says Entire has acked the session so far. */
+function saysStreaming(text: string): boolean {
+	return /(^|\n)entire stream: streaming\r?\n/.test(text);
 }
 
 function parseLiveLine(text: string): { live: true; url: string | null } | null {
@@ -261,7 +268,7 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		const state: StreamState = { child, sessionId, live: false, link: null, stopped: false, failed: false };
+		const state: StreamState = { child, sessionId, live: false, streaming: false, link: null, stopped: false, failed: false };
 		streams.set(sessionId, state);
 
 		let output = "";
@@ -283,14 +290,15 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		}, startTimeoutMs);
 
 		const onChunk = (chunk: Buffer | string) => {
-			if (state.live) return;
+			if (state.streaming) return;
 			output = appendBounded(output, chunk.toString());
-			const parsed = parseLiveLine(output);
+			const parsed = state.live ? null : parseLiveLine(output);
 			if (parsed && streams.get(sessionId) === state && !state.stopped) {
 				state.live = true;
 				state.link = parsed.url;
 				finishStart({ ok: true, link: parsed.url });
 			}
+			if (state.live && saysStreaming(output)) state.streaming = true;
 		};
 		child.stdout?.on("data", onChunk);
 		child.stderr?.on("data", onChunk);
@@ -367,7 +375,7 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 				return { message: "Not streaming. Run /entire stream to start.", variant: "info" };
 			}
 			return {
-				message: cur.live
+				message: cur.streaming
 					? cur.link
 						? `Streaming session ${cur.sessionId}: ${cur.link}`
 						: `Streaming session ${cur.sessionId} to Entire.`

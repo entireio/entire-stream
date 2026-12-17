@@ -32,8 +32,10 @@ import type {
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const START_TIMEOUT_MS = 10_000;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
-// The line `entire stream` prints once a session's stream has started.
+// The line `entire stream` prints once a session's stream has started (its
+// link), and the one it prints once Entire has acked the session so far.
 const LIVE_RE = /(^|\n)entire stream: live: /;
+const STREAMING_RE = /(^|\n)entire stream: streaming\r?\n/;
 const STATUS_STREAMING = "● streaming";
 const STATUS_STARTING = "● streaming (starting)";
 
@@ -43,6 +45,8 @@ type Outcome = { live: true } | { live: false; code?: number | null; error?: str
 type Stream = {
   proc: HookStream<ProcessSpawnChunk, ProcessSpawnResult>;
   live: boolean;
+  /** Entire has acked the session's content: the status says streaming, not starting. */
+  streaming: boolean;
   stopped: boolean;
   /** What the child printed before it went live, for explaining a failure. */
   output: string;
@@ -104,6 +108,7 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
   const entry: Stream = {
     proc,
     live: false,
+    streaming: false,
     stopped: false,
     output: "",
     ready: new Promise<Outcome>((resolve) => {
@@ -123,12 +128,15 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
           outcome = { live: false, code: step.value?.code };
           break;
         }
-        if (!entry.live) {
+        if (!entry.streaming) {
           entry.output = appendBounded(entry.output, step.value.text);
-          if (LIVE_RE.test(entry.output)) {
+          if (!entry.live && LIVE_RE.test(entry.output)) {
             entry.live = true;
-            if (ctx.sessions.get(id) === entry) $.ui.status(STATUS_STREAMING);
             settle({ live: true });
+          }
+          if (entry.live && STREAMING_RE.test(entry.output)) {
+            entry.streaming = true;
+            if (ctx.sessions.get(id) === entry) $.ui.status(STATUS_STREAMING);
           }
         }
       }
@@ -266,7 +274,7 @@ export const register: Register = (on, options) => {
       const entry = ctx.sessions.get(id);
       if (!entry) return { text: "Not streaming. Run `/entire stream` to start." };
       return {
-        text: entry.live
+        text: entry.streaming
           ? `Streaming this session (${id}) to Entire.`
           : `Starting to stream this session (${id}).`,
       };
@@ -332,7 +340,7 @@ export const register: Register = (on, options) => {
       const entry = ctx.sessions.get(id);
       if (!entry) return { result: 'Not streaming. Call the stream tool with action "start" (or run `/entire stream`) to start.' };
       return {
-        result: entry.live
+        result: entry.streaming
           ? `Streaming this session (${id}) to Entire.`
           : `Starting to stream this session (${id}).`,
       };

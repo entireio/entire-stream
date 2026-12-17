@@ -30,6 +30,8 @@ type StreamState = {
 	child: ChildProcess;
 	sessionId: string;
 	live: boolean;
+	/** Entire has acked the session's content (`entire stream: streaming`). */
+	streaming: boolean;
 	link: string | null;
 	stopped: boolean;
 	failed: boolean;
@@ -71,6 +73,11 @@ function isValidSessionId(id: unknown): id is string {
 function appendBounded(buf: string, chunk: string): string {
 	if (!chunk || buf.length >= MAX_OUTPUT_CHARS) return buf;
 	return (buf + chunk).slice(0, MAX_OUTPUT_CHARS);
+}
+
+/** Whether attach's output says Entire has acked the session so far. */
+function saysStreaming(text: string): boolean {
+	return /(^|\n)entire stream: streaming\r?\n/.test(text);
 }
 
 function parseLiveLine(text: string): { live: true; url: string | null } | null {
@@ -252,7 +259,7 @@ export default function (pi: ExtensionAPI) {
 				return { msg: "Not streaming. Run /entire stream to start.", level: "info" };
 			}
 			return {
-				msg: active.live
+				msg: active.streaming
 					? active.link
 						? `Streaming session ${active.sessionId}: ${active.link}`
 						: `Streaming session ${active.sessionId} to Entire.`
@@ -314,7 +321,7 @@ export default function (pi: ExtensionAPI) {
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false, failed: false };
+		const state: StreamState = { child, sessionId: id, live: false, streaming: false, link: null, stopped: false, failed: false };
 		active = state;
 		ctx.ui?.setStatus?.(STATUS_KEY, "● streaming (starting)");
 
@@ -340,14 +347,17 @@ export default function (pi: ExtensionAPI) {
 		const onChunk = (chunk: Buffer | string) => {
 			const text = chunk.toString();
 			tailOutput = (tailOutput + text).slice(-MAX_TAIL_CHARS);
-			if (state.live) return;
+			if (state.streaming) return;
 			output = appendBounded(output, text);
-			const parsed = parseLiveLine(output);
+			const parsed = state.live ? null : parseLiveLine(output);
 			if (parsed && active === state && !state.stopped) {
 				state.live = true;
 				state.link = parsed.url;
-				ctx.ui?.setStatus?.(STATUS_KEY, "● streaming");
 				finishStart({ ok: true, link: parsed.url });
+			}
+			if (state.live && saysStreaming(output)) {
+				state.streaming = true;
+				if (active === state && !state.stopped) ctx.ui?.setStatus?.(STATUS_KEY, "● streaming");
 			}
 		};
 		child.stdout?.on("data", onChunk);

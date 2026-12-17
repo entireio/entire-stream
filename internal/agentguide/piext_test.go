@@ -493,9 +493,24 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 		streamStatus = "stream status"
 		piSess2      = "pi-sess-2"
 		liveScript   = `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
+echo "entire stream: streaming"
 exec sleep 30
 `
 	)
+	t.Run("starting until Entire has the session", func(t *testing.T) {
+		t.Parallel()
+		liveOnly := strings.Replace(liveScript, "echo \"entire stream: streaming\"\n", "", 1)
+		got, _ := runPiCommand(t, liveOnly,
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
+		)
+		if last := got[0].Statuses[len(got[0].Statuses)-1]; last.Text == nil || *last.Text != "● streaming (starting)" {
+			t.Fatalf("start status = %+v, want starting", got[0].Statuses)
+		}
+		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Starting stream for session pi-sess-1") {
+			t.Fatalf("status = %+v, want starting", got[1].Notes)
+		}
+	})
 	t.Run("start, duplicate guard, status, and stop", func(t *testing.T) {
 		t.Parallel()
 		got, args := runPiCommand(t, liveScript,
@@ -626,6 +641,7 @@ func TestPiExtensionStreamLifecycle(t *testing.T) {
 	t.Run("unexpected exit after start notifies with last output line and clears status", func(t *testing.T) {
 		t.Parallel()
 		exitSoon := `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
+echo "entire stream: streaming"
 sleep 0.05
 echo "connection reset by peer" >&2
 exit 2
@@ -657,6 +673,7 @@ exit 2
 		treeScript := `sh -c 'echo $$ > "` + workerPidFile + `"; sleep 30' &
 while [ ! -s "` + workerPidFile + `" ]; do sleep 0.01; done
 echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
+echo "entire stream: streaming"
 wait
 `
 		got, _ := runPiCommand(t, treeScript,
@@ -680,6 +697,7 @@ wait
 		t.Parallel()
 		slowStop := `trap 'sleep 0.08; exit 0' TERM
 echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
+echo "entire stream: streaming"
 while true; do sleep 0.02; done
 `
 		got, _ := runPiCommand(t, slowStop,

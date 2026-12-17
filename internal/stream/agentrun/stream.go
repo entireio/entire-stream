@@ -198,8 +198,12 @@ type LinkStarter struct {
 	*sessionsource.Starter
 
 	link func(sessionID string)
-	mu   sync.Mutex
-	ids  []string
+	// delivered, when set, is called once for each session started whose
+	// first content the server has acked (its first Flush returned nil); a
+	// session that stops first is never reported.
+	delivered func(sessionID string)
+	mu        sync.Mutex
+	ids       []string
 }
 
 // Started returns the IDs of the sessions Started so far.
@@ -223,6 +227,13 @@ func (s *LinkStarter) Start(ctx context.Context, t sessionsource.Transcript) (se
 	s.mu.Unlock()
 	if first {
 		s.link(t.SessionID)
+		if s.delivered != nil {
+			go func() {
+				if sess.Flush(ctx) == nil {
+					s.delivered(t.SessionID)
+				}
+			}()
+		}
 	}
 	return sess, nil
 }

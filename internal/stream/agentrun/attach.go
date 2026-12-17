@@ -66,6 +66,18 @@ func Attach(ctx context.Context, c AttachConfig) error {
 			fmt.Fprintln(c.Out, "entire stream: press Ctrl-C to stop (the session keeps running; attach again to resume)")
 		}
 	}
+	// The live line names the link; streaming says the server has the
+	// session's content so far. A detached worker's stdout is closed once
+	// its parent read the ok line, so only its log says so.
+	s.Starter.delivered = func(id string) {
+		if id != c.SessionID {
+			return
+		}
+		c.Status.Printf("streaming: the server has session %s so far", id)
+		if c.Out != nil && !detached {
+			fmt.Fprintln(c.Out, StreamingLine)
+		}
+	}
 	followCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -96,6 +108,11 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
 	return followErr
 }
+
+// StreamingLine is what foreground attach prints once the server has acked
+// the attached session's content so far, after its live line: the plugins'
+// cue that the session is streaming rather than starting.
+const StreamingLine = "entire stream: streaming"
 
 // DetachAttachConfig is what DetachAttach needs to start a detached
 // `entire stream attach` worker and wait for its live link.

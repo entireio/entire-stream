@@ -1563,7 +1563,13 @@ and cloud sessions, and long-running sessions).
   already-streamed sessions with `*agentrun.SessionStreamedError`), prints
   the live link to stdout, and follows the transcript in the foreground
   (`agentrun.Attach`, `end == nil`) through the same pipeline and built-in
-  redaction rules as a launched run.
+  redaction rules as a launched run. Once the server has acked the attached
+  session's content so far (its stream's first `Flush`; not a subagent's,
+  and not before a retry succeeds), it prints `entire stream: streaming`
+  (`agentrun.StreamingLine`) once. The live line means the link is ready;
+  the streaming line means the session is delivered. The plugins below show
+  starting until the streaming line. A detached worker only logs it: its
+  stdout is closed once its parent read the `ok` line.
 - `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` (foreground) stops following
   and exits without closing the stream on the server (the agent may still
   be running); attaching again resumes from the last acked event with no
@@ -1605,7 +1611,8 @@ pre-edit overlap check, it registers `/entire` (`stream`, `stream off`,
 (never from a file or tool output). `entire_stream` requires interactive
 confirmation via `ctx.ui.select` (with "No" first so Enter/Escape cannot
 confirm) and fails closed when no interactive UI is available. Both surfaces
-spawn `entire stream attach pi:<id>`, show `● streaming` in Pi's status bar,
+spawn `entire stream attach pi:<id>`, show `● streaming (starting)` in Pi's
+status bar until attach prints `entire stream: streaming`, then `● streaming`,
 stop the full process tree (POSIX process group `SIGTERM` with 7 s grace before
 `SIGKILL`; Windows `taskkill /F /T /PID`) on `/entire stream off`, session
 switch (`session_start`), `session_shutdown`, and host

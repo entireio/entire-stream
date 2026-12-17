@@ -140,6 +140,44 @@ func TestAttachClaudeStreamsHistoryLiveAndResumes(t *testing.T) {
 	}
 }
 
+// Foreground attach prints the live link at once but says streaming only
+// once the server has acked the session's content: plugins show starting
+// until then.
+func TestAttachSaysStreamingOnlyOnceTheServerAcks(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	release := e.in.Hold()
+	t.Cleanup(release)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var out, errOut streamtest.SyncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, []string{attachCmd, "claude:" + id}, strings.NewReader(""), &out, &errOut)
+	}()
+	streamtest.WaitFor(t, "live link", func() bool {
+		return strings.Contains(out.String(), "entire stream: live: session "+id)
+	})
+	streamtest.WaitFor(t, "a request held", func() bool { return e.in.Pending() > 0 })
+	if strings.Contains(out.String(), agentrun.StreamingLine) {
+		t.Fatalf("stdout = %q: streaming before any ack", out.String())
+	}
+
+	release()
+	streamtest.WaitFor(t, "streaming line", func() bool {
+		return strings.Contains(out.String(), agentrun.StreamingLine+"\n")
+	})
+	if got := strings.Count(out.String(), agentrun.StreamingLine); got != 1 {
+		t.Fatalf("stdout = %q: streaming said %d times, want once", out.String(), got)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("attach: %v (stderr=%q)", err, errOut.String())
+	}
+}
+
 func TestAttachRefusesLockedSession(t *testing.T) {
 	clearCallerSessionEnvs(t)
 	e := newListEnv(t)
