@@ -936,7 +936,10 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   `Start` of the attached session (`deliverID`) until one returns nil, and
   calls `delivered`; subagents' streams don't count. With
   `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
-  its startup line on stdout, prints the link and PID, and returns at once.
+  its startup line on stdout and prints the link, then waits (up to
+  `detachAckTimeout`) for its `streaming` line, the server's first ack, and
+  prints the PID with "streaming" or "still sending", and returns without
+  waiting for the worker.
   With no reference given, reads the caller's session-ID environment
   variable (`claude.SessionEnv`, `codex.SessionEnv`, `opencode.SessionEnv`,
   `pi.SessionEnv`, or `cursor.SessionEnv`) when unambiguous.

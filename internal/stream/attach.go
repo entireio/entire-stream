@@ -37,9 +37,11 @@ uses the caller's session environment variable when one is set
 PI_SESSION_ID or CURSOR_CONVERSATION_ID; Droid sets none, so pass
 droid:<session-id> explicitly).
 
-With --detach, starts streaming in the background, prints the live link
-and stop command, and returns immediately (useful from inside an agent
-session). Otherwise runs in the foreground; press Ctrl-C to stop. Because
+With --detach, starts streaming in the background, prints the live link,
+waits a few seconds for Entire to confirm it has the session, prints the
+stop command, and returns (useful from inside an agent session); if Entire
+hasn't confirmed by then, it says the session is still being sent and the
+background stream keeps retrying. Otherwise runs in the foreground; press Ctrl-C to stop. Because
 attach does not own the agent process, it does not auto-close the session
 when the agent exits (stop it with Ctrl-C or the printed stop command);
 attaching again resumes from the last acked event.

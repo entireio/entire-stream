@@ -73,7 +73,8 @@ user redaction rules applied), then run:
 
     entire stream attach --detach
 
-and give the user the live link and stop command it prints. Like
+and give the user the live link and stop command it prints (and, if it says
+it is still sending the session, that it isn't live yet). Like
 entire stream list, attach needs network and keychain access, so in a sandbox
 ask to run it outside the sandbox (proposing the prefix "entire stream attach").
 Under Droid (which sets no session-ID variable), pass droid:<session-id> from

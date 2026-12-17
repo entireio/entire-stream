@@ -1128,16 +1128,6 @@ Missing features, gaps for less common options, and robustness.
     leave it unstarted, said once, unless its file grew since), with
     `livestream` telling a closed saved stream (`ReadSaved` has it).
 
-- **173. `--detach` returns before the first ack.** _(Command shape)_ What:
-    have `DetachAttach` wait, bounded, for the worker's first ack (the
-    worker writes a second line on its startup pipe before closing it), or
-    reword its message to "started in the background". Why: foreground
-    attach now says `entire stream: streaming` only once the server has
-    the session (cli#3392), but the agent guide's `attach --detach` still
-    reports success at the `ok` line, before any ack; the worker only logs
-    it. Where: `stream/agentrun` (`Attach`, `DetachAttach`),
-    `internal/agentguide` (the guide's wording).
-
 - **174. OpenCode can say streaming before its first export is sent.**
     _(OpenCode)_ What: start OpenCode's root stream after its first export
     has filled the log, or have the delivered `Flush` wait for it. Why:

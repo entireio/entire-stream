@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
@@ -70,6 +71,9 @@ func TestAttachDetachAndSIGTERM(t *testing.T) {
 	if !strings.Contains(out.String(), "entire stream: live: session "+id) || !strings.Contains(out.String(), "(Claude)") {
 		t.Fatalf("stdout = %q, want live link", out.String())
 	}
+	if !strings.Contains(out.String(), "entire stream: streaming in the background") {
+		t.Fatalf("stdout = %q, want streaming once the server acked", out.String())
+	}
 
 	streamtest.WaitFor(t, "detached history delivered", func() bool {
 		return len(e.in.Events(id)) >= 1
@@ -106,4 +110,47 @@ func TestAttachDetachAndSIGTERM(t *testing.T) {
 	if stored := e.in.Stored(id); len(stored) == 0 || stored[len(stored)-1] == streamtest.KindClose {
 		t.Fatalf("stored kinds = %v, want stream left open after SIGTERM", stored)
 	}
+}
+
+// TestAttachDetachSaysStillSendingUntilTheServerAcks: --detach says
+// streaming only once the server acked the session; while it holds the
+// first request, the command returns at its ack timeout saying the worker
+// is still sending, and the worker delivers once the server answers.
+func TestAttachDetachSaysStillSendingUntilTheServerAcks(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	release := e.in.Hold()
+	t.Cleanup(release)
+
+	var out bytes.Buffer
+	if err := agentrun.DetachAttach(t.Context(), agentrun.DetachAttachConfig{
+		Bin:        os.Args[0],
+		Args:       []string{"-test.run=^TestAttachDetachHelper$", "--", attachCmd, "claude:" + id},
+		Out:        &out,
+		AckTimeout: 500 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("DetachAttach: %v", err)
+	}
+	pidMatch := regexp.MustCompile(`pid ([0-9]+)`).FindStringSubmatch(out.String())
+	if pidMatch == nil {
+		t.Fatalf("stdout = %q, want pid", out.String())
+	}
+	pid, err := strconv.Atoi(pidMatch[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGTERM) }) //nolint:errcheck // worker may already have exited
+	if strings.Contains(out.String(), "streaming in the background") || !strings.Contains(out.String(), "still sending the session to Entire") {
+		t.Fatalf("stdout = %q, want still sending while the server holds the session", out.String())
+	}
+	if n := len(e.in.Events(id)); n != 0 {
+		t.Fatalf("events = %d before release, want 0", n)
+	}
+
+	release()
+	streamtest.WaitFor(t, "the worker delivers once the server answers", func() bool {
+		return len(e.in.Events(id)) >= 1
+	})
 }

@@ -1553,11 +1553,17 @@ and cloud sessions, and long-running sessions).
   an updated CLI.
 - With `--detach`, it starts a detached copy of `entire stream attach`
   (`agentrun.DetachAttach`), waits up to 60 s for `StartStreaming` to claim
-  the session and return the live link on stdout, prints the live link and
-  `kill <pid>` stop hint, and exits 0 immediately so an agent asked in chat
-  ("stream this to Entire") or a slash-command plugin can return the link
-  and continue the session. The detached worker ignores `SIGHUP` and stops
-  cleanly on `SIGTERM`.
+  the session and return the live link on stdout, and prints the live link.
+  It then waits up to 20 s for the worker's `streaming` line (written on
+  the same pipe when the server has acked the session, as below) and prints
+  `streaming in the background (pid …)` with the stop hint; past 20 s (or on
+  a cancel) it prints `started in the background (pid …), still sending the
+  session to Entire` instead, and the worker keeps retrying; a worker that
+  exits first is an error. Either way it exits 0 without waiting for the
+  worker, so an agent asked in chat ("stream this to Entire") or a
+  slash-command plugin can return the link and continue the session. The
+  detached worker ignores `SIGHUP` and `SIGPIPE` (its parent may have
+  stopped reading) and stops cleanly on `SIGTERM`.
 - Without `--detach`, it locates the session in this checkout, claims the
   session's stream lock via `agentrun.StartStreaming` (refusing
   already-streamed sessions with `*agentrun.SessionStreamedError`), prints
@@ -1578,8 +1584,7 @@ and cloud sessions, and long-running sessions).
   The starting line tells the plugins this build prints the streaming
   line: without it (an older `entire-stream`) they take the live line as
   streaming. Nothing is printed after the run's summary. A detached worker
-  only logs it: its stdout is closed once its parent read the `ok` line
-  (follow-up 173).
+  writes a bare `streaming` line on its startup pipe instead (and logs it).
 - `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` (foreground) stops following
   and exits without closing the stream on the server (the agent may still
   be running); attaching again resumes from the last acked event with no
