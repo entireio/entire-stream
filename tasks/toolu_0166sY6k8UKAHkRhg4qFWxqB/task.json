@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0166sY6k8UKAHkRhg4qFWxqB",
+  "agent_id": "a359c355b54843b7d",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review of OpenCode prefill",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 146296,
+    "cache_read_tokens": 2608333,
+    "output_tokens": 19289,
+    "api_call_count": 23
+  },
+  "started_at": "2026-12-17T10:48:12.37325-10:00",
+  "completed_at": "2026-12-17T10:52:07.718374-10:00"
+}

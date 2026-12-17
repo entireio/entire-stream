@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KpgR2xNUpmZyWCKsWTd7Le",
+  "agent_id": "aebc3620a71f1dedd",
+  "subagent_type": "pr-review-toolkit:pr-test-analyzer",
+  "task_description": "Review OpenCode prefill: tests",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 127395,
+    "cache_read_tokens": 2159155,
+    "output_tokens": 16015,
+    "api_call_count": 21
+  },
+  "started_at": "2026-12-17T10:48:12.185438-10:00",
+  "completed_at": "2026-12-17T10:52:19.711471-10:00"
+}
