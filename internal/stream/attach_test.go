@@ -221,14 +221,18 @@ func TestAttachOpenCodeSaysStreamingOnceTheConversationIsAcked(t *testing.T) {
 		}
 		return strings.Contains(out.String(), agentrun.StreamingLine+"\n")
 	})
-	// What the server had acked when attach said streaming: more than
-	// session.open.
-	if stored := e.in.Stored(id); len(stored) < 2 {
-		t.Fatalf("stored kinds = %v when attach said streaming, want the conversation too", stored)
+	// What the server had acked when attach said streaming: the whole
+	// conversation, everything the run delivers (nothing changes after).
+	atStreaming := e.in.Stored(id)
+	if len(atStreaming) < 2 {
+		t.Fatalf("stored kinds = %v when attach said streaming, want the conversation too", atStreaming)
 	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("attach: %v (stderr=%q)", err, errOut.String())
+	}
+	if final := e.in.Stored(id); len(final) != len(atStreaming) {
+		t.Fatalf("stored kinds = %v when attach said streaming, %v in the end: want all of it at streaming", atStreaming, final)
 	}
 }
 

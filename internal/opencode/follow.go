@@ -237,6 +237,9 @@ type follower struct {
 	first *firstExport
 	// claimed: Config.Claimed, for a session given by ID (not discovered).
 	claimed bool
+	// prefilled: what start's prefills wrote to the root's log while its
+	// stream could not start, for the stream that does to count.
+	prefilled int
 
 	children []*tracked          // the root's subagents followed, in the order found
 	child    map[string]*tracked // children by OpenCode session ID
@@ -279,8 +282,8 @@ type tracked struct {
 	// an export that changed something).
 	activeUntil time.Time
 	failed      bool // its last export failed
-	// prefilled: messages written to its log before its stream started
-	// (prefill), counted as its first export's changes.
+	// prefilled: messages and drop lines written to its log before its
+	// stream started (prefill), counted as its first export's changes.
 	prefilled int
 
 	// A subagent's activity (see due):
@@ -407,7 +410,9 @@ func (f *follower) fingerprint() string {
 
 // look exports when the database changed since the last opencode run, or
 // a session asks for another export (force: always): it finds a new
-// session first and starts its stream, then exports it.
+// session first and starts its stream, then exports it (a claimed
+// session's first export, prefill, ran before its stream started: the
+// look takes that one).
 func (f *follower) look(force bool) {
 	changed := f.fingerprint() != f.print || f.recheck
 	if f.ambiguous || !force && !changed && !f.wantsAgain() {
@@ -497,9 +502,11 @@ type firstExport struct {
 // prefill, for a session the caller claimed (Config.Claimed), exports the
 // root p and writes it to p's log before its stream starts, so the stream
 // starts with the conversation so far. It returns the export for the look
-// to take (reports, subagents, the wake), and how many messages it wrote,
-// which that take counts as its changes. Nothing is written for an export
-// that failed or a log it can't write: take reports or writes them.
+// to take (reports, subagents, the wake), and how many messages and drop
+// lines it wrote, which that take counts as its changes. Nothing is
+// written for an export that failed or a log it can't write: take reports
+// or writes them, and the stream starts on the log as it was (so a first
+// Flush can then resolve on session.open alone: follow-up 174).
 func (f *follower) prefill(p place) (*firstExport, int) {
 	if !f.claimed {
 		return nil, 0
@@ -544,7 +551,9 @@ func (f *follower) take(t *tracked, data []byte, err error, confirming bool, bef
 			err = fmt.Errorf("read the export: %w", perr)
 		} else {
 			changed, drops, err = t.log.updateLines(lines)
-			changed += t.prefilled
+			if err == nil {
+				changed += t.prefilled // written by prefill: its changes
+			}
 			t.prefilled = 0
 		}
 		switch {
@@ -616,16 +625,22 @@ func (f *follower) discover() bool {
 	return false
 }
 
-// start tracks the session found as the root: it opens it (open) and says
-// so. A failure is reported and tried again on the next change.
+// start tracks the session found as the root: for a claimed one it first
+// writes its export to the log (prefill), left in f.first for the look to
+// take; then it opens it (open) and says so. A failure is reported (not
+// when stopped) and tried again on the next change.
 func (f *follower) start() bool {
 	t := &tracked{at: place{id: f.s.ID}, stream: f.s.ID}
 	first, prefilled := f.prefill(t.at)
+	f.prefilled += prefilled // kept until a stream starts: a failed start's prefill still wrote
 	if err := f.open(t); err != nil {
+		if f.ctx.Err() != nil {
+			return false // stopped (Ctrl-C during prefill's export): not a refusal
+		}
 		f.refuse(" " + t.id() + err.Error())
 		return false
 	}
-	t.prefilled = prefilled
+	t.prefilled, f.prefilled = f.prefilled, 0
 	f.root, f.first = t, first
 	f.cfg.Report("Streaming OpenCode session " + t.id())
 	f.cfg.Report("Its messages, redacted, are logged to " + logPath(f.cfg, t.id()))
@@ -806,7 +821,8 @@ func (f *follower) seed() {
 }
 
 // open starts the stream of t's log, creating the log first (the stream's
-// lock, taken when it opens, keeps a second writer away), then opens the
+// lock, taken when it opens, keeps a second writer away; for a claimed
+// root, the caller's claim, under which prefill already wrote it), then opens the
 // log to append to it. Its error is the rest of the refusal's sentence,
 // after the session's ID.
 func (f *follower) open(t *tracked) error {

@@ -766,8 +766,9 @@ drop line (`{"entireStreamDrop":"<message id>"}`); the log is read back on
 start, so a restart writes nothing twice and drops what was removed while
 no run streamed; the stream reads the log with an adapter that feeds
 snapshots to `transcript.NewOpenCodeAdapter` and turns a drop line into its
-`Drop`; that the stream starts (taking the session's lock) before the
-first write, so one writer appends at a time. A new session is the one new
+`Drop`; that the session's lock is held before the first write (attach's
+Claim, else the stream's start, which takes it), so one writer appends at
+a time. A new session is the one new
 session of the launch folder; two at once are both refused, and new ones
 elsewhere are reported once. Edits (`edits.go`): `Transcript.Edits` names
 OpenCode's `edit`, `write` and `multiedit` (`Tools`: `filePath`, absolute;

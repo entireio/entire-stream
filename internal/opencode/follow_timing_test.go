@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -374,56 +375,64 @@ func (m *manualFollow) woken(t *testing.T, n int) {
 // database's files changed, and finds such a change with no notification.
 func TestFollowTimingPollAndActive(t *testing.T) {
 	t.Parallel()
-	o := newFakeOpenCode(t, "2.2.6")
-	o.instrument(t)
-	o.exports(t, "v1_1.json")
-	m := startManual(t, o, nil)
-	m.firstLook(t)
-	start := m.clk.Now()
-	to := func(at time.Duration) { m.clk.Advance(start.Add(at).Sub(m.clk.Now())) }
-	o.waitRuns(t, 1)
-	m.folds(t, "v1_1.json")
+	// Claimed (attach), the first export runs before the stream starts and
+	// is the first look's own: the same exports, wakes and timers.
+	for _, claimed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("claimed=%v", claimed), func(t *testing.T) {
+			t.Parallel()
+			o := newFakeOpenCode(t, "2.2.6")
+			o.cfg.Claimed = claimed
+			o.instrument(t)
+			o.exports(t, "v1_1.json")
+			m := startManual(t, o, nil)
+			m.firstLook(t)
+			start := m.clk.Now()
+			to := func(at time.Duration) { m.clk.Advance(start.Add(at).Sub(m.clk.Now())) }
+			o.waitRuns(t, 1)
+			m.folds(t, "v1_1.json")
 
-	// The export changed something: once more, a gap later.
-	if d := m.clk.Armed(t); d != minGap {
-		t.Fatalf("the export after a change waits %v, want %v", d, minGap)
+			// The export changed something: once more, a gap later.
+			if d := m.clk.Armed(t); d != minGap {
+				t.Fatalf("the export after a change waits %v, want %v", d, minGap)
+			}
+			m.clk.Advance(minGap)
+			o.waitRuns(t, 2)
+			// Every poll while active (until 10 s after the first export): at 2,
+			// 4, 6 and 8 s, the database unchanged.
+			for i := 3; i <= 6; i++ {
+				to(time.Duration(i-2) * poll)
+				m.clk.Tick(t)
+				if d := m.clk.Armed(t); d != 0 {
+					t.Fatalf("a poll while active waits %v", d)
+				}
+				m.clk.Advance(0)
+				o.waitRuns(t, i)
+			}
+			// At 10 s the session is no longer active: a poll exports nothing while
+			// the database is as the last run left it.
+			for at := active; at <= active+2*poll; at += poll {
+				to(at)
+				m.clk.Tick(t) // also: the look before is done (Fire)
+				m.clk.Armed(t)
+				m.clk.Fire(t)
+			}
+			to(active + 3*poll)
+			m.clk.Tick(t)
+			m.clk.Armed(t)
+			if got := o.runs(); got != 6 {
+				t.Fatalf("opencode exported %d times, want 6: polls after the active 10 s exported", got)
+			}
+			// A change no notification told of: the next poll exports it.
+			o.exports(t, "v1_2.json")
+			o.touch(t)
+			m.clk.Advance(0)
+			o.waitRuns(t, 7)
+			m.folds(t, "v1_2.json")
+			m.woken(t, 2)
+			m.cancel()
+			finished(t, m.done)
+		})
 	}
-	m.clk.Advance(minGap)
-	o.waitRuns(t, 2)
-	// Every poll while active (until 10 s after the first export): at 2,
-	// 4, 6 and 8 s, the database unchanged.
-	for i := 3; i <= 6; i++ {
-		to(time.Duration(i-2) * poll)
-		m.clk.Tick(t)
-		if d := m.clk.Armed(t); d != 0 {
-			t.Fatalf("a poll while active waits %v", d)
-		}
-		m.clk.Advance(0)
-		o.waitRuns(t, i)
-	}
-	// At 10 s the session is no longer active: a poll exports nothing while
-	// the database is as the last run left it.
-	for at := active; at <= active+2*poll; at += poll {
-		to(at)
-		m.clk.Tick(t) // also: the look before is done (Fire)
-		m.clk.Armed(t)
-		m.clk.Fire(t)
-	}
-	to(active + 3*poll)
-	m.clk.Tick(t)
-	m.clk.Armed(t)
-	if got := o.runs(); got != 6 {
-		t.Fatalf("opencode exported %d times, want 6: polls after the active 10 s exported", got)
-	}
-	// A change no notification told of: the next poll exports it.
-	o.exports(t, "v1_2.json")
-	o.touch(t)
-	m.clk.Advance(0)
-	o.waitRuns(t, 7)
-	m.folds(t, "v1_2.json")
-	m.woken(t, 2)
-	m.cancel()
-	finished(t, m.done)
 }
 
 // A notification right after an opencode run waits for the rest of the
@@ -533,42 +542,50 @@ func TestFollowTimingChangeDuringAnExport(t *testing.T) {
 // exported again, and once that works the mark is gone.
 func TestFollowTimingFailedThenWorkingExport(t *testing.T) {
 	t.Parallel()
-	o := newFakeOpenCode(t, "2.2.6")
-	o.instrument(t)
-	o.exports(t, "v1_2.json")
-	o.write(t, "fail", "")
-	m := startManual(t, o, nil)
-	m.firstLook(t)
-	o.waitRuns(t, 1)
-	marked := func() bool {
-		_, err := os.Lstat(filepath.Join(o.cfg.Repo, ".entire", "tmp", "opencode", failedName(testID)))
-		return err == nil
-	}
-	if !marked() {
-		t.Fatal("a failed export left no mark")
-	}
-	if n := testLogSize(o.cfg); n != 0 {
-		t.Fatalf("a failed export wrote %d bytes", n)
-	}
-	if got := m.session().changes(); got != 0 {
-		t.Fatalf("a failed export woke the stream %d times", got)
-	}
-	m.clk.NotArmed(t) // nothing changed: no retry until the next change
+	// Claimed (attach), the first export runs before the stream starts and
+	// is the first look's own: the same exports, wakes and timers.
+	for _, claimed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("claimed=%v", claimed), func(t *testing.T) {
+			t.Parallel()
+			o := newFakeOpenCode(t, "2.2.6")
+			o.cfg.Claimed = claimed
+			o.instrument(t)
+			o.exports(t, "v1_2.json")
+			o.write(t, "fail", "")
+			m := startManual(t, o, nil)
+			m.firstLook(t)
+			o.waitRuns(t, 1)
+			marked := func() bool {
+				_, err := os.Lstat(filepath.Join(o.cfg.Repo, ".entire", "tmp", "opencode", failedName(testID)))
+				return err == nil
+			}
+			if !marked() {
+				t.Fatal("a failed export left no mark")
+			}
+			if n := testLogSize(o.cfg); n != 0 {
+				t.Fatalf("a failed export wrote %d bytes", n)
+			}
+			if got := m.session().changes(); got != 0 {
+				t.Fatalf("a failed export woke the stream %d times", got)
+			}
+			m.clk.NotArmed(t) // nothing changed: no retry until the next change
 
-	o.touch(t)
-	m.w.notify(t)
-	m.clk.Advance(m.clk.Armed(t))
-	o.waitRuns(t, 2)
-	if marked() {
-		t.Error("the mark stayed after an export worked")
+			o.touch(t)
+			m.w.notify(t)
+			m.clk.Advance(m.clk.Armed(t))
+			o.waitRuns(t, 2)
+			if marked() {
+				t.Error("the mark stayed after an export worked")
+			}
+			m.folds(t, "v1_2.json")
+			m.woken(t, 1)
+			if r := o.reports.String(); strings.Count(r, "Cannot export OpenCode session "+testID) != 1 {
+				t.Errorf("the failure is not reported once:\n%s", r)
+			}
+			m.cancel()
+			finished(t, m.done)
+		})
 	}
-	m.folds(t, "v1_2.json")
-	m.woken(t, 1)
-	if r := o.reports.String(); strings.Count(r, "Cannot export OpenCode session "+testID) != 1 {
-		t.Errorf("the failure is not reported once:\n%s", r)
-	}
-	m.cancel()
-	finished(t, m.done)
 }
 
 // opencode exits (end is closed) while an export runs: that export ends,
@@ -659,43 +676,51 @@ func TestFollowTimingCancelDuringAnExport(t *testing.T) {
 // folds to the session's last export.
 func TestFollowTimingResumesAPartialLog(t *testing.T) {
 	t.Parallel()
-	o := newFakeOpenCode(t, "1.18.33")
-	o.instrument(t)
-	o.exports(t, "v1_2.json")
-	m := startManual(t, o, func() {
-		update(t, o.cfg.Repo, testID, fixture(t, "v1_1.json"))
-		f, err := os.OpenFile(logPath(o.cfg, testID), os.O_APPEND|os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.WriteString(`{"info":{"id":"msg_`); err != nil {
-			t.Fatal(err)
-		}
-		_ = f.Close()
-	})
-	before := readLog(t, o.cfg.Repo, testID)
-	m.firstLook(t)
-	o.waitRuns(t, 1)
-	close(m.end)
-	<-m.w.settle
-	close(m.w.settled)
-	finished(t, m.done)
-	log := readLog(t, o.cfg.Repo, testID)
-	if !bytes.HasPrefix(log, before) || log[len(before)] != '\n' {
-		t.Fatalf("the partial line was not ended before the next write:\n%s", log)
+	// Claimed (attach), the first export runs before the stream starts and
+	// is the first look's own: the same exports, wakes and timers.
+	for _, claimed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("claimed=%v", claimed), func(t *testing.T) {
+			t.Parallel()
+			o := newFakeOpenCode(t, "1.18.33")
+			o.cfg.Claimed = claimed
+			o.instrument(t)
+			o.exports(t, "v1_2.json")
+			m := startManual(t, o, func() {
+				update(t, o.cfg.Repo, testID, fixture(t, "v1_1.json"))
+				f, err := os.OpenFile(logPath(o.cfg, testID), os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.WriteString(`{"info":{"id":"msg_`); err != nil {
+					t.Fatal(err)
+				}
+				_ = f.Close()
+			})
+			before := readLog(t, o.cfg.Repo, testID)
+			m.firstLook(t)
+			o.waitRuns(t, 1)
+			close(m.end)
+			<-m.w.settle
+			close(m.w.settled)
+			finished(t, m.done)
+			log := readLog(t, o.cfg.Repo, testID)
+			if !bytes.HasPrefix(log, before) || log[len(before)] != '\n' {
+				t.Fatalf("the partial line was not ended before the next write:\n%s", log)
+			}
+			seen := map[string]int{}
+			for _, line := range bytes.Split(bytes.TrimSuffix(log, []byte("\n")), []byte("\n")) {
+				if id, ok := messageID(line); ok {
+					seen[id+string(line)]++
+				}
+			}
+			for k, n := range seen {
+				if n > 1 {
+					t.Errorf("a line was written %d times: %s", n, k)
+				}
+			}
+			m.folds(t, "v1_2.json")
+		})
 	}
-	seen := map[string]int{}
-	for _, line := range bytes.Split(bytes.TrimSuffix(log, []byte("\n")), []byte("\n")) {
-		if id, ok := messageID(line); ok {
-			seen[id+string(line)]++
-		}
-	}
-	for k, n := range seen {
-		if n > 1 {
-			t.Errorf("a line was written %d times: %s", n, k)
-		}
-	}
-	m.folds(t, "v1_2.json")
 }
 
 // Follow leaves nothing running once it returns, whether opencode exited
@@ -770,6 +795,89 @@ func TestFollowTimingStartFailsThenWorks(t *testing.T) {
 	finished(t, m.done)
 	if got := m.session().log(); got != endedFlushedStopped {
 		t.Errorf("session calls %q", got)
+	}
+}
+
+// Claimed (attach), a stream that can't start still has its export written
+// to the log (under the caller's claim, so by no other run); the start that
+// works counts what was written then as its first export's changes: the
+// stream is woken, and Ctrl-C during the export is no refusal.
+func TestFollowTimingClaimedStartFailsThenWorks(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "2.2.6")
+	o.cfg.Claimed = true
+	o.instrument(t)
+	o.exports(t, "v1_1.json")
+	o.sessions(t, testID, o.cfg.Repo)
+	s, err := Locate(t.Context(), o.cfg, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &failingStarter{fails: 1}
+	m := startManualOf(t, o, s, st)
+	m.firstLook(t)
+	if r := o.reports.String(); !strings.Contains(r, "cannot start its stream") {
+		t.Fatalf("reports:\n%s", r)
+	}
+	if testLogSize(o.cfg) == 0 {
+		t.Fatal("the claimed session's export was not written while its stream could not start")
+	}
+	o.touch(t)
+	m.w.notify(t)
+	m.clk.Advance(m.clk.Armed(t))
+	waitFor(t, "the stream started", func() bool { return len(st.started()) == 1 })
+	m.woken(t, 1)
+	m.folds(t, "v1_1.json")
+	close(m.end)
+	<-m.w.settle
+	close(m.w.settled)
+	finished(t, m.done)
+}
+
+// ctxStarter starts streams as fakeStarter does, but fails once its
+// context ended, as livestream's does.
+type ctxStarter struct{ fakeStarter }
+
+func (s *ctxStarter) Start(ctx context.Context, tr sessionsource.Transcript) (sessionsource.Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.fakeStarter.Start(ctx, tr)
+}
+
+// Stopped (Ctrl-C) during a claimed session's first export, which runs
+// before its stream starts, Follow ends without reporting the start the
+// stop made fail as a refusal: nothing was refused.
+func TestFollowTimingClaimedStopDuringTheFirstExport(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "2.2.6")
+	o.cfg.Claimed = true
+	o.instrument(t)
+	o.exports(t, "v1_1.json")
+	o.sessions(t, testID, o.cfg.Repo)
+	o.write(t, "hold", "")
+	s, err := Locate(t.Context(), o.cfg, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &ctxStarter{}
+	m := startManualOf(t, o, s, st)
+	waitFor(t, "the first export running", func() bool {
+		_, err := os.Stat(filepath.Join(o.folder, "held"))
+		return err == nil
+	})
+	m.cancel()
+	if err := os.Remove(filepath.Join(o.folder, "hold")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-m.done:
+		_ = err // stopped: its error is the cancel
+	case <-time.After(10 * time.Second):
+		t.Fatal("Follow did not end once stopped")
+	}
+	if r := o.reports.String(); strings.Contains(r, "cannot start its stream") {
+		t.Fatalf("a stop reported as a refusal:\n%s", r)
 	}
 }
 

@@ -1128,6 +1128,18 @@ Missing features, gaps for less common options, and robustness.
     leave it unstarted, said once, unless its file grew since), with
     `livestream` telling a closed saved stream (`ReadSaved` has it).
 
+- **174. OpenCode attach says streaming early when its first export
+    fails.** _(OpenCode)_ What: for a claimed session (attach) whose first
+    export fails or can't be read, don't start its stream until an export
+    succeeds, or have attach's delivered check wait for one. Why: attach
+    now writes the first export to the log before the stream starts, so
+    streaming waits for the conversation; but when that export fails
+    ("database is locked", a cut-short export), the stream starts on the
+    log as it was and its first `Flush` resolves on `session.open` alone.
+    The export is retried and the conversation still delivered; only the
+    streaming line comes early. Where: `internal/opencode` (`follow.go`:
+    `start`, `prefill`).
+
 ## Low
 
 Edge cases, checks and tidying.
