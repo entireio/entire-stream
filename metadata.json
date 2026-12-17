@@ -1,0 +1,34 @@
+{
+  "cli_version": "0.13.8-nightly.202612110619.1cbf12a83",
+  "checkpoint_id": "01MA0TCG50WHSVC9MF2X7JR0BN",
+  "strategy": "manual-commit",
+  "branch": "peyton/claude-code-console",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "internal/stream/console/stdio.go",
+    "internal/stream/console/stdio_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "redaction": {
+    "replacements": 166,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 2,
+      "credential_key": 0,
+      "credential_value": 54,
+      "credentialed_uri": 29,
+      "entropy": 81,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
