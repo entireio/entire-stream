@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_017QVkZTCcUbLV76bGWNuWTN",
+  "agent_id": "a9eec67ce2b148574",
+  "subagent_type": "general-purpose",
+  "task_description": "Review correctness of refused-session fix",
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 113713,
+    "cache_read_tokens": 1690058,
+    "output_tokens": 14135,
+    "api_call_count": 18
+  },
+  "started_at": "2026-12-17T12:19:31.864679-10:00",
+  "completed_at": "2026-12-17T12:23:05.239971-10:00"
+}

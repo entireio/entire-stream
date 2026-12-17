@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01BDEQzQVhzK9p7CXk5aKMHu",
+  "agent_id": "a559d8421db24717b",
+  "subagent_type": "general-purpose",
+  "task_description": "Review docs and tests of the fix",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 129858,
+    "cache_read_tokens": 2397070,
+    "output_tokens": 13864,
+    "api_call_count": 23
+  },
+  "started_at": "2026-12-17T12:19:32.101947-10:00",
+  "completed_at": "2026-12-17T12:22:48.781635-10:00"
+}

@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MA3247YNJKEF3K3XQ6Q4ATFR",
+  "strategy": "manual-commit",
+  "branch": "peyton/detach-wait-for-ack",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "cmd/entire-stream/attach_binary_test.go",
+    "docs/specs/claude-stream.md",
+    "docs/stream-followups.md",
+    "internal/sessionsource/source.go",
+    "internal/sessionsource/stop_test.go",
+    "internal/stream/agentrun/attach.go",
+    "internal/stream/agentrun/deliver_test.go",
+    "internal/stream/agentrun/stream.go",
+    "internal/stream/attach.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 38598,
+    "cache_read_tokens": 3519460,
+    "output_tokens": 17379,
+    "api_call_count": 21,
+    "subagent_tokens": {
+      "input_tokens": 148,
+      "cache_creation_tokens": 389934,
+      "cache_read_tokens": 7832387,
+      "output_tokens": 53265,
+      "api_call_count": 74
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 36,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 34,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

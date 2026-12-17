@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01J7xuY8orXhCiwGhA3mqSz5",
+  "agent_id": "a1bea36899c82fb65",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review of refused-session fix",
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 146363,
+    "cache_read_tokens": 3745259,
+    "output_tokens": 25266,
+    "api_call_count": 33
+  },
+  "started_at": "2026-12-17T12:19:31.765754-10:00",
+  "completed_at": "2026-12-17T12:26:09.121781-10:00"
+}
