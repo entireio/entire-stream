@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01BGjf8uTVF4YAaD2Q1XEr5q",
+  "agent_id": "a3ad0ffeb5bbcaeea",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "Review detach-ack: correctness",
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 103320,
+    "cache_read_tokens": 1095473,
+    "output_tokens": 9624,
+    "api_call_count": 13
+  },
+  "started_at": "2026-12-17T10:16:35.716148-10:00",
+  "completed_at": "2026-12-17T10:18:36.922984-10:00"
+}

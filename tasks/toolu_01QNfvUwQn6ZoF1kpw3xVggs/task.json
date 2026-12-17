@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QNfvUwQn6ZoF1kpw3xVggs",
+  "agent_id": "a70f22a9173f30d27",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review of detach-ack",
+  "token_usage": {
+    "input_tokens": 78,
+    "cache_creation_tokens": 136711,
+    "cache_read_tokens": 4337107,
+    "output_tokens": 21172,
+    "api_call_count": 39
+  },
+  "started_at": "2026-12-17T10:16:35.917079-10:00",
+  "completed_at": "2026-12-17T10:21:49.363887-10:00"
+}

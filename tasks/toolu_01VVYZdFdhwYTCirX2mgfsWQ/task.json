@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01VVYZdFdhwYTCirX2mgfsWQ",
+  "agent_id": "a90a36b1b5764db3c",
+  "subagent_type": "pr-review-toolkit:pr-test-analyzer",
+  "task_description": "Review detach-ack: tests",
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 104078,
+    "cache_read_tokens": 1208150,
+    "output_tokens": 10278,
+    "api_call_count": 14
+  },
+  "started_at": "2026-12-17T10:16:35.717263-10:00",
+  "completed_at": "2026-12-17T10:19:09.286023-10:00"
+}
