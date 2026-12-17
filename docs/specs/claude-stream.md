@@ -1556,14 +1556,17 @@ and cloud sessions, and long-running sessions).
   the session and return the live link on stdout, and prints the live link.
   It then waits up to 20 s for the worker's `streaming` line (written on
   the same pipe when the server has acked the session, as below) and prints
-  `streaming in the background (pid …)` with the stop hint; past 20 s (or on
-  a cancel) it prints `started in the background (pid …), still sending the
-  session to Entire` instead, and the worker keeps retrying; a worker that
-  exits first is an error. Either way it exits 0 without waiting for the
-  worker, so an agent asked in chat ("stream this to Entire") or a
-  slash-command plugin can return the link and continue the session. The
-  detached worker ignores `SIGHUP` and `SIGPIPE` (its parent may have
-  stopped reading) and stops cleanly on `SIGTERM`.
+  `streaming in the background (pid …)` with the stop hint. Past 20 s, or
+  when the command is interrupted (Ctrl-C, `SIGTERM`) after the link, it
+  prints `started in the background (pid …), still sending the session to
+  Entire` with the stop hint instead and leaves the worker running (an
+  interrupt before the link kills it). A worker that exits first is an
+  error (non-zero exit), with the `error <why>` line it wrote if any.
+  Otherwise, streaming or still sending, it exits 0 without waiting for the
+  worker, so an agent asked in chat ("stream this to Entire") can return
+  the link and continue the session (the plugins run foreground attach).
+  On Unix the detached worker ignores `SIGHUP` and `SIGPIPE` (its parent
+  may have stopped reading); it stops cleanly on `SIGTERM`.
 - Without `--detach`, it locates the session in this checkout, claims the
   session's stream lock via `agentrun.StartStreaming` (refusing
   already-streamed sessions with `*agentrun.SessionStreamedError`), prints

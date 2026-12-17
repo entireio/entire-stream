@@ -153,4 +153,23 @@ func TestAttachDetachSaysStillSendingUntilTheServerAcks(t *testing.T) {
 	streamtest.WaitFor(t, "the worker delivers once the server answers", func() bool {
 		return len(e.in.Events(id)) >= 1
 	})
+	historyCount := len(e.in.Events(id))
+
+	// Its streaming line went to a pipe nobody reads any more: the worker
+	// survives that write (SIGPIPE ignored) and keeps streaming.
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 2))
+	streamtest.WaitFor(t, "a later turn is delivered", func() bool {
+		return len(e.in.Events(id)) > historyCount
+	})
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatalf("SIGTERM %d: %v", pid, err)
+	}
+	var ws syscall.WaitStatus
+	streamtest.WaitFor(t, "the worker exits after SIGTERM", func() bool {
+		wpid, err := syscall.Wait4(pid, &ws, syscall.WNOHANG, nil)
+		return err == nil && wpid == pid
+	})
+	if !ws.Exited() || ws.ExitStatus() != 0 {
+		t.Fatalf("worker status = %v (exit %d), want clean exit 0", ws, ws.ExitStatus())
+	}
 }

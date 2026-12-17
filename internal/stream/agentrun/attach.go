@@ -16,7 +16,8 @@ import (
 )
 
 // detachedEnv marks a child process started by DetachAttach so it reports
-// startup readiness on stdout and ignores SIGHUP.
+// its link, then the server's ack of its session, on stdout, and ignores
+// SIGHUP and SIGPIPE.
 const detachedEnv = "ENTIRE_STREAM_ATTACH_DETACHED"
 
 // detachStartTimeout bounds how long DetachAttach waits for the background
@@ -78,10 +79,11 @@ func Attach(ctx context.Context, c AttachConfig) error {
 		}
 	}
 	// The live line names the link; streaming says the server has the
-	// session's content so far. A detached worker writes it on its startup
-	// pipe, which its parent may have closed by then (SIGPIPE is ignored:
-	// the write just fails). Nothing is printed once the run has stopped
-	// (its summary is the last word).
+	// session's content so far. A detached worker writes
+	// detachedStreamingLine on its startup pipe instead, which its parent
+	// may have stopped reading by then: the write just fails (on Unix,
+	// SIGPIPE is ignored). Nothing is printed once the run has stopped (its
+	// summary is the last word).
 	var outMu sync.Mutex
 	stopped := false
 	s.Starter.deliverID = c.SessionID
@@ -152,8 +154,8 @@ type DetachAttachConfig struct {
 	Args    []string      // arguments for the detached worker (never including --detach)
 	Out     io.Writer     // where the live link and stop instructions are printed
 	Timeout time.Duration // startup timeout; defaults to detachStartTimeout
-	// AckTimeout bounds the wait, after the link, for the server's first
-	// ack; defaults to detachAckTimeout.
+	// AckTimeout bounds the wait, after the link, for the server's ack of
+	// the attached session's content so far; defaults to detachAckTimeout.
 	AckTimeout time.Duration
 }
 
@@ -163,7 +165,9 @@ type DetachAttachConfig struct {
 // server's ack of the session, and prints whether the session is
 // streaming or still being sent, with the PID and stop command. It returns
 // without waiting for the worker to exit; a worker that exits before the
-// ack is an error.
+// ack is an error, with the reason it wrote if any. A cancel while starting
+// kills the worker; once the link is printed, a cancel leaves it running
+// (the user has its link and stop command) and says it is still sending.
 func DetachAttach(ctx context.Context, c DetachAttachConfig) error {
 	bin := c.Bin
 	if bin == "" {
@@ -260,9 +264,14 @@ func DetachAttach(ctx context.Context, c DetachAttachConfig) error {
 	// acked it. Past ackTimeout (or a cancel) the worker goes on alone.
 	ackTimer := time.NewTimer(ackTimeout)
 	defer ackTimer.Stop()
+	var workerErr string
 	for {
 		select {
 		case line := <-lines:
+			if msg, ok := strings.CutPrefix(line, "error "); ok {
+				workerErr = msg
+				continue
+			}
 			if line != detachedStreamingLine {
 				continue
 			}
@@ -272,12 +281,15 @@ func DetachAttach(ctx context.Context, c DetachAttachConfig) error {
 			return nil
 		case <-ended:
 			_ = cmd.Wait() //nolint:errcheck // reap the exited worker
-			return fmt.Errorf("background stream (pid %d) stopped before Entire had the session; its log is in .entire/tmp/logs", pid)
+			if workerErr != "" {
+				return fmt.Errorf("background stream (pid %d) stopped before Entire had the session: %s", pid, workerErr)
+			}
+			return fmt.Errorf("background stream (pid %d) stopped before Entire had the session; its log is in %s", pid, LogsDir)
 		case <-ackTimer.C:
 		case <-ctx.Done():
 		}
 		if c.Out != nil {
-			fmt.Fprintf(c.Out, "entire stream: started in the background (pid %d), still sending the session to Entire (it keeps retrying); to stop: %s\n", pid, stopHint(pid))
+			fmt.Fprintf(c.Out, "entire stream: started in the background (pid %d), still sending the session to Entire (it carries on; its log in %s says when Entire has it); to stop: %s\n", pid, LogsDir, stopHint(pid))
 		}
 		return nil
 	}

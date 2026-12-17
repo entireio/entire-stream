@@ -16,7 +16,8 @@ func detachedAttr() *syscall.SysProcAttr {
 }
 
 // ignoreDetachedSignals ignores SIGHUP (terminal/shell tool exit) and
-// SIGPIPE (the parent closes the stdout startup pipe after reading the link).
+// SIGPIPE (the parent stops reading the stdout startup pipe after the
+// streaming line, its ack timeout or a cancel).
 func ignoreDetachedSignals() {
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 }

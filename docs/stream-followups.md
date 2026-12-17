@@ -1134,7 +1134,8 @@ Missing features, gaps for less common options, and robustness.
     `opencode` `follower.open` creates an empty log and starts the stream,
     and only then `exportTracked` exports into it, so on a first attach the
     first `Flush` can resolve on `session.open` alone; the plugins show
-    `streaming` about one export early. Where: `internal/opencode`
+    `streaming`, and `attach --detach` says "streaming in the background",
+    about one export early. Where: `internal/opencode`
     (`follow.go`: `start`, `open`, `exportTracked`).
 
 ## Low
@@ -1583,8 +1584,10 @@ Edge cases, checks and tidying.
     good (a refusal, a stream stopped by an error), print `entire stream:
     not streaming: <why>` on foreground stdout and show it in the plugins.
     Why: the plugins now stay `● streaming (starting)` honestly, but say
-    nothing about why until the child exits. Where: `stream/agentrun`
-    (`LinkStarter`, `Attach`), the three plugins.
+    nothing about why until the child exits, and `attach --detach` says
+    "still sending" after 20 s for a send that will never succeed. Where:
+    `stream/agentrun` (`LinkStarter`, `Attach`, `DetachAttach`), the three
+    plugins.
 
 - **176. Foreground attach dies on SIGPIPE if its reader is gone.**
     _(Command shape)_ What: ignore SIGPIPE in foreground attach too, or

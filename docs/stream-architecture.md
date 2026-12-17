@@ -937,7 +937,8 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   calls `delivered`; subagents' streams don't count. With
   `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
   its startup line on stdout and prints the link, then waits (up to
-  `detachAckTimeout`) for its `streaming` line, the server's first ack, and
+  `detachAckTimeout`) for its `streaming` line, the server's ack of the
+  attached session's content so far, and
   prints the PID with "streaming" or "still sending", and returns without
   waiting for the worker.
   With no reference given, reads the caller's session-ID environment
