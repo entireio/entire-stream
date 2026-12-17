@@ -124,10 +124,26 @@ func runEndFront(stdin *os.File, out, errout io.Writer) error {
 		}
 		exits <- code // the report's EOF: the worker gone
 	}()
+	return endFrontLoop(signals, ended, pids, exits, func(pid int, sig syscall.Signal) {
+		_ = syscall.Kill(pid, sig) //nolint:errcheck // gone already: its report ends
+	})
+}
+
+// endFrontLoop is the front's wait for its worker: it returns the exit the
+// worker reports (exits, -1 for none), and passes the signals on to the
+// worker (pids) with kill: a Ctrl-C at once, a SIGTERM or SIGHUP unless
+// stdin ends (ended) within endSignalWait, the host going. A signal before
+// the worker's pid is held until the pid comes.
+func endFrontLoop(signals <-chan os.Signal, ended <-chan struct{}, pids <-chan int, exits <-chan int, kill func(pid int, sig syscall.Signal)) error {
 	worker := 0
+	var held []syscall.Signal
 	for {
 		select {
 		case worker = <-pids:
+			for _, sig := range held {
+				kill(worker, sig)
+			}
+			held = nil
 		case code := <-exits:
 			switch code {
 			case 0:
@@ -145,8 +161,13 @@ func runEndFront(stdin *os.File, out, errout io.Writer) error {
 				case <-time.After(endSignalWait):
 				}
 			}
-			if worker > 0 {
-				_ = syscall.Kill(worker, sig.(syscall.Signal)) //nolint:errcheck,forcetypeassert // gone already: its report ends
+			s, ok := sig.(syscall.Signal)
+			switch {
+			case !ok:
+			case worker > 0:
+				kill(worker, s)
+			default:
+				held = append(held, s)
 			}
 		}
 	}

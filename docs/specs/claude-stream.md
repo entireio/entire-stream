@@ -1594,7 +1594,8 @@ and cloud sessions, and long-running sessions).
   exits at once: the worker, left to init, is no longer the host's, and
   closes the session at stdin's end. The front passes a Ctrl-C on, and a
   SIGTERM or SIGHUP unless stdin ends within 250 ms (the host going, not
-  `/entire stream off`), and exits with the worker's code, which the worker
+  `/entire stream off`; one that comes before the worker has said its pid
+  is held until it has), and exits with the worker's code, which the worker
   reports with its pid on a pipe (fd 4). The worker reads the front's death
   on another (fd 3): with stdin still open (a plugin's kill after its
   wait) it stops at once, the stream left open; after stdin's end the

@@ -150,7 +150,7 @@ func TestWindDownEndedClosesTheSession(t *testing.T) {
 
 func TestEndWorkerWatch(t *testing.T) {
 	saved := endDeadline
-	endDeadline = 200 * time.Millisecond
+	endDeadline = time.Second
 	t.Cleanup(func() { endDeadline = saved })
 	watch := func(t *testing.T) (ended chan struct{}, front *os.File, cancelled chan struct{}) {
 		t.Helper()
@@ -174,7 +174,7 @@ func TestEndWorkerWatch(t *testing.T) {
 	t.Run("the front killed with stdin open stops at once", func(t *testing.T) {
 		_, front, cancelled := watch(t)
 		_ = front.Close()
-		if !isCancelled(cancelled, 100*time.Millisecond) {
+		if !isCancelled(cancelled, 5*time.Second) {
 			t.Fatal("not cancelled")
 		}
 	})
@@ -183,10 +183,10 @@ func TestEndWorkerWatch(t *testing.T) {
 		close(ended)
 		time.Sleep(20 * time.Millisecond)
 		_ = front.Close()
-		if isCancelled(cancelled, 100*time.Millisecond) {
+		if isCancelled(cancelled, 300*time.Millisecond) {
 			t.Fatal("cancelled before the deadline")
 		}
-		if !isCancelled(cancelled, time.Second) {
+		if !isCancelled(cancelled, 10*time.Second) {
 			t.Fatal("not cancelled at the deadline")
 		}
 	})

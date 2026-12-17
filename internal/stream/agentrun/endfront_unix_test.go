@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // TestEndWorkerStartHelper is re-executed by TestEndWorkerKeepsItsPipes as
@@ -53,5 +55,36 @@ func TestEndWorkerKeepsItsPipes(t *testing.T) {
 	first, _ := bufio.NewReader(reportR).ReadString('\n') //nolint:errcheck // an empty read fails below
 	if !strings.HasPrefix(first, "pid ") {
 		t.Fatalf("the worker reported %q, want its pid", first)
+	}
+}
+
+// A signal that reaches the front before the worker has said its pid (an
+// early `/entire stream off`) is passed on once it has, not dropped.
+func TestEndFrontPassesOnAnEarlySignal(t *testing.T) {
+	signals, ended := make(chan os.Signal, 1), make(chan struct{})
+	pids, exits := make(chan int, 1), make(chan int, 1)
+	type sent struct {
+		pid int
+		sig syscall.Signal
+	}
+	got := make(chan sent, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- endFrontLoop(signals, ended, pids, exits, func(pid int, sig syscall.Signal) { got <- sent{pid, sig} })
+	}()
+	signals <- syscall.SIGTERM
+	time.Sleep(2 * endSignalWait) // stdin still open: off, not the host going
+	pids <- 42
+	select {
+	case s := <-got:
+		if s != (sent{42, syscall.SIGTERM}) {
+			t.Fatalf("passed on %+v, want SIGTERM to 42", s)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the early SIGTERM was never passed on")
+	}
+	exits <- 0
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
