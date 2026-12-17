@@ -746,3 +746,35 @@ func TestProbeTokenReadsTheGroupWithItsToken(t *testing.T) {
 		t.Fatalf("sent %+v", sent)
 	}
 }
+
+func TestPollMetadataFailureIsNotAnUnsupportedRoute(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{404, 405} {
+		m, _, c := newHostModel(t, map[string][]hostAnswer{"meta": {{status: status}}})
+		_, err := c.PollCommands(t.Context(), "s1", hostA, 0, false, time.Second)
+		he, ok := errors.AsType[*livestream.HostError](err)
+		if !ok || he.StatusCode != status || errors.Is(err, livestream.ErrConsoleUnsupported) || len(m.sent()) != 0 {
+			t.Fatalf("metadata %d: got %v, calls %v", status, err, m.sent())
+		}
+	}
+}
+
+func TestOversizeRefusalKeepsHTTPPolicy(t *testing.T) {
+	t.Parallel()
+	large := strings.Repeat("proxy error", 7000)
+	for _, status := range []int{408, 429, 500, 503} {
+		_, _, c := newHostModel(t, map[string][]hostAnswer{routeHeartbeat: {{status: status, body: large, header: map[string]string{"Retry-After": "7"}}}})
+		err := c.Heartbeat(t.Context(), "s1", hostA)
+		he, ok := errors.AsType[*livestream.HostError](err)
+		if !ok || he.StatusCode != status || !livestream.Retryable(err) || strings.Contains(err.Error(), "proxy error") {
+			t.Fatalf("oversized %d: %v", status, err)
+		}
+		if (status == 429 || status == 503) && he.RetryAfter != 7*time.Second {
+			t.Fatalf("oversized %d: retry after %v", status, he.RetryAfter)
+		}
+	}
+	m, creds, c := newHostModel(t, map[string][]hostAnswer{routeHeartbeat: {{status: 401, body: large}, {status: 204}}})
+	if err := c.Heartbeat(t.Context(), "s1", hostA); err != nil || creds.tokenRefreshes != 1 || len(m.sent()) != 2 {
+		t.Fatalf("oversized 401: %v, refreshes %d, calls %d", err, creds.tokenRefreshes, len(m.sent()))
+	}
+}

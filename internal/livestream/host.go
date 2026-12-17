@@ -144,14 +144,12 @@ func Retryable(err error) bool {
 	if !ok {
 		return true // the network, a token or target lookup, a call's own timeout
 	}
-	switch {
-	case he.StatusCode == http.StatusUnauthorized, he.StatusCode == http.StatusRequestTimeout,
-		he.StatusCode == http.StatusTooManyRequests, he.StatusCode >= http.StatusInternalServerError:
-		return true
-	case he.StatusCode == http.StatusConflict && he.Code == codeWrongCell:
-		return true
-	}
-	return false
+	return retryableStatus(he.StatusCode) || (he.StatusCode == http.StatusConflict && he.Code == codeWrongCell)
+}
+
+func retryableStatus(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusRequestTimeout ||
+		status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
 }
 
 // RetryAfterOf is a failure's Retry-After, 0 when it has none.
@@ -369,8 +367,7 @@ const (
 func (c *Client) RegisterHost(ctx context.Context, sessionID string, r HostRegister) (HostRegistration, error) {
 	var out HostRegistration
 	err := c.hostPost(ctx, sessionID, "register", r, &out)
-	if he, ok := errors.AsType[*HostError](err); ok && !errors.Is(err, ErrRepoElsewhere) && !errors.Is(err, errGroupLookup) &&
-		(codeless404(he.StatusCode, response{code: he.Code}) || he.StatusCode == http.StatusMethodNotAllowed) {
+	if unsupportedHostRoute(err) {
 		return out, fmt.Errorf("register the console's host: %w (%w)", ErrConsoleUnsupported, err)
 	}
 	return out, wrapHost("register the console's host", err)
@@ -457,8 +454,7 @@ func (c *Client) PollCommands(ctx context.Context, sessionID, hostID string, aft
 	}
 	var out HostCommands
 	err = c.hostSend(ctx, sessionID, hostCallSpec{http.MethodPost, "commands/claim", payload, wait + hostCallBudget, maxCommandsAnswer}, &out)
-	if he, ok := errors.AsType[*HostError](err); ok && !errors.Is(err, ErrRepoElsewhere) &&
-		(codeless404(he.StatusCode, response{code: he.Code}) || he.StatusCode == http.StatusMethodNotAllowed) {
+	if unsupportedHostRoute(err) {
 		return out, fmt.Errorf("poll the console's commands: %w (%w)", ErrConsoleUnsupported, err)
 	}
 	return out, wrapHost("poll the console's commands", err)
@@ -706,13 +702,25 @@ func (c *Client) doRequest(ctx context.Context, u, token string, spec hostCallSp
 		return 0, nil, 0, fmt.Errorf("read answer (%d): %w", res.StatusCode, err)
 	}
 	if len(data) > spec.limit {
-		return 0, nil, 0, fmt.Errorf("%w (%d): over %d bytes", errAnswerTooLarge, res.StatusCode, spec.limit)
+		// Never parse a truncated body. A status alone can require a token
+		// refresh or backoff, but cannot establish wrong_cell or a missing route.
+		if !retryableStatus(res.StatusCode) {
+			return 0, nil, 0, fmt.Errorf("%w (%d): over %d bytes", errAnswerTooLarge, res.StatusCode, spec.limit)
+		}
+		data = nil
 	}
 	var after time.Duration
 	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {
 		after = parseRetryAfter(res.Header.Get("Retry-After"), time.Now())
 	}
 	return res.StatusCode, data, after, nil
+}
+
+// A failed metadata lookup tells us nothing about host route availability.
+func unsupportedHostRoute(err error) bool {
+	he, ok := errors.AsType[*HostError](err)
+	return ok && !errors.Is(err, ErrRepoElsewhere) && !errors.Is(err, errGroupLookup) &&
+		(codeless404(he.StatusCode, response{code: he.Code}) || he.StatusCode == http.StatusMethodNotAllowed)
 }
 
 // codeless404 reports whether a host route's answer is a 404 without a
