@@ -1420,7 +1420,9 @@ Everything else comes from the environment:
   current folder (a resumed session in the folder it ran in).
 - `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and
   `entire` are run from `PATH`; `list` runs nothing of Codex or OpenCode
-  (OpenCode's rows come from the session logs).
+  (OpenCode's rows come from the session logs), but `list --unstreamed`
+  asks `opencode session list` (`opencode.Sessions`) for the sessions never
+  streamed, which have no log, its output in the system's temp folder.
 - Codex's home is `$CODEX_HOME`, else `~/.codex`. Entire's dispatcher
   passes a plugin an allowlist of variables (`PATH`, `HOME`, `TERM`,
   locale, proxies, `ENTIRE_*`, and since `cli/1913` the exact agent
@@ -1666,7 +1668,9 @@ are listed; one never streamed from it is left out ("no sessions streamed
 from (<checkout>)" when none is). `--unstreamed` (not with `--live`) lists
 only those instead, under `SESSION LAST ACTIVITY SIZE` (they have no
 streamer, counts or unsent transcript to show; "no unstreamed sessions in
-(<checkout>)" when none is), to find a session to resume and stream. Never
+(<checkout>)" when none is), to find a session to resume and stream.
+OpenCode's come from OpenCode's own session list (`opencode` on `PATH`;
+none without it), size `-`. Never
 streamed is this checkout's stream state: a session streamed from another
 checkout, or whose state was removed, is listed. An unreadable stream state
 fails `list`. The folder a session ran in is not shown. It looks like the entire CLI's tables (`entire org list`): no

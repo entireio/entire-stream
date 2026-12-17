@@ -3,10 +3,14 @@ package stream
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/cli/transcript"
 
@@ -178,4 +182,46 @@ func convertFixture(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return want
+}
+
+// list --unstreamed asks OpenCode for the checkout's sessions (its session
+// list, as attach does), so one started in OpenCode alone is offered to
+// attach: those in the checkout or a folder inside it, newest first, size
+// unknown; not another folder's, and not once streamed. Plain list still
+// runs nothing of OpenCode.
+func TestListUnstreamedAsksOpenCode(t *testing.T) {
+	e := newListEnv(t)
+	o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, "")
+	t.Setenv("PATH", filepath.Dir(o.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	id, other := streamtest.OpenCode1ID, "ses_othersub"
+	now := time.Now().UnixMilli()
+	o.List(t,
+		id+"@"+e.repo+"@"+strconv.FormatInt(now-60_000, 10),
+		other+"@"+filepath.Join(e.repo, "sub")+"@"+strconv.FormatInt(now, 10),
+		"ses_elsewhere@/elsewhere@"+strconv.FormatInt(now, 10))
+	list := func(args ...string) string {
+		t.Helper()
+		var out, errout bytes.Buffer
+		if err := Run(t.Context(), append([]string{listCmd}, args...), strings.NewReader(""), &out, &errout); err != nil {
+			t.Fatalf("list %q: %v\n%s", args, err, errout.String())
+		}
+		if strings.Contains(errout.String(), "cannot list") {
+			t.Fatalf("list %q stderr = %q", args, errout.String())
+		}
+		return out.String()
+	}
+	if got, want := unstreamedRefs(t, list("--unstreamed")), []string{opencode.Name + ":" + other, opencode.Name + ":" + id}; !slices.Equal(got, want) {
+		t.Fatalf("list --unstreamed = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(filepath.Join(e.repo, ".entire")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("list --unstreamed wrote .entire (opencode's output belongs in the system's temp folder): %v", err)
+	}
+	if out := list(); strings.Contains(out, opencode.Name+":") {
+		t.Fatalf("list = %q, want none streamed (OpenCode not asked)", out)
+	}
+	o.ExportAs(t, id, "v1_3.json")
+	runOpenCode(t, id)
+	if got, want := unstreamedRefs(t, list("--unstreamed")), []string{opencode.Name + ":" + other}; !slices.Equal(got, want) {
+		t.Fatalf("list --unstreamed after streaming %s = %q, want %q", id, got, want)
+	}
 }
