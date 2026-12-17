@@ -135,18 +135,24 @@ function lastLines(text: string, n: number): string {
   return text.trim().split(/\r?\n/).slice(-n).join("\n");
 }
 
-function summarizeToolInput(tool: string, input: unknown): { summary: string; summary_truncated?: boolean } {
-  if (!input || typeof input !== "object") return { summary: tool };
+// Even if every code unit needs a six-byte JSON escape, the preview fits
+// the bridge's 1 MiB frame. Go redacts before applying the 16 KiB API cap.
+function preview(text: string, limit = 32 * 1024): { summary: string; summary_truncated?: boolean } {
+  if (text.length <= limit) return { summary: text };
+  return { summary: text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, ""), summary_truncated: true };
+}
+
+function summarizeToolInput(tool: string, input: unknown) {
+  if (!input || typeof input !== "object") return preview(tool);
   const obj = input as Record<string, unknown>;
-  if (typeof obj.command === "string") return { summary: obj.command };
-  if (typeof obj.file_path === "string") return { summary: obj.file_path };
-  if (typeof obj.path === "string") return { summary: obj.path };
+  for (const field of ["command", "file_path", "path"]) {
+    const value = obj[field];
+    if (typeof value === "string") return preview(value);
+  }
   try {
-    const text = JSON.stringify(input);
-    if (text.length <= 500) return { summary: text };
-    return { summary: text.slice(0, 500).replace(/[\uD800-\uDBFF]$/, ""), summary_truncated: true };
+    return preview(JSON.stringify(input), 500);
   } catch {
-    return { summary: tool };
+    return preview(tool);
   }
 }
 
@@ -969,7 +975,7 @@ export const register: Register = (on, options) => {
     }
 
     if (ctx.permModes.get(id) !== e.permission_mode) return next(e);
-    if (!entry.hostId || entry.pendingPerms.size >= 256) return next(e);
+    if (!entry.hostId || entry.pendingPerms.size >= 256 || e.tool_name.length > 256) return next(e);
     const reqId = `perm-${entry.hostId}-${++ctx.permSeq}`;
     const summary = summarizeToolInput(e.tool_name, e.tool_input);
     const abort = new AbortController();

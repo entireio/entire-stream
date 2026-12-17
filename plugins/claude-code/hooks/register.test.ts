@@ -633,6 +633,21 @@ test("console PermissionRequest forwards asks, propagates permission_mode, and f
     answered_via: "web",
   });
 
+  for (const field of ["command", "file_path", "path"]) {
+    const prefix = "x".repeat(32767);
+    const pending = $.classic.PermissionRequest({
+      session_id: SID, transcript_path: "/tmp/t.jsonl", cwd: "/tmp/repo",
+      permission_mode: "auto", tool_name: "Bash",
+      tool_input: { [field]: prefix + "🚀" + "x".repeat(1024) },
+    });
+    await clock.settle();
+    const ask = c.sent.filter((m) => m.kind === "permission.ask").at(-1);
+    expect(ask?.summary_truncated).toBe(true);
+    expect(ask?.summary).toBe(prefix);
+    c.pushStdout({ kind: "cmd.decision", request_id: ask?.request_id, decision: "deny" });
+    expect((await pending).decision?.behavior).toBe("deny");
+  }
+
   // No web answer within 30s -> reports turn_end expiry and falls back to Claude's native prompt.
   const timeoutPending = $.classic.PermissionRequest({
     session_id: SID,

@@ -1632,10 +1632,12 @@ An optional Claude Code plugin module registers `/entire` with `/entire stream`,
   polls for commands, including End. Claude handles every permission locally.
 - With `ready`, Claude applies its own tool rules first. The plugin can send
   a remaining `classic.PermissionRequest` to the owner's page only with a
-  host ID, fewer than 256 pending requests and a matching permission mode
+  host ID, a tool name of at most 256 UTF-16 code units, fewer than 256
+  pending requests and a matching permission mode
   (`default`, `auto`, `acceptEdits` or `plan`). Otherwise Claude handles it
-  locally. Each forwarded request ID includes the host ID. Go redacts the
-  preview and caps it at 16 KiB before upload. The page receives a flag if
+  locally. Each forwarded request ID includes the host ID. The plugin limits
+  command and path previews to 32,768 UTF-16 code units before writing to
+  the pipe. Go redacts the preview and caps it at 16 KiB before upload. The page receives a flag if
   the plugin or bridge shortened the preview.
 - The plugin applies a matching web Allow or Deny to that request. A failed
   write, a 30-second timeout, turn completion or disconnect returns control
