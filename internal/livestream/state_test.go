@@ -177,19 +177,21 @@ func TestStateBehindTheServerIsCorrected(t *testing.T) {
 // server ends with the whole new sequence.
 func TestNewStreamFromSeqOne(t *testing.T) {
 	tests := []struct {
-		name   string
-		first  []livestream.Event // streamed by the first client; nil: none
-		second func(*fakeSource)  // adjusts the second client's source
-		after  func(*fakeSource)  // applied once the second stream has its first acks
-		want   []livestream.Event // the new stream's events on the server
-		report string             // a report containing this, if any
+		name           string
+		first          []livestream.Event // streamed by the first client; nil: none
+		originalFormat string
+		second         func(*fakeSource)  // adjusts the second client's source
+		after          func(*fakeSource)  // applied once the second stream has its first acks
+		want           []livestream.Event // the new stream's events on the server
+		report         string             // a report containing this, if any
 	}{
 		{name: "no saved stream", want: session(3, false)},
 		{
-			name:   "format changed",
-			first:  session(3, false),
-			second: func(f *fakeSource) { f.format = "fake/2" },
-			want:   session(3, false), report: "format changed",
+			name:           "Claude plugin prompt format changed",
+			originalFormat: "claude/2",
+			first:          session(3, false),
+			second:         func(f *fakeSource) { f.format = "claude/3" },
+			want:           session(3, false), report: "format changed",
 		},
 		{name: "closed", first: session(2, true), want: session(4, true)},
 		{
@@ -211,7 +213,11 @@ func TestNewStreamFromSeqOne(t *testing.T) {
 			h := newHarness(t, withState(dir))
 			var oldID string
 			if tt.first != nil {
-				s := h.open("s1", newFakeSource(tt.first...))
+				first := newFakeSource(tt.first...)
+				if tt.originalFormat != "" {
+					first.format = tt.originalFormat
+				}
+				s := h.open("s1", first)
 				if err := s.Flush(t.Context()); err != nil {
 					t.Fatal(err)
 				}
@@ -902,4 +908,74 @@ func openRoot(t *testing.T, dir string) *os.Root {
 	}
 	t.Cleanup(func() { _ = root.Close() })
 	return root
+}
+
+func TestClaudeMigrationResumesAfterInterruption(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	events := session(6, false)
+	run := func(format string, n int) string {
+		src := newFakeSource(events[:n]...)
+		src.format = format
+		stream := h.open("s1", src)
+		if err := stream.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		stream.Stop()
+		checkStored(t, h.fs, "s1", events[:n])
+		return h.fs.streamID("s1")
+	}
+	old := run("claude/2", 4)
+	h.restart()
+	before := len(h.fs.postsOfS1())
+	migrated := run("claude/3", 2)
+	if n := h.fs.postedEvents(before); n != 2 {
+		t.Fatalf("migration posted %d events, want the first two", n)
+	}
+	before = len(h.fs.postsOfS1())
+	h.restart()
+	resumed := run("claude/3", 6)
+	if n := h.fs.postedEvents(before); n != 4 {
+		t.Fatalf("resume posted %d events, want only four unacknowledged events", n)
+	}
+	h.restart()
+	before = len(h.fs.postsOfS1())
+	if id := run("claude/3", 6); id != resumed || h.fs.postedEvents(before) != 0 {
+		t.Fatal("unchanged transcript restarted or replayed after migration")
+	}
+	if migrated == old || resumed != migrated {
+		t.Fatalf("expected a single migration, got %s -> %s -> %s", old, migrated, resumed)
+	}
+}
+
+type compatibleSource struct{ *fakeSource }
+
+func (s compatibleSource) ResumeFormat(saved string) {
+	if saved == "old" {
+		s.format = saved
+	}
+}
+
+func TestOpenResumesWithPreviousAdapter(t *testing.T) {
+	h := newHarness(t, withState(stateDir(t)))
+	events := session(6, false)
+	run := func(format string, n int) string {
+		src := newFakeSource(events[:n]...)
+		src.format = format
+		stream := h.open("s1", compatibleSource{src})
+		if err := stream.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		stream.Stop()
+		checkStored(t, h.fs, "s1", events[:n])
+		return h.fs.streamID("s1")
+	}
+	old := run("old", 4)
+	for _, want := range []int{2, 0} {
+		h.restart()
+		before := len(h.fs.postsOfS1())
+		if run("current", 6) != old || h.fs.postedEvents(before) != want {
+			t.Fatal("compatible resume restarted or replayed acknowledged events")
+		}
+	}
 }

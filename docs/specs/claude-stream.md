@@ -486,9 +486,12 @@ local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
 bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`;
 a change an agent package makes to what its adapter reads bumps that agent's
-`Transcript.FormatTag` instead (Claude's `claude/2`, Pi's `pi/2`,
+`Transcript.FormatTag` instead (Claude's `claude/3`, Pi's `pi/2`,
 OpenCode's `opencode/2`), so only
-that agent's streams start again.
+that agent's streams are affected. A transcript may provide one previous
+adapter and format tag. Under the session lock, an open stream for the same
+target can retain that parser if the complete saved format matches, including
+the CLI library and redaction fingerprint. All other mismatches still restart.
 
 ### Size caps
 
@@ -853,9 +856,13 @@ so a session is found and checked without hooks.
   still dropped; a prompt Claude takes as its own turn is a user entry
   already. `claude.Export` makes the same change to a whole transcript, so
   `stream-replay --check` compares the snapshot with `transcript.Convert`
-  of it. The stream format's tag is `claude/2`: a stream recorded before
-  (untagged) starts again once from seq 1 rather than resume with its
-  later events renumbered. `Agent` is `"Claude Code"`
+  of it. The adapter unwraps prompts submitted by the entire-stream plugin.
+  New streams use `claude/3`. An open `claude/2` stream with compatible state
+  keeps the original queued-message parser through every replay and reset.
+  This preserves its sequence numbers, so a plugin prompt in that stream
+  still shows the original Claude wrapper. Older incompatible formats restart.
+  `TestOpenResumesWithPreviousAdapter` checks the stream ID and event counts.
+  `Agent` is `"Claude Code"`
   (`claude.AgentName`), `CWD` the checkout root.
 - Edits: the root and each subagent get the same `Transcript.Edits`
   (`files.edited`, above): Claude's edit tools, the checkout root as given
