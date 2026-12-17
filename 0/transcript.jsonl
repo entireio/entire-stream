@@ -1,0 +1,3 @@
+{"v":1,"agent":"pi","cli_version":"0.13.8-nightly.202612110619.1cbf12a83","type":"user","ts":"2026-12-17T02:29:28.777Z","content":[{"text":"Reply with the single word hi."}]}
+{"v":1,"agent":"pi","cli_version":"0.13.8-nightly.202612110619.1cbf12a83","type":"anchor","ts":"2026-12-17T02:29:28.796Z","id":"2786e103","content":[{"type":"anchor","session":"pi:01a281d5-4955-75f0-b2f9-614e5cf9f048","turn":"b9839a0afed8"}]}
+{"v":1,"agent":"pi","cli_version":"0.13.8-nightly.202612110619.1cbf12a83","type":"assistant","ts":"2026-12-17T02:29:31.530Z","id":"b9431374","model":"claude-haiku-4-5","input_tokens":10,"output_tokens":118,"cache_write_tokens":8671,"content":[{"type":"text","text":"hi"}]}
