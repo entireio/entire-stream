@@ -114,6 +114,11 @@ entire stream list --live            # the repo's live sessions, yours and your 
 entire stream init-agents            # have your agents check live sessions before they edit
 ```
 
+Plain attach is watch-only. The [Claude Code Console plugin](https://github.com/entireio/entire-stream/pull/112)
+starts `attach --console` with dedicated stdin and stdout pipes for web controls.
+Use the plugin from Claude Code. Running that flag in a terminal leaves the
+bridge waiting for plugin messages.
+
 Quitting the agent closes the stream. Everything after `--` goes to the
 agent: `entire stream claude -- --model opus`.
 

@@ -90,3 +90,52 @@ func TestDetachAttachLifecycle(t *testing.T) {
 		}
 	})
 }
+
+func TestAttachJoinsFailedPeer(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"follow", "bridge", "both"} {
+		t.Run(first, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			follow, bridge := make(chan error, 1), make(chan error, 1)
+			failure := errors.New("peer failed")
+			if first != "bridge" {
+				follow <- failure
+			} else {
+				go func() { <-ctx.Done(); follow <- ctx.Err() }()
+			}
+			if first != "follow" {
+				bridge <- failure
+			} else {
+				go func() { <-ctx.Done(); bridge <- nil }()
+			}
+			err := waitForAttach(ctx, cancel, nil, follow, bridge, nil, nil)
+			if !errors.Is(err, failure) || ctx.Err() != context.Canceled || len(follow)+len(bridge) != 0 {
+				t.Fatalf("did not cancel and join both peers: %v, %v", err, ctx.Err())
+			}
+		})
+	}
+}
+
+func TestAttachInterruptDuringFinalFlush(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	follow, bridge := make(chan error), make(chan error)
+	signals := make(chan os.Signal)
+	end := make(chan struct{})
+	close(end)
+	go func() {
+		bridge <- nil
+		select {
+		case signals <- os.Interrupt:
+		case <-ctx.Done():
+		}
+		<-ctx.Done()
+		follow <- ctx.Err()
+	}()
+	if err := waitForAttach(ctx, cancel, signals, follow, bridge, end, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupt did not cancel final flush: %v", err)
+	}
+}

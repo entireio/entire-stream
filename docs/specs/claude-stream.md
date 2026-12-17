@@ -879,7 +879,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it (codex, opencode, pi, cursor, droid the same)
 entire stream claude:<session-id> [--context NAME] [-- claude-args…]  start streaming a listed session (codex:, opencode:, pi:, cursor:, droid: too)
-entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent
+entire stream attach [--detach | --console] [--context NAME] [<agent>:<session-id>]  stream an already-running session in this checkout without launching its agent (--console: also serve the NDJSON console host bridge on stdin/stdout)
 entire stream list [--unstreamed]                          sessions streamed from this checkout, as claude:<id>, codex:<id>, … (--unstreamed: those never streamed instead)
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
@@ -1542,11 +1542,13 @@ win.
 
 ### `entire stream attach`
 
-`entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]`
+`entire stream attach [--detach | --console] [--context NAME] [<agent>:<session-id>]`
 streams an already-running Claude, Codex, OpenCode, Pi, Droid or Cursor
-session in this checkout without launching or controlling its agent (so it
-works for sessions started outside `entire stream`, desktop apps, console
-and cloud sessions, and long-running sessions).
+session in this checkout without launching it. Ordinary attach and detached
+attach are watch-only. Only a plugin explicitly starting `--console` opens
+the control bridge. The API authenticates the session owner before accepting
+page commands. The bridge rejects shell-mode input beginning with `!` and
+checks commands against the current host, turn and permission requests.
 
 - With `<agent>:<session-id>` (from `entire stream list --unstreamed` or
   `entire stream list`), it validates the reference via `parseRef` and
@@ -1571,6 +1573,43 @@ and cloud sessions, and long-running sessions).
   the live link to stdout, and follows the transcript in the foreground
   (`agentrun.Attach`, `end == nil`) through the same pipeline and built-in
   redaction rules as a launched run.
+- With `--console` (mutually exclusive with `--detach`, optional
+  `--agent-version`), it suppresses human-readable lines on stdout and runs
+  `console.RunStdio` concurrently with transcript following. `RunStdio`
+  uses the shared built-in, user and repository rules (`agentrun.ConfigureRedaction`), registers the
+  session host on `entire-api`'s `/api/v1` console routes (retrying transient failures and
+  `no_live_session` for up to 15 s with the same host ID), emits a `ready`
+  NDJSON line on stdout, and bridges turn state, redacted permission requests
+  (tracking open `request_id`s in Go), heartbeats, and long-polled web
+  commands (`prompt`, `decision`, `stop`, `end`) over stdin/stdout NDJSON
+  for an external native-TUI plugin. It enforces a 30 s `AgeMS` expiry
+  for Stop and permission decisions (`command.expired`), `StopBody` for both `turn_id` and `prompt_seq`,
+  prompt refusal at 30 s with a local deadline for the plugin,
+  watch-only operation until a supported permission mode arrives,
+  and a fail-closed per-agent slash-command allowlist (Claude: `/compact`,
+  `/cost`, `/model`; never `/exit`). A page `End` or plugin `session.end`
+  gives the follower time to read final lines and send `session.close`.
+  End stays available in watch-only mode. The host reports its own phase
+  as ended on exit to free the host slot independently of `session.close`.
+  Losing stdin or host ownership stops following without closing the transcript,
+  so the next attach can resume. A stalled stdout pipe has a bounded queue and drain time.
+  If the server lacks console routes or transient failures exhaust the
+  registration budget, the bridge emits
+  `console.unavailable` instead of `ready`. The transcript keeps streaming
+  while the plugin is connected. Only `session.end` can close it. No commands
+  are polled and permission requests stay in the terminal. Access and ownership
+  refusals still fail startup. At most 256 Stops wait on prompt correlation, with excess
+  commands reported expired. The outbound queue holds at most 2,048 calls,
+  including permission and prompt reports. If a required call no longer fits,
+  the bridge stops accepting calls, drains for up to three seconds and reports
+  the disconnect. Reattach to resume the transcript from its last acknowledgement.
+  The plugin acknowledges submission with `prompt.sent`. Before `prompt.read`
+  identifies the turn, the bridge holds a prompt Stop for the remainder of
+  its 30 s budget. It sends only a turn-specific Stop after correlation, or
+  reports command expiry. A plugin can release an unmatched submission with
+  `prompt.forgotten` without reporting cancellation. The bridge preserves
+  `summary_truncated` from the plugin and replaces nonempty permission text with
+  `REDACTED` when the scanner reports `redact.ErrScannerDegraded`.
 - `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` (foreground) stops following
   and exits without closing the stream on the server (the agent may still
   be running); attaching again resumes from the last acked event with no
