@@ -100,7 +100,10 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 	}
 	for _, cmd := range []*cobra.Command{
 		agentrun.Command(attachCmd, "Stream an already-running session in this checkout", func(ctx context.Context, args []string) error {
-			return runAttach(ctx, args, in, out, errout)
+			return runAttach(ctx, args, out, errout)
+		}),
+		agentrun.Command(stopCmd, "Stop an attach streaming a session in this checkout (--close: and close its stream)", func(ctx context.Context, args []string) error {
+			return runStop(ctx, args, out, errout)
 		}),
 		agentrun.Command("list", "List this checkout's sessions", func(ctx context.Context, args []string) error {
 			return runList(ctx, args, out, errout)

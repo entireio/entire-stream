@@ -19,10 +19,6 @@ func detachedAttr() *syscall.SysProcAttr {
 
 func ignoreDetachedSignals() {}
 
-// ignoreBrokenPipe has no SIGPIPE to ignore here: a write to a closed pipe
-// fails.
-func ignoreBrokenPipe() {}
-
 func stopHint(pid int) string {
 	return fmt.Sprintf("taskkill /PID %d", pid)
 }

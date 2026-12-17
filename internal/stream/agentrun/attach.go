@@ -52,12 +52,15 @@ type AttachConfig struct {
 // it is the same press doubled. A later Ctrl-C, a SIGTERM or a SIGHUP
 // (detached workers ignore SIGHUP) stops at once and leaves the stream open,
 // so attaching again (or resuming) picks up from the last ack: what
-// `/entire stream off` sends. With Options.EndOn (--end-on-stdin-eof), its
-// EOF closes the session as that first Ctrl-C does: the plugin host's
-// session ended, or the host died.
+// `/entire stream off` sends. With Options.HostPID (--host-pid), that
+// process's exit closes the session as that first Ctrl-C does: the plugin's
+// host quit, crashed or was killed.
 func Attach(ctx context.Context, c AttachConfig) error {
 	detached := IsDetached()
-	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, "entire stream attach")
+	if pid := c.Options.HostPID; pid != 0 && !processRunning(pid) {
+		return fmt.Errorf("--host-pid %d: no such process", pid)
+	}
+	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, AttachHolder)
 	if err != nil {
 		return err
 	}
@@ -91,19 +94,10 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	}
 	defer signal.Stop(signals)
 
-	var ended chan struct{} // nil, never closed, without --end-on-stdin-eof
-	if c.Options.EndOn != nil {
-		// The host gone, a write to its stdout must not end this process
-		// before the session is closed.
-		ignoreBrokenPipe()
-		ended = make(chan struct{})
-		go func() {
-			_, _ = io.Copy(io.Discard, c.Options.EndOn) //nolint:errcheck // an error ends it as EOF does
-			close(ended)
-		}()
-	}
-	if ended != nil {
-		go endWorkerWatch(ended, endWorkerFront(), cancel)
+	var ended <-chan struct{} // nil, never closed, without --host-pid
+	if c.Options.HostPID > 0 {
+		ended = watchHost(c.Options.HostPID, hostPoll)
+		go endBound(ended, cancel)
 	}
 	end := make(chan struct{})
 	observed := make(chan error, 1)
@@ -126,32 +120,6 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	s.Client.Close()
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
 	return followErr
-}
-
-// endWorkerWatch stops the follow at once (cancel: the stream left open)
-// when the close outlives endDeadline after stdin's end, and, in a front's
-// worker, when the front dies with stdin still open (a plugin's kill after
-// its wait: no one is left to stop the worker). The front dying after
-// stdin's end is the host going: the close goes on.
-func endWorkerWatch(ended <-chan struct{}, front *os.File, cancel func()) {
-	frontGone := make(chan struct{})
-	if front != nil {
-		go func() {
-			_, _ = io.Copy(io.Discard, front) //nolint:errcheck // an error is the front gone too
-			close(frontGone)
-		}()
-	}
-	select {
-	case <-ended:
-	case <-frontGone:
-		select {
-		case <-ended: // both at once: the host going
-		default:
-			cancel()
-			return
-		}
-	}
-	time.AfterFunc(endDeadline, cancel)
 }
 
 // DetachAttachConfig is what DetachAttach needs to start a detached

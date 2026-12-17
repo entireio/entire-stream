@@ -15,18 +15,18 @@ Content the stream must not send, or a stream that silently sends nothing.
 
 - **118. Attached sessions do not close when their agent's session ends (`entire stream attach` outside a plugin).** _(Command shape)_
    What: close an attached stream once the agent session is gone, when
-   attach runs outside an agent plugin. Why: a Ctrl-C closes it, and the
-   plugins' `--end-on-stdin-eof` closes it when the session ends or the
-   agent exits or dies, but attach in another terminal, or `--detach` from
-   an agent's shell (asked in chat), has no such signal: `agentrun.Attach`
-   doesn't own the agent process, and `kill <pid>` (`SIGTERM`) stops
-   without `session.close` (`kill -INT <pid>` closes). The session then
+   attach runs outside an agent plugin. Why: a Ctrl-C or `entire stream
+   stop --close` closes it, and the plugins' `--host-pid` closes it when
+   their host exits, but attach in another terminal, or `--detach` from an
+   agent's shell (asked in chat, as the agent guide says), names no host:
+   `agentrun.Attach` doesn't own the agent process, and `kill <pid>` or
+   `entire stream stop` stops without `session.close`. The session then
    counts as live on the server for an hour (`livesession.IdleAfter`: the
    live list, the overlap check), and a `--detach` worker keeps holding the
-   session lock until stopped. Where: `internal/stream/agentrun`
-   (`DetachAttach`, `Attach`): watching the agent's process (its pid from
-   the agent's environment, where it is the shell's parent) or the
-   transcript's end markers where an agent writes them; an idle timeout
+   session lock until stopped. Where: `internal/agentguide` (the guide's
+   `attach --detach` could pass the agent's pid as `--host-pid`, where the
+   agent's shell tool can tell it) or `internal/stream/agentrun` (the
+   transcript's end markers where an agent writes them); an idle timeout
    would close a session that only paused.
 
 - **119. Contract tests for agent session-ID environment variables.** _(Agent contracts)_
@@ -310,6 +310,16 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 ## Medium
 
 Missing features, gaps for less common options, and robustness.
+
+- **172. `entire stream stop --close` on Windows.** _(Command shape)_
+   What: let `stop --close` close an attach's stream on Windows. Why: it
+   sends the attach a SIGINT (a first Ctrl-C), and Windows has no Ctrl-C
+   to send a process on another console, so it refuses there; the plugins'
+   `/clear`, `/resume`, deleted or switched session then leave the stream
+   open (their host's exit still closes it, through `--host-pid`). Where:
+   `internal/stream/agentrun` (`signalAttach` in `stopattach_other.go`): a
+   close request the attach watches for (a file next to its stream state,
+   or a named event), read as that first Ctrl-C.
 
 - **22. Subagents of subagents.** _(Subagents)_ What: link a Claude subagent's own launches
     (`subagent.spawned` on the child's stream). Why: for Claude only root

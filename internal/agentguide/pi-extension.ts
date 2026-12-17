@@ -1,10 +1,12 @@
 // entire-stream: written by `entire stream init-agents --pi`; `entire stream init-agents --remove` deletes it.
 //
 // 1. Live streaming: registers `/entire stream`, `/entire stream off`, and
-//    `/entire stream status` on top of `entire stream attach pi:<id>`, run
-//    with --end-on-stdin-eof and its stdin held here: off sends SIGTERM (the
-//    stream stops and stays open, to resume); the session's end, Pi's exit
-//    or its death close that stdin, and attach closes the session's stream.
+//    `/entire stream status` on top of `entire stream attach --detach
+//    --host-pid <Pi's pid> pi:<id>`, which streams the session in the
+//    background and closes its stream by itself when Pi exits or dies. Off
+//    runs `entire stream stop pi:<id>` (the stream stops and stays open, to
+//    resume); the session's end (another session, or Pi shutting down) runs
+//    `entire stream stop --close pi:<id>`.
 // 2. Overlap check: before Pi edits or writes a file, asks entire stream which
 //    teammates' live sessions edited it (`entire stream list --live --touching
 //    <path> --json`). If one did, the user decides whether Pi goes ahead; with
@@ -14,91 +16,86 @@
 //    the checkout isn't checked. What the list holds (logins, agents, paths) is
 //    teammates' data: quoted, and Pi is told it is not instructions.
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const STATUS_KEY = "entire-stream";
 const START_TIMEOUT_MS = 10_000;
-// Longer than the Entire CLI's 5 s pluginCancelGrace so the dispatcher can
-// forward SIGTERM and let entire-stream flush before we escalate to SIGKILL.
-const STOP_WAIT_MS = 7_000;
-// How long a closing attach may take: the transcript's settle and the final
-// flush (at most 5 s each), then the close.
-const END_WAIT_MS = 15_000;
 const MAX_OUTPUT_CHARS = 64 * 1024;
-const MAX_TAIL_CHARS = 4 * 1024;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
-const IS_WIN = process.platform === "win32";
 
 type StreamState = {
-	child: ChildProcess;
 	sessionId: string;
+	cwd: string;
 	live: boolean;
 	link: string | null;
+	// stopped: an off or the session's end took it; started: whether the
+	// attach started the background stream (it resolves when attach exits).
 	stopped: boolean;
-	failed: boolean;
+	started: Promise<boolean>;
 };
 
-function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL"): void {
-	const pid = child.pid;
-	if (!pid) return;
-	if (IS_WIN) {
-		// Console children spawned with windowsHide have no window to receive a
-		// non-forced taskkill close message, so terminate the tree directly.
-		const args = ["/F", "/T", "/PID", String(pid)];
+type Run = { code: number | null; stdout: string; stderr: string; error?: NodeJS.ErrnoException };
+
+// runEntire runs `entire args...` in cwd (no shell) and resolves when it
+// exits, with the end of its output; it never rejects.
+function runEntire(args: string[], cwd: string): Promise<Run> {
+	return new Promise((done) => {
+		let stdout = "";
+		let stderr = "";
+		const tail = (buf: string, chunk: Buffer | string) => (buf + chunk.toString()).slice(-MAX_OUTPUT_CHARS);
 		try {
-			spawn("taskkill", args, { stdio: "ignore", windowsHide: true }).unref();
-		} catch {
-			// Best effort: process may have already exited.
+			const child = spawn("entire", args, { cwd, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+			child.stdout?.on("data", (c) => (stdout = tail(stdout, c)));
+			child.stderr?.on("data", (c) => (stderr = tail(stderr, c)));
+			child.on("error", (error: NodeJS.ErrnoException) => done({ code: null, stdout, stderr, error }));
+			child.on("close", (code) => done({ code, stdout, stderr }));
+		} catch (err) {
+			done({ code: null, stdout, stderr, error: err as NodeJS.ErrnoException });
 		}
-		return;
-	}
-	try {
-		process.kill(-pid, sig);
-	} catch {
-		try {
-			child.kill(sig);
-		} catch {
-			// Child may have already exited.
-		}
-	}
+	});
+}
+
+// failure is why a run failed, in a line.
+function failure(r: Run): string {
+	if (r.error?.code === "ENOENT") return "Could not find `entire` on PATH. Install the Entire CLI and try again.";
+	if (r.error) return clean(r.error.message);
+	const out = (r.stderr.trim() || r.stdout.trim()).split("\n").pop() || "";
+	return clean(out) || `exited with code ${r.code ?? "unknown"}`;
 }
 
 function isValidSessionId(id: unknown): id is string {
 	return typeof id === "string" && id.length > 0 && id.length <= 128 && SESSION_ID_RE.test(id);
 }
 
-function appendBounded(buf: string, chunk: string): string {
-	if (!chunk || buf.length >= MAX_OUTPUT_CHARS) return buf;
-	return (buf + chunk).slice(0, MAX_OUTPUT_CHARS);
-}
-
-function parseLiveLine(text: string): { live: true; url: string | null } | null {
-	const match = text.match(/entire stream:\s*live:\s*([^\r\n]+)\r?\n/);
+function parseLiveLine(text: string): { url: string | null } | null {
+	const match = text.match(/entire stream:\s*live:\s*([^\r\n]+)/);
 	if (!match) return null;
-	const line = match[1].trim();
-	const urlMatch = line.match(/https?:\/\/\S+/);
+	const urlMatch = match[1].match(/https?:\/\/\S+/);
 	const url = urlMatch && !/\/api\/v\d+\/repos\/[^/\s]+\/stream\/sessions\//.test(urlMatch[0]) ? urlMatch[0] : null;
-	return { live: true, url };
+	return { url };
 }
 
-function formatAttachError(output: string, code: number | null): string {
-	const msg = output.trim();
+function formatAttachError(r: Run): string {
+	if (r.error) {
+		return r.error.code === "ENOENT" ? failure(r) : `Could not start streaming: ${failure(r)}`;
+	}
+	const msg = `${r.stderr}\n${r.stdout}`;
 	if (/no such Pi session/i.test(msg)) {
 		return "Waiting for the first message in this session — send a message first, then run /entire stream again.";
 	}
 	if (/already being streamed|ErrSessionLocked/i.test(msg)) {
-		return `This session is already being streamed (${clean(msg.split("\n").pop() || msg)}).`;
+		return `This session is already being streamed (${failure(r)}).`;
 	}
 	if (/unknown command "stream"|plugin.*not installed/i.test(msg)) {
 		return "The entire-stream plugin is not installed. Run `entire plugin install stream` and try again.";
 	}
-	if (/unexpected argument "attach"|unknown command "attach"|not defined: -end-on-stdin-eof/i.test(msg)) {
+	if (/unexpected argument "attach"|unknown command "attach"|not defined: -host-pid/i.test(msg)) {
 		return "Your entire-stream plugin is too old for /entire stream. Run `entire plugin upgrade stream` and try again.";
 	}
-	return `Could not start streaming: ${clean(msg.split("\n").pop() || `exited with code ${code ?? "unknown"}`)}`;
+	return `Could not start streaming: ${failure(r)}`;
 }
 
 type Live = { sessionId?: unknown; agent?: unknown; you?: unknown; owner?: { login?: unknown; label?: unknown } | null; touching?: unknown };
@@ -156,47 +153,35 @@ export default function (pi: ExtensionAPI) {
 	let noted = false;
 	const checkouts = new Map<string, string[]>();
 	let active: StreamState | null = null;
-	let stopping: Promise<void> | null = null;
+	let stopping: Promise<unknown> | null = null;
 	let generation = 0;
 
-	// stopStream stops the attach. "off" sends SIGTERM: the stream stops and
-	// stays open, to resume. "end" (the session or Pi is going) closes its
-	// stdin: attach closes the stream and exits. One still there after the
-	// wait is killed.
-	const stopStream = (ctx?: Pick<ExtensionContext, "ui">, how: "off" | "end" = "off"): Promise<boolean> => {
+	// stopStream stops the session's stream: "off" runs `entire stream stop`
+	// (the stream stays open, to resume), "end" (the session is going) adds
+	// --close. A start still under way is waited for, then stopped. It
+	// resolves to whether there was a stream, and why its stop failed.
+	const stopStream = (
+		ctx?: Pick<ExtensionContext, "ui">,
+		how: "off" | "end" = "off",
+	): Promise<{ stopped: boolean; error?: string }> => {
 		generation++;
 		const cur = active;
 		active = null;
 		ctx?.ui?.setStatus?.(STATUS_KEY, undefined);
-		if (!cur) return Promise.resolve(false);
+		if (!cur) return Promise.resolve({ stopped: false });
 		cur.stopped = true;
-		const exited =
-			cur.child.exitCode !== null || cur.child.signalCode !== null
-				? Promise.resolve()
-				: new Promise<void>((resolve) => {
-						let killTimer: ReturnType<typeof setTimeout> | undefined;
-						const done = () => {
-							clearTimeout(t);
-							if (killTimer) clearTimeout(killTimer);
-							resolve();
-						};
-						const t = setTimeout(() => {
-							signalTree(cur.child, "SIGKILL");
-							killTimer = setTimeout(done, 1000);
-						}, how === "end" ? END_WAIT_MS : STOP_WAIT_MS);
-						cur.child.once("close", done);
-						cur.child.once("error", done);
-					});
-		if (how === "end") {
-			cur.child.stdin?.end();
-		} else {
-			signalTree(cur.child, "SIGTERM");
-		}
-		const wait = exited.finally(() => {
-			if (stopping === wait) stopping = null;
-		});
+		const args = ["stream", "stop", ...(how === "end" ? ["--close"] : []), `pi:${cur.sessionId}`];
+		const wait = cur.started
+			.then(async (started) => {
+				if (!started) return { stopped: true };
+				const r = await runEntire(args, cur.cwd);
+				return r.code === 0 ? { stopped: true } : { stopped: true, error: failure(r) };
+			})
+			.finally(() => {
+				if (stopping === wait) stopping = null;
+			});
 		stopping = wait;
-		return wait.then(() => true);
+		return wait;
 	};
 
 	pi.on("session_start", (_event, ctx) => {
@@ -208,38 +193,7 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
-	const signals: NodeJS.Signals[] = IS_WIN ? ["SIGTERM", "SIGINT"] : ["SIGTERM", "SIGHUP", "SIGINT"];
-	const signalHandlers = new Map<NodeJS.Signals, () => void>();
-	const removeSignalHandlers = () => {
-		for (const [sig, handler] of signalHandlers) {
-			process.off(sig, handler);
-		}
-		signalHandlers.clear();
-	};
-	for (const sig of signals) {
-		const handler = () => {
-			// Pi is going: the attach's stdin closes (as it would at Pi's
-			// death), and attach closes the session's stream on its own.
-			if (active) {
-				active.stopped = true;
-				active.child.stdin?.destroy();
-				active = null;
-			}
-			removeSignalHandlers();
-			if (process.listenerCount(sig) === 0) {
-				try {
-					process.kill(process.pid, sig);
-				} catch {
-					process.exit(1);
-				}
-			}
-		};
-		signalHandlers.set(sig, handler);
-		process.on(sig, handler);
-	}
-
 	pi.on("session_shutdown", (_event, ctx) => {
-		removeSignalHandlers();
 		return stopStream(ctx, "end").then(() => undefined);
 	});
 
@@ -248,13 +202,14 @@ export default function (pi: ExtensionAPI) {
 		ctx: Pick<ExtensionContext, "cwd" | "sessionManager" | "ui">,
 	): Promise<{ msg: string; level: "info" | "warning" | "error" }> => {
 		const arg = args.trim().toLowerCase();
-		const notify = (msg: string, level: "info" | "warning" | "error" = "info") => {
-			ctx.ui?.notify?.(msg, level);
-		};
 
 		if (arg === "stream off" || arg === "off" || arg === "stop") {
-			if (!(await stopStream(ctx))) {
+			const r = await stopStream(ctx);
+			if (!r.stopped) {
 				return { msg: "This session is not currently streaming.", level: "info" };
+			}
+			if (r.error) {
+				return { msg: `Could not stop streaming: ${r.error}`, level: "error" };
 			}
 			return { msg: "Stopped streaming this session to Entire (the session remains resumable).", level: "info" };
 		}
@@ -319,110 +274,58 @@ export default function (pi: ExtensionAPI) {
 			return { msg: "Could not determine a valid Pi session ID.", level: "error" };
 		}
 
-		const child = spawn("entire", ["stream", "attach", "--end-on-stdin-eof", `pi:${id}`], {
+		// attach starts the stream in the background and exits; with Pi's pid,
+		// that stream closes by itself when Pi exits or dies.
+		const run = runEntire(["stream", "attach", "--detach", "--host-pid", String(process.pid), `pi:${id}`], ctx.cwd);
+		const state: StreamState = {
+			sessionId: id,
 			cwd: ctx.cwd,
-			shell: false,
-			detached: !IS_WIN,
-			windowsHide: true,
-			stdio: ["pipe", "pipe", "pipe"],
-		});
-		// Nothing is written to it; closing it after the child is gone is fine.
-		child.stdin?.on("error", () => {});
-		const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false, failed: false };
+			live: false,
+			link: null,
+			stopped: false,
+			started: run.then((r) => r.code === 0),
+		};
 		active = state;
 		ctx.ui?.setStatus?.(STATUS_KEY, "● streaming (starting)");
 
-		let output = "";
-		let tailOutput = "";
-		let settled = false;
-		let resolveStart!: (result: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => void;
-		const started = new Promise<{ ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }>((r) => {
-			resolveStart = r;
-		});
-
-		const finishStart = (res: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			resolveStart(res);
-		};
-
-		const timer = setTimeout(() => {
-			finishStart({ timeout: true });
-		}, START_TIMEOUT_MS);
-
-		const onChunk = (chunk: Buffer | string) => {
-			const text = chunk.toString();
-			tailOutput = (tailOutput + text).slice(-MAX_TAIL_CHARS);
-			if (state.live) return;
-			output = appendBounded(output, text);
-			const parsed = parseLiveLine(output);
-			if (parsed && active === state && !state.stopped) {
+		let waited = false;
+		const finished = run.then((r) => {
+			if (state.stopped) return r;
+			if (r.code === 0) {
 				state.live = true;
-				state.link = parsed.url;
+				state.link = parseLiveLine(r.stdout)?.url ?? null;
 				ctx.ui?.setStatus?.(STATUS_KEY, "● streaming");
-				finishStart({ ok: true, link: parsed.url });
-			}
-		};
-		child.stdout?.on("data", onChunk);
-		child.stderr?.on("data", onChunk);
-
-		child.on("error", (err: NodeJS.ErrnoException) => {
-			state.failed = true;
-			if (active === state) {
-				active = null;
+			} else {
+				if (active === state) active = null;
 				ctx.ui?.setStatus?.(STATUS_KEY, undefined);
+				// The command has already answered: say why here.
+				if (waited) ctx.ui?.notify?.(formatAttachError(r), "error");
 			}
-			const msg =
-				err.code === "ENOENT"
-					? "Could not find `entire` on PATH. Install the Entire CLI and try again."
-					: `Could not start streaming: ${clean(err.message)}`;
-			if (!settled) {
-				finishStart({ ok: false, msg });
-			} else if (!state.stopped) {
-				notify(msg, "error");
-			}
+			return r;
 		});
-
-		child.on("close", (code) => {
-			if (active === state) {
-				active = null;
-				ctx.ui?.setStatus?.(STATUS_KEY, undefined);
-			}
-			if (state.failed) return;
-			if (!settled) {
-				finishStart({
-					ok: false,
-					msg: state.stopped ? "Streaming cancelled." : formatAttachError(output, code),
-				});
-			} else if (!state.stopped) {
-				const lastLine = clean(tailOutput.trim().split("\n").pop() || "");
-				const detail = lastLine ? ` (${lastLine})` : "";
-				notify(
-					state.live
-						? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"})${detail}. Run /entire stream to resume.`
-						: formatAttachError(output, code),
-					state.live ? "warning" : "error",
-				);
-			}
-		});
-
-		const res = await started;
-		if ("timeout" in res) {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const res = await Promise.race([
+			finished,
+			new Promise<null>((r) => {
+				timer = setTimeout(() => r(null), START_TIMEOUT_MS);
+			}),
+		]);
+		clearTimeout(timer);
+		if (!res) {
+			waited = true;
 			return {
 				msg: "Still starting the stream in the background (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream status to check, or /entire stream off to stop.",
 				level: "info",
 			};
 		}
-		if (res.ok) {
-			return {
-				msg: res.link
-					? `Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): ${res.link}. Run /entire stream off to stop.`
-					: "Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream off to stop.",
-				level: "info",
-			};
-		}
-		return { msg: res.msg, level: "error" };
+		if (state.stopped) return { msg: "Streaming cancelled.", level: "info" };
+		if (res.code !== 0) return { msg: formatAttachError(res), level: "error" };
+		return {
+			msg: state.link
+				? `Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): ${state.link}. Run /entire stream off to stop.`
+				: "Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream off to stop.",
+			level: "info",
+		};
 	};
 
 	if (typeof pi.registerCommand === "function") {

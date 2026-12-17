@@ -213,24 +213,28 @@ the agent:
 entire stream list --unstreamed           # find its <agent>:<id>
 entire stream attach codex:<id>           # stream it until Ctrl-C, which closes the stream
 entire stream attach --detach codex:<id>  # or in the background: prints the live link and the stop command
+entire stream stop codex:<id>             # stop a background attach (--close: and close the stream)
 ```
 
 Attaching sends the conversation so far, then each new message live. It
 doesn't own the agent, so it doesn't close the stream when the agent exits.
-Ctrl-C closes it (the agent keeps running); a second Ctrl-C, or the printed
-stop command, stops at once and leaves it open, and attaching again picks up
-from the last acknowledged event. With no `<agent>:<id>`, attach uses the
+Ctrl-C (or `entire stream stop --close`) closes it, and the agent keeps
+running; a second Ctrl-C, `entire stream stop` or the printed stop command
+stops at once and leaves it open, and attaching again picks up from the last
+acknowledged event. With `--host-pid <pid>`, attach also closes the stream
+when that process exits (the plugins below pass their agent's). With no `<agent>:<id>`, attach uses the
 session of the agent it runs inside (from `CLAUDE_CODE_SESSION_ID`,
 `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`, `PI_SESSION_ID` or
 `CURSOR_CONVERSATION_ID`; Droid sets none).
 
 ### `/entire stream` inside the agent
 
-These start and stop `entire stream attach` for the session you're in. Each
-does nothing until you run one of its commands or confirm its tool.
-`/entire stream off` stops the stream and leaves it open, to pick up again;
-the session's end (`/clear`, `/resume`, a deleted or switched session) and
-the agent quitting, crashing or being killed close it.
+These start `entire stream attach --detach` for the session you're in, and
+stop it with `entire stream stop`. Each does nothing until you run one of its
+commands or confirm its tool. `/entire stream off` stops the stream and
+leaves it open, to pick up again; the session's end (`/clear`, `/resume`, a
+deleted or switched session) closes it, and so does the agent quitting,
+crashing or being killed (on Windows, only the agent's exit).
 
 - **Claude Code**: install the plugin with
   `claude plugin marketplace add entireio/entire-stream` and

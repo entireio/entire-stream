@@ -163,8 +163,8 @@ func follow(ctx context.Context, end <-chan struct{}, c LaunchConfig) (err error
 // a Ctrl-C within InterruptGrace of graceFrom, or of that first one, is
 // the same press doubled, and is ignored. A later Ctrl-C, a SIGTERM or a
 // SIGHUP stops the streams at once (cancel), leaving them open for the
-// next run. ended closing (Attach's --end-on-stdin-eof: the plugin host's
-// session ended, or the host died) winds it up as that first Ctrl-C does;
+// next run. ended closing (Attach's --host-pid: the plugin's host quit,
+// crashed or was killed) winds it up as that first Ctrl-C does;
 // nil never closes. It returns the follow's error.
 func windDown(signals <-chan os.Signal, ended <-chan struct{}, observed <-chan error, graceFrom time.Time, windUp, cancel func(), status *Status, say func(string)) error {
 	var closingAt time.Time // the first Ctrl-C past the grace, or ended
@@ -176,7 +176,7 @@ func windDown(signals <-chan os.Signal, ended <-chan struct{}, observed <-chan e
 			ended = nil
 			if closingAt.IsZero() {
 				closingAt = time.Now()
-				msg := "stdin closed (the session ended in its agent): winding up the session's stream"
+				msg := "its host exited: winding up the session's stream"
 				status.Line(msg)
 				if say != nil {
 					say(msg)

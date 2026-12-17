@@ -5,11 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 // piHarness loads the extension (argv[2]) the way Pi calls it: a fake
@@ -408,12 +408,6 @@ for (const s of steps) {
     await new Promise((r) => setTimeout(r, Number(s.args || 50)));
   } else if (s.kind === "race") {
     await Promise.all((s.args ?? "").split(",").map((a) => cmds.entire.handler(a, ctx)));
-  } else if (s.kind === "exit") {
-    // Pi exits (args ""), is terminated, or is killed (args the signal).
-    writeSync(1, JSON.stringify(out) + "\n");
-    if (s.args) process.kill(process.pid, s.args);
-    else process.exit(0);
-    await new Promise(() => {});
   }
   out.push(step);
 }
@@ -442,48 +436,35 @@ type piCmdOutcome struct {
 	Asked []string `json:"asked"`
 }
 
-func runPiCommand(t *testing.T, script string, steps ...piCmdStep) ([]piCmdOutcome, string) {
-	t.Helper()
-	got, args, _ := runPiCommandEnded(t, script, steps...)
-	return got, args
-}
-
-// untilEOF is what `entire stream attach --end-on-stdin-eof` does, as a
-// fake entire: it prints line, then closes the session and exits at its
-// stdin's end ("eof"), or stops at SIGTERM, the stream left open ("term"),
-// and records which in the file runPiCommandEnded names.
-func untilEOF(line string) string {
-	return `trap 'echo term >> "$ENTIRE_TEST_ENDED"; exit 143' TERM
-` + line + `
-exec 3<&0 # dash gives a background job /dev/null for stdin, even with <&0
-cat <&3 >/dev/null &
-wait $!
-echo eof >> "$ENTIRE_TEST_ENDED"
+// fakeEntire is a fake entire's script: `entire stream attach ...` runs
+// attach, `entire stream stop ...` runs stop (a stop that says so and
+// exits 0 when stop is ""). attach refuses a --host-pid that isn't its
+// parent's: the extension must name Pi's own process.
+func fakeEntire(attach, stop string) string {
+	if stop == "" {
+		stop = `echo "entire stream: stopped streaming"`
+	}
+	return `case "$2" in
+attach)
+  if [ "$4" = "--host-pid" ] && [ "$5" != "$PPID" ]; then echo "--host-pid $5 is not Pi ($PPID)" >&2; exit 1; fi
+` + attach + `
+  ;;
+stop)
+` + stop + `
+  ;;
+*) echo "unexpected: $*" >&2; exit 1;;
+esac
 `
 }
 
-// waitEnded waits for the fake attaches to have ended as want says (one
-// "eof" or "term" line each).
-func waitEnded(t *testing.T, ended, want string) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		raw, _ := os.ReadFile(ended) //nolint:errcheck // not written yet reads as nothing
-		got := strings.TrimSpace(string(raw))
-		if got == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("attaches ended %q, want %q", got, want)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
+// detachOK is what a successful `entire stream attach --detach` prints.
+const detachOK = `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
+echo "entire stream: streaming in the background (pid 4242); to stop: kill 4242"`
 
-// runPiCommandEnded is runPiCommand, also naming the file where untilEOF
-// fakes record how they ended. A last "exit" step may end node with a
-// signal.
-func runPiCommandEnded(t *testing.T, script string, steps ...piCmdStep) ([]piCmdOutcome, string, string) {
+// runPiCommand runs steps through the extension in node with script (from
+// fakeEntire) as entire, none on PATH when script is "". It returns what
+// each step did and the command lines entire got, one per line.
+func runPiCommand(t *testing.T, script string, steps ...piCmdStep) ([]piCmdOutcome, string) {
 	t.Helper()
 	skipOnWindows(t, "fake entire is a shell script")
 	node := requireNodeTS(t)
@@ -511,17 +492,15 @@ func runPiCommandEnded(t *testing.T, script string, steps ...piCmdStep) ([]piCmd
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), node, filepath.Join(dir, "harness.mjs"), filepath.Join(dir, "ext.ts"), string(js))
-	ended := filepath.Join(dir, "ended")
 	if script == "" {
 		cmd.Env = append(os.Environ(), "PATH="+bin)
 	} else {
-		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "ENTIRE_TEST_ENDED="+ended)
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	exiting := len(steps) > 0 && steps[len(steps)-1].Kind == "exit"
-	if err != nil && !exiting {
+	if err != nil {
 		t.Fatalf("node: %v\n%s%s", err, out, stderr.String())
 	}
 	var got []piCmdOutcome
@@ -532,8 +511,33 @@ func runPiCommandEnded(t *testing.T, script string, steps ...piCmdStep) ([]piCmd
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	return got, string(args), ended
+	return got, string(args)
 }
+
+// wantCalls checks entire's command lines against patterns, one each, in
+// order; a --host-pid the fake checked is any number here.
+func wantCalls(t *testing.T, args string, want ...string) {
+	t.Helper()
+	got := strings.Split(strings.TrimSuffix(args, "\n"), "\n")
+	if args == "" {
+		got = nil
+	}
+	ok := len(got) == len(want)
+	for i := 0; ok && i < len(want); i++ {
+		re := "^" + strings.ReplaceAll(regexp.QuoteMeta(want[i]), "PID", "[0-9]+") + "$"
+		ok = regexp.MustCompile(re).MatchString(got[i])
+	}
+	if !ok {
+		t.Fatalf("entire got:\n%s\nwant:\n%s", args, strings.Join(want, "\n"))
+	}
+}
+
+const (
+	attachSess1 = "stream attach --detach --host-pid PID pi:pi-sess-1"
+	stopSess1   = "stream stop pi:pi-sess-1"
+	closeSess1  = "stream stop --close pi:pi-sess-1"
+	levelError  = "error"
+)
 
 func TestPiExtensionStreamCommand(t *testing.T) {
 	t.Parallel()
@@ -543,23 +547,19 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 		streamArg    = "stream"
 		streamStatus = "stream status"
 		piSess2      = "pi-sess-2"
-		liveLine     = `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"`
 	)
-	liveScript := untilEOF(liveLine)
+	liveScript := fakeEntire(detachOK, "")
 	t.Run("start, duplicate guard, status, and stop", func(t *testing.T) {
 		t.Parallel()
-		got, args, ended := runPiCommandEnded(t, liveScript,
+		got, args := runPiCommand(t, liveScript,
 			piCmdStep{Kind: kindCmd, Args: streamArg},
 			piCmdStep{Kind: kindCmd, Args: streamArg},
 			piCmdStep{Kind: kindCmd, Args: streamStatus},
 			piCmdStep{Kind: kindCmd, Args: "stream off"},
 			piCmdStep{Kind: kindCmd, Args: streamStatus},
 		)
-		if strings.Count(args, "stream attach --end-on-stdin-eof pi:pi-sess-1") != 1 {
-			t.Fatalf("expected 1 attach call, got:\n%s", args)
-		}
-		// Off leaves the stream open, to resume: SIGTERM, not stdin's end.
-		waitEnded(t, ended, "term")
+		// Off leaves the stream open, to resume: stop, not stop --close.
+		wantCalls(t, args, attachSess1, stopSess1)
 		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "built-in, repository, and user redaction") || strings.Contains(got[0].Notes[0].Msg, "/api/v0/") {
 			t.Fatalf("start note = %+v (must not expose raw API /events URL)", got[0].Notes)
 		}
@@ -583,13 +583,26 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 		}
 	})
 
-	t.Run("missing transcript friendly message", func(t *testing.T) {
+	t.Run("start failures explained", func(t *testing.T) {
 		t.Parallel()
-		got, _ := runPiCommand(t, `echo "the Pi session to attach: pi: no such Pi session pi-sess-1" >&2; exit 1`+"\n",
-			piCmdStep{Kind: kindCmd, Args: streamArg},
-		)
-		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "Waiting for the first message") {
-			t.Fatalf("note = %+v", got[0].Notes)
+		for stderr, want := range map[string]string{
+			"the Pi session to attach: pi: no such Pi session pi-sess-1": "Waiting for the first message",
+			"session pi-sess-1 is already being streamed (pid 7)":        "already being streamed",
+			`unknown command "stream" for "entire"`:                      "plugin is not installed",
+			`unknown command "attach" for "entire stream"`:               "too old for /entire stream",
+			"flag provided but not defined: -host-pid":                   "too old for /entire stream",
+			"background stream did not start: EOF":                       "Could not start streaming: background stream did not start: EOF",
+		} {
+			got, _ := runPiCommand(t, fakeEntire(`echo "`+strings.ReplaceAll(stderr, `"`, `\"`)+`" >&2; exit 1`, ""),
+				piCmdStep{Kind: kindCmd, Args: streamArg},
+				piCmdStep{Kind: kindCmd, Args: streamStatus},
+			)
+			if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, want) || got[0].Notes[0].Level != levelError {
+				t.Errorf("%s: note = %+v, want an error saying %q", stderr, got[0].Notes, want)
+			}
+			if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Not streaming") {
+				t.Errorf("%s: status after = %+v", stderr, got[1].Notes)
+			}
 		}
 	})
 
@@ -606,13 +619,14 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 		}
 	})
 
-	t.Run("session switch and shutdown stop active stream", func(t *testing.T) {
+	t.Run("session switch and shutdown close the active stream", func(t *testing.T) {
 		t.Parallel()
-		got, _, ended := runPiCommandEnded(t, liveScript,
+		got, args := runPiCommand(t, fakeEntire(strings.ReplaceAll(detachOK, "pi-sess-1", "$6"), ""),
 			piCmdStep{Kind: kindCmd, Args: streamArg, SessionID: "pi-sess-1"},
 			piCmdStep{Kind: "event", Event: "session_start", SessionID: piSess2},
 			piCmdStep{Kind: kindCmd, Args: streamStatus, SessionID: piSess2},
 			piCmdStep{Kind: kindCmd, Args: streamArg, SessionID: piSess2},
+			piCmdStep{Kind: "event", Event: "session_shutdown", SessionID: piSess2},
 			piCmdStep{Kind: "event", Event: "session_shutdown", SessionID: piSess2},
 		)
 		if len(got[1].Statuses) == 0 || got[1].Statuses[0].Text != nil {
@@ -624,22 +638,11 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 		if len(got[4].Statuses) == 0 || got[4].Statuses[0].Text != nil {
 			t.Fatalf("session_shutdown did not clear status: %+v", got[4].Statuses)
 		}
-		// Both sessions ended: their streams are closed, not left open.
-		waitEnded(t, ended, "eof\neof")
+		// Both sessions ended: their streams are closed, not left open; a
+		// second shutdown has nothing to close.
+		wantCalls(t, args, attachSess1, closeSess1,
+			"stream attach --detach --host-pid PID pi:pi-sess-2", "stream stop --close pi:pi-sess-2")
 	})
-
-	// Pi exiting, or dying, closes the attach's stdin: its stream is closed,
-	// never left open with a SIGTERM.
-	for _, how := range []string{"", "SIGTERM", "SIGKILL"} {
-		t.Run("Pi exit "+how+" closes the session", func(t *testing.T) {
-			t.Parallel()
-			_, _, ended := runPiCommandEnded(t, liveScript,
-				piCmdStep{Kind: kindCmd, Args: streamArg},
-				piCmdStep{Kind: "exit", Args: how},
-			)
-			waitEnded(t, ended, "eof")
-		})
-	}
 
 	t.Run("missing entire binary explained cleanly", func(t *testing.T) {
 		t.Parallel()
@@ -659,11 +662,10 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 			piCmdStep{Kind: kindTool, Args: startAct, Confirm: false},
 			piCmdStep{Kind: kindTool, Args: startAct, Confirm: true},
 			piCmdStep{Kind: kindTool, Args: "status"},
+			piCmdStep{Kind: kindTool, Args: "stop", Confirm: false},
 			piCmdStep{Kind: kindTool, Args: "stop", Confirm: true},
 		)
-		if strings.Count(args, "stream attach --end-on-stdin-eof pi:pi-sess-1") != 1 {
-			t.Fatalf("expected 1 attach call after refusal/headless, got:\n%s", args)
-		}
+		wantCalls(t, args, attachSess1, stopSess1)
 		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0].Msg, "interactive user confirmation") {
 			t.Fatalf("headless start = %+v", got[0].Notes)
 		}
@@ -676,8 +678,11 @@ func TestPiExtensionStreamCommand(t *testing.T) {
 		if len(got[3].Asked) != 0 || !strings.Contains(got[3].Notes[0].Msg, "Streaming session pi-sess-1") {
 			t.Fatalf("tool status = %+v (asked=%v)", got[3].Notes, got[3].Asked)
 		}
-		if len(got[4].Asked) != 1 || !strings.Contains(got[4].Notes[0].Msg, "Stopped streaming") {
-			t.Fatalf("confirmed stop = %+v", got[4].Notes)
+		if len(got[4].Asked) != 1 || !strings.Contains(got[4].Notes[0].Msg, "Cancelled by user") {
+			t.Fatalf("declined stop = %+v", got[4].Notes)
+		}
+		if len(got[5].Asked) != 1 || !strings.Contains(got[5].Notes[0].Msg, "Stopped streaming") {
+			t.Fatalf("confirmed stop = %+v", got[5].Notes)
 		}
 	})
 }
@@ -690,71 +695,52 @@ func TestPiExtensionStreamLifecycle(t *testing.T) {
 		streamStatus = "stream status"
 	)
 
-	t.Run("unexpected exit after start notifies with last output line and clears status", func(t *testing.T) {
+	// The stream's worker is gone (say it crashed): off says what stop said,
+	// and the session is no longer shown as streaming.
+	t.Run("a failing stop is reported", func(t *testing.T) {
 		t.Parallel()
-		exitSoon := `echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
-sleep 0.05
-echo "connection reset by peer" >&2
-exit 2
-`
-		got, _ := runPiCommand(t, exitSoon,
+		got, args := runPiCommand(t, fakeEntire(detachOK, `echo "session pi-sess-1 is not being streamed in this checkout" >&2; exit 1`),
 			piCmdStep{Kind: kindCmd, Args: streamArg},
-			// Long enough for the exit to be seen under a loaded -race run.
-			piCmdStep{Kind: "sleep", Args: "1000"},
+			piCmdStep{Kind: kindCmd, Args: "stream off"},
 			piCmdStep{Kind: kindCmd, Args: streamStatus},
 		)
-		var sawExitReason bool
-		for _, step := range got[:2] {
-			for _, n := range step.Notes {
-				if strings.Contains(n.Msg, "stopped unexpectedly (exit 2)") && strings.Contains(n.Msg, "connection reset by peer") {
-					sawExitReason = true
-				}
-			}
-		}
-		if !sawExitReason {
-			t.Fatalf("expected unexpected-exit note with tail reason, got %+v", got[:2])
+		wantCalls(t, args, attachSess1, stopSess1)
+		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Could not stop streaming") ||
+			!strings.Contains(got[1].Notes[0].Msg, "not being streamed in this checkout") || got[1].Notes[0].Level != levelError {
+			t.Fatalf("off note = %+v", got[1].Notes)
 		}
 		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Not streaming") {
-			t.Fatalf("after unexpected exit status = %+v", got[2].Notes)
+			t.Fatalf("status after = %+v", got[2].Notes)
 		}
 	})
 
-	t.Run("stop terminates both dispatcher and child worker via process group", func(t *testing.T) {
+	t.Run("a stop during the start cancels it and stops what it started", func(t *testing.T) {
 		t.Parallel()
-		workerPidFile := filepath.Join(t.TempDir(), "worker.pid")
-		treeScript := `sh -c 'echo $$ > "` + workerPidFile + `"; sleep 30' &
-while [ ! -s "` + workerPidFile + `" ]; do sleep 0.01; done
-echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
-wait
-`
-		got, _ := runPiCommand(t, treeScript,
-			piCmdStep{Kind: kindCmd, Args: streamArg},
-			piCmdStep{Kind: kindCmd, Args: "stream off"},
+		got, args := runPiCommand(t, fakeEntire("sleep 0.3\n"+detachOK, ""),
+			piCmdStep{Kind: "race", Args: "stream,stream off"},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
 		)
-		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Stopped streaming") {
-			t.Fatalf("off note = %+v", got[1].Notes)
+		wantCalls(t, args, attachSess1, stopSess1)
+		var msgs []string
+		for _, n := range got[0].Notes {
+			msgs = append(msgs, n.Msg)
 		}
-		raw, err := os.ReadFile(workerPidFile)
-		if err != nil {
-			t.Fatalf("read worker pid: %v", err)
+		if len(msgs) != 2 || !strings.Contains(msgs[0], "Streaming cancelled") || !strings.Contains(msgs[1], "Stopped streaming") {
+			t.Fatalf("race notes = %q, want the start cancelled and the stop done", msgs)
 		}
-		pid := strings.TrimSpace(string(raw))
-		if err := exec.CommandContext(t.Context(), "kill", "-0", pid).Run(); err == nil {
-			t.Fatalf("child worker pid %s is still alive after /entire stream off", pid)
+		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Not streaming") {
+			t.Fatalf("after race status = %+v, want Not streaming", got[1].Notes)
 		}
 	})
 
 	t.Run("pending start is cancelled when stop arrives while waiting", func(t *testing.T) {
 		t.Parallel()
-		slowStop := `trap 'sleep 0.08; exit 0' TERM
-echo "entire stream: live: session pi-sess-1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/pi-sess-1/events (Pi)"
-while true; do sleep 0.02; done
-`
-		got, _ := runPiCommand(t, slowStop,
+		got, args := runPiCommand(t, fakeEntire(detachOK, "sleep 0.08\necho stopped"),
 			piCmdStep{Kind: kindCmd, Args: streamArg},
 			piCmdStep{Kind: "race", Args: "stream off,stream,stream off"},
 			piCmdStep{Kind: kindCmd, Args: streamStatus},
 		)
+		wantCalls(t, args, attachSess1, stopSess1)
 		var sawCancelled bool
 		for _, n := range got[1].Notes {
 			if strings.Contains(n.Msg, "Streaming cancelled") {
@@ -766,6 +752,32 @@ while true; do sleep 0.02; done
 		}
 		if len(got[2].Notes) != 1 || !strings.Contains(got[2].Notes[0].Msg, "Not streaming") {
 			t.Fatalf("after race status = %+v, want Not streaming", got[2].Notes)
+		}
+	})
+
+	// attach answers after the 10 s the command waits: the command says the
+	// stream is still starting, and the failure, when it comes, is notified.
+	t.Run("a start failing after the wait is notified", func(t *testing.T) {
+		t.Parallel()
+		if testing.Short() {
+			t.Skip("waits out the 10 s start timeout")
+		}
+		got, args := runPiCommand(t, fakeEntire(`sleep 11; echo "background stream did not start: connection reset by peer" >&2; exit 1`, ""),
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
+			piCmdStep{Kind: "sleep", Args: "3000"},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
+		)
+		wantCalls(t, args, attachSess1)
+		if len(got[0].Notes) != 2 || !strings.Contains(got[0].Notes[0].Msg, "Still starting the stream") ||
+			!strings.Contains(got[0].Notes[1].Msg, "connection reset by peer") || got[0].Notes[1].Level != levelError {
+			t.Fatalf("start notes = %+v, want still starting, then the failure", got[0].Notes)
+		}
+		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Starting stream for session pi-sess-1") {
+			t.Fatalf("status while starting = %+v", got[1].Notes)
+		}
+		if len(got[3].Notes) != 1 || !strings.Contains(got[3].Notes[0].Msg, "Not streaming") {
+			t.Fatalf("status after the failure = %+v", got[3].Notes)
 		}
 	})
 }

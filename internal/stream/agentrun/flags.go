@@ -34,10 +34,10 @@ func defaults(flags *flag.FlagSet) string {
 // Options are the flags of the commands that stream (the agent commands).
 type Options struct {
 	Context string
-	// EndOn, set by `entire stream attach --end-on-stdin-eof` (not a flag of
-	// Define), is the plugin host's pipe: its EOF (the host's session ended,
-	// or the host died) closes the attached session (Attach).
-	EndOn io.Reader
+	// HostPID, set by `entire stream attach --host-pid` (not a flag of
+	// Define), is the process an agent plugin runs in: its exit (quit,
+	// crashed or killed) closes the attached session (Attach).
+	HostPID int
 }
 
 func (o *Options) Define(flags *flag.FlagSet) {

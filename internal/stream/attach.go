@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
@@ -20,7 +21,7 @@ import (
 
 const (
 	attachCmd   = "attach"
-	attachUsage = "entire stream attach [--detach | --end-on-stdin-eof] [--context NAME] [<agent>:<session-id>]"
+	attachUsage = "entire stream attach [--detach] [--host-pid PID] [--context NAME] [<agent>:<session-id>]"
 )
 
 // attachAbout describes `entire stream attach` in its -h.
@@ -41,14 +42,14 @@ With --detach, starts streaming in the background, prints the live link
 and stop command, and returns immediately (useful from inside an agent
 session). Otherwise runs in the foreground. Because attach does not own the
 agent process, it does not close the session's stream when the agent exits:
-press Ctrl-C to close it (the agent keeps running). A second Ctrl-C, a
-SIGTERM or the printed stop command stops at once and leaves the stream
-open; attaching again resumes from the last acked event.
+press Ctrl-C to close it (the agent keeps running), or run 'entire stream
+stop --close <agent>:<session-id>'. A second Ctrl-C, a SIGTERM, or 'entire
+stream stop' stops at once and leaves the stream open; attaching again
+resumes from the last acked event.
 
-With --end-on-stdin-eof (for agent plugins that start attach), the end of
-standard input closes the session's stream as Ctrl-C does: the plugin
-closes it when the agent's session ends, and the system does when the
-agent dies, so attach never outlives it. Not with --detach.
+With --host-pid (for agent plugins, with --detach), attach closes the
+session's stream when that process exits, quit, crashed or killed: the
+plugin's host, so attach never outlives it.
 
 Examples:
   entire stream attach claude:<session-id>
@@ -90,25 +91,19 @@ func attachFromEnv() (agent, id string, err error) {
 
 // runAttach is `entire stream attach`: follows an existing session in this
 // checkout without launching or controlling its agent.
-func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
+func runAttach(ctx context.Context, args []string, out, errout io.Writer) error {
 	var o agentrun.Options
-	var detach, endOnEOF bool
+	var detach bool
 	flags := agentrun.NewFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.Define(flags)
 	flags.BoolVar(&detach, "detach", false, "run in the background, print the live link, and return")
-	flags.BoolVar(&endOnEOF, "end-on-stdin-eof", false, "close the session's stream when standard input ends (for agent plugins)")
+	flags.IntVar(&o.HostPID, "host-pid", 0, "close the session's stream when process `PID` exits (for agent plugins)")
 	pos, err := parseInterleaved(flags, args)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("parse stream attach flags: %w", err)
-	}
-	if detach && endOnEOF {
-		return errors.New("--end-on-stdin-eof is for a plugin holding attach's stdin; --detach leaves none: use one")
-	}
-	if endOnEOF {
-		o.EndOn = in
 	}
 	var agentName, id string
 	switch len(pos) {
@@ -125,15 +120,13 @@ func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.
 	default:
 		return fmt.Errorf("attach takes at most one <agent>:<session-id> reference, got %d", len(pos))
 	}
-	if endOnEOF {
-		if handled, err := agentrun.EndOnEOFFront(in, out, errout); handled {
-			return err
-		}
-	}
 	if detach && !agentrun.IsDetached() {
 		childArgs := []string{attachCmd}
 		if o.Context != "" {
 			childArgs = append(childArgs, "--context", o.Context)
+		}
+		if o.HostPID != 0 {
+			childArgs = append(childArgs, "--host-pid", strconv.Itoa(o.HostPID))
 		}
 		childArgs = append(childArgs, agentName+":"+id)
 		return agentrun.DetachAttach(ctx, agentrun.DetachAttachConfig{Args: childArgs, Out: out})
@@ -155,7 +148,6 @@ func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.
 	default:
 		runErr = fmt.Errorf("unknown agent %q", agentName)
 	}
-	agentrun.EndWorkerDone(runErr)
 	if runErr != nil && agentrun.IsDetached() && out != nil {
 		fmt.Fprintf(out, "error %s\n", strings.ReplaceAll(runErr.Error(), "\n", " "))
 	}

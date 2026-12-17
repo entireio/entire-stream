@@ -1562,8 +1562,8 @@ and cloud sessions, and long-running sessions).
   session's stream lock via `agentrun.StartStreaming` (refusing
   already-streamed sessions with `*agentrun.SessionStreamedError`), prints
   the live link to stdout, and follows the transcript in the foreground
-  (`agentrun.Attach`, its `end` closed only by a Ctrl-C, or by stdin's end
-  with `--end-on-stdin-eof`) through the same pipeline and built-in
+  (`agentrun.Attach`, its `end` closed only by a Ctrl-C, or once the
+  `--host-pid` process is gone) through the same pipeline and built-in
   redaction rules as a launched run.
 - The first `Ctrl-C` (`SIGINT`) closes the session's stream as after a
   launched agent quits (`agentrun.windDown`, shared with `Launch`): the
@@ -1575,43 +1575,35 @@ and cloud sessions, and long-running sessions).
   the stream (what the plugins' `/entire stream off` sends); attaching
   again resumes from the last acked event with no lost or duplicated
   events.
-- `--end-on-stdin-eof` (the agent plugins'; refused with `--detach`, which
-  leaves no stdin to hold) reads stdin to its end (`Options.EndOn`), which
-  winds the session's stream up as that first Ctrl-C does (`windDown`'s
-  `ended`); a signal after it behaves as after the first Ctrl-C. The
-  plugin holding the pipe closes it when the session ends, and the system
-  does when the plugin's host exits or dies, crash or `SIGKILL` included,
-  so attach never outlives its agent with the stream left open. In that
-  mode `SIGPIPE` is ignored, so a write to the dead host's stdout fails
-  rather than end attach before `session.close`.
-- On Unix, in that mode attach is a front (`agentrun.EndOnEOFFront`) for a
-  worker, the same command, with stdin, stdout and stderr passed through.
-  A host may end its child's process tree as it exits: Claude Code closes
-  a held child's stdin, SIGTERMs every process descended from it (in a
-  session of its own or not) about 20 ms later and SIGKILLs them about
-  0.6 s after that, sooner than the settle and the close. So the front
-  starts a launcher, which starts the worker in a session of its own and
-  exits at once: the worker, left to init, is no longer the host's, and
-  closes the session at stdin's end. The front passes a Ctrl-C on, and a
-  SIGTERM or SIGHUP unless stdin ends within 250 ms (the host going, not
-  `/entire stream off`; one that comes before the worker has said its pid
-  is held until it has), and exits with the worker's code, which the worker
-  reports with its pid on a pipe (fd 4). The worker reads the front's death
-  on another (fd 3): with stdin still open (a plugin's kill after its
-  wait) it stops at once, the stream left open; after stdin's end the
-  close goes on. A close still running 15 s after stdin's end stops at
-  once, left open, so the worker never lingers. A host that quits within
-  the launcher's few milliseconds still ends the worker. Elsewhere
-  (Windows), attach runs as it is.
+- `--host-pid PID` (the agent plugins', with `--detach`, passed on to the
+  detached worker) names the plugin's host process: once it is gone (it
+  quit, crashed or was killed; looked for every 0.5 s,
+  `agentrun.watchHost`), attach winds the session's stream up as that
+  first Ctrl-C does (`windDown`'s `ended`). A close still running 15 s
+  later stops at once, left open (`endBound`). A PID naming no running
+  process is refused before anything streams. The detached worker is no
+  descendant of the host (its starter has exited), so a host that ends its
+  children's process tree as it exits (Claude Code does, about 0.6 s after
+  its last hook) doesn't stop the close.
+- `entire stream stop [--close] <agent>:<id>` (`agentrun.StopAttach`)
+  stops the attach streaming a session in this checkout: the holder of the
+  session's lock now (`livestream.HeldBy`, which tries the lock without
+  waiting, so a record a crashed run left names no one), and only if it is
+  an attach (`agentrun.AttachHolder`): a launched run owns its agent, which
+  a signal would stop too. Without `--close` it sends SIGTERM (the stream
+  stays open); with it SIGINT, a first Ctrl-C (the stream is closed; not on
+  Windows, which has no Ctrl-C to send another process: there it refuses,
+  and the host-pid close still works). It waits for the lock to be let go
+  (10 s, or 20 s for a close).
 
 #### Optional Claude Code plugin (`plugins/claude-code`)
 
 An optional Claude Code plugin module registers `/entire` with `/entire stream`, `/entire stream off`, and `/entire stream status`, plus a passive, watch-only `stream` tool (`mcp__entire-stream__stream`, actions `start`, `stop`, `status`) for natural-language requests in chat. It is installed from this repository's marketplace (`.claude-plugin/marketplace.json`) or loaded with `claude --plugin-dir plugins/claude-code`. It writes nothing to Claude's settings and does nothing until invoked:
 
-- `/entire stream` validates the current `$.session.id()` and runs `entire stream attach --end-on-stdin-eof claude:<id>` held open (`$.process.open`, read with `$.process.read`), so Claude Code owns the child process and its stdin. `/entire stream off` and the tool's `stop` send it `SIGTERM` (`$.process.signal`): the stream stops, left open, to resume. The session's end closes its stdin (`$.process.end`) and returns: attach closes the stream and exits by itself (a close past 15 s stops, left open), so the plugin doesn't hold up `/clear` or Claude Code's exit. Claude Code's exit or death closes the stdin too; a module reload ends the child. It waits up to 10 seconds for the `live:` line, then returns and lets the stream keep starting in the background. It runs mid-turn (`immediate`). It says that teammates see the conversation so far: `attach` sends the session from its start (or from the last acked event). It does not show the `live:` line's URL, which is the API's event stream, not a page.
+- `/entire stream` validates the current `$.session.id()` and runs `entire stream attach --detach --host-pid $CLAUDE_PID claude:<id>` (`$.process.run`; `CLAUDE_PID` from `$.process.hookEnv()`), which starts the stream in the background and returns its live link. `/entire stream off` and the tool's `stop` run `entire stream stop claude:<id>` (the stream stops, left open, to resume) and report a failure. The session's end runs `entire stream stop --close claude:<id>` without waiting (Claude Code bounds the hook at 1.5 s); Claude Code's exit, crash or kill closes the stream through `--host-pid`. An off while the start still runs stops what it started once it is live. It waits up to 10 seconds for the `live:` line, then returns and lets the stream keep starting in the background. It runs mid-turn (`immediate`). It says that teammates see the conversation so far: `attach` sends the session from its start (or from the last acked event). It does not show the `live:` line's URL, which is the API's event stream, not a page.
 - `mcp__entire-stream__stream` shares the same per-session lifecycle and status line as `/entire stream`. A fail-closed `tool.check` hook (with `.catch`) returns `decision: "allow"` only for `status` and `decision: "ask"` for `start`, `stop` (so prompt injection cannot silently cut off teammates' live view), and unknown/malformed actions; `tool.run` propagates `isError: true` on start or validation failures and in `.catch`.
-- A failure to start is explained: no transcript on disk yet (send a message first), a stream plugin without `attach` or `--end-on-stdin-eof` (upgrade it), no stream plugin (install it), a session another run already streams, or a binary that cannot be started. The plugin's `entireBinary` option (`userConfig`) sets the path to `entire` for a Claude Code whose `PATH` lacks it.
-- `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) close the session's stream and say so: each ends the session the person opted in for, and the next one streams only after `/entire stream` or a confirmed `stream` tool prompt. A stream whose child exits on its own clears the status line and says so.
+- A failure to start is explained: no transcript on disk yet (send a message first), a stream plugin without `attach` or `--host-pid` (upgrade it), no stream plugin (install it), a session another run already streams, or a binary that cannot be started. The plugin's `entireBinary` option (`userConfig`) sets the path to `entire` for a Claude Code whose `PATH` lacks it.
+- `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) close the session's stream and say so: each ends the session the person opted in for, and the next one streams only after `/entire stream` or a confirmed `stream` tool prompt. A background stream that stops by itself isn't heard of here: `entire stream list` shows its streamer.
 - Streams are kept per session id, so a module instance serving more than one session keeps them apart.
 
 #### Optional OpenCode plugin (`plugins/opencode`)
@@ -1620,16 +1612,15 @@ An optional OpenCode 1.x plugin (`plugins/opencode/entire-stream.ts`, copied to
 `~/.config/opencode/plugins/entire-stream.ts` or
 `.opencode/plugins/entire-stream.ts`) registers `/entire` with
 `/entire stream`, `/entire stream off`, and `/entire stream status` via
-`config` and `command.execute.before`. It spawns
-`entire stream attach --end-on-stdin-eof opencode:<id>` via
-`node:child_process` (`shell: false`) with its stdin a pipe it holds, tracks
-streams per session ID, reports built-in, repository, and user redaction,
-and shows a TUI toast when available. `/entire stream off` stops the full
-process tree (POSIX process group `SIGTERM` with 7 s grace before `SIGKILL`;
-Windows `taskkill /F /T /PID`), leaving the stream open. `session.deleted`,
-`server.instance.disposed`, `dispose()`, OpenCode's exit and host
-`SIGTERM`/`SIGHUP`/`SIGINT` close that stdin instead, as OpenCode's death
-does: attach closes the stream (killed as above if still there after 15 s). Because OpenCode 1.x's
+`config` and `command.execute.before`. It runs
+`entire stream attach --detach --host-pid <OpenCode's pid> opencode:<id>` via
+`node:child_process` (`shell: false`), which starts the stream in the
+background and returns its live link, tracks streams per session ID, reports
+built-in, repository, and user redaction, and shows a TUI toast when
+available. `/entire stream off` runs `entire stream stop opencode:<id>`,
+leaving the stream open; `session.deleted`, `server.instance.disposed` and
+`dispose()` run `entire stream stop --close`; OpenCode's exit, crash or kill
+closes the stream through `--host-pid`. Because OpenCode 1.x's
 `command.execute.before` hook cannot suppress the model turn, each `/entire`
 command also echoes the status message through one model turn.
 
@@ -1643,14 +1634,13 @@ pre-edit overlap check, it registers `/entire` (`stream`, `stream off`,
 (never from a file or tool output). `entire_stream` requires interactive
 confirmation via `ctx.ui.select` (with "No" first so Enter/Escape cannot
 confirm) and fails closed when no interactive UI is available. Both surfaces
-spawn `entire stream attach --end-on-stdin-eof pi:<id>` with its stdin a pipe
-the extension holds, show `● streaming` in Pi's status bar, and report
-built-in, repository, and user redaction rules. `/entire stream off` stops the
-full process tree (POSIX process group `SIGTERM` with 7 s grace before
-`SIGKILL`; Windows `taskkill /F /T /PID`), leaving the stream open. Session
-switch (`session_start`), `session_shutdown` and host
-`SIGTERM`/`SIGHUP`/`SIGINT` close that stdin instead, as Pi's exit or death
-does: attach closes the stream (killed as above if still there after 15 s).
+run `entire stream attach --detach --host-pid <Pi's pid> pi:<id>`, which starts
+the stream in the background and returns its live link, show `● streaming` in
+Pi's status bar, and report built-in, repository, and user redaction rules.
+`/entire stream off` runs `entire stream stop pi:<id>`, leaving the stream
+open; a session switch (`session_start`) and `session_shutdown` run `entire
+stream stop --close`; Pi's exit, crash or kill closes the stream through
+`--host-pid`.
 
 ### `entire stream list`
 

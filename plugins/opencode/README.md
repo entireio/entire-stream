@@ -26,12 +26,16 @@ Inside an OpenCode session (after at least one message has been saved):
 
 Note: OpenCode 1.x's `command.execute.before` hook cannot end a slash command without running a model turn, so each `/entire` command shows a TUI toast and echoes the status message through one model turn (which also appears in the session transcript).
 
-Streams are tracked per session ID. Each runs `entire stream attach --end-on-stdin-eof opencode:<id>` with its stdin held by the plugin:
+Streams are tracked per session ID, and every command is a one-shot `entire` run (no long-lived child process is held by the plugin):
 
-- `/entire stream off` stops the stream and leaves it open, to pick up again: on POSIX the detached process group receives `SIGTERM` with a 7 s grace window before `SIGKILL`; on Windows the process tree is terminated via `taskkill /F /T /PID`.
-- `session.deleted`, `server.instance.disposed`, `dispose()`, OpenCode exiting, and OpenCode dying (a termination signal, a crash, `SIGKILL`) close attach's stdin: attach closes the session's stream and exits. One still running 15 s after that is killed as above.
+- `/entire stream` runs `entire stream attach --detach --host-pid <OpenCode's pid> opencode:<id>`, which starts a background worker, prints the live link and exits. If it takes longer than 10 s, the command answers that the stream is still starting and a toast reports the outcome later.
+- `/entire stream off` runs `entire stream stop opencode:<id>`: the stream stops and stays open, to pick up again.
+- `session.deleted`, `server.instance.disposed` and `dispose()` run `entire stream stop --close opencode:<id>`: the session's stream is closed.
+- OpenCode quitting, crashing or being killed closes the stream by itself: the background worker watches OpenCode's process (`--host-pid`).
 
-This needs an `entire-stream` newer than v0.3.0 (for `--end-on-stdin-eof`); with an older one, `/entire stream` says to run `entire plugin upgrade stream`.
+An off or a disposal while a start is still pending cancels it (and stops the stream if it started anyway).
+
+This needs an `entire-stream` newer than v0.3.0 (for `attach --detach --host-pid` and `stream stop`); with an older one, `/entire stream` says to run `entire plugin upgrade stream`.
 
 ## Tests
 

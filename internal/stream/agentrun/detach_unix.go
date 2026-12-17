@@ -21,12 +21,6 @@ func ignoreDetachedSignals() {
 	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 }
 
-// ignoreBrokenPipe keeps a write to a closed stdout or stderr (a plugin
-// host that died) from ending this process: the write fails instead.
-func ignoreBrokenPipe() {
-	signal.Ignore(syscall.SIGPIPE)
-}
-
 func stopHint(pid int) string {
 	return fmt.Sprintf("kill %d", pid)
 }
