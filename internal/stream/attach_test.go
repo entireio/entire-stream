@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -181,6 +182,49 @@ func TestAttachSaysStreamingOnlyOnceTheServerAcks(t *testing.T) {
 	streamtest.WaitFor(t, "the next turn delivered", func() bool { return len(e.in.Events(id)) > before })
 	if got := strings.Count(out.String(), agentrun.StreamingLine+"\n"); got != 1 {
 		t.Fatalf("stdout = %q: streaming said %d times, want once", out.String(), got)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("attach: %v (stderr=%q)", err, errOut.String())
+	}
+}
+
+// OpenCode's attach says streaming only once the server acked the
+// conversation, not session.open alone: its log is filled before its stream
+// starts. The fake's export is slow, so a stream started on an empty log
+// would have session.open acked long before the conversation is exported.
+func TestAttachOpenCodeSaysStreamingOnceTheConversationIsAcked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake opencode is a shell script")
+	}
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	id := streamtest.OpenCode1ID
+	fc := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, "")
+	streamtest.LiveEnv(t, e.repo, fc.Bin, e.api, e.home)
+	fc.List(t, id+"@"+e.repo+"@1000")
+	fc.ExportAs(t, id, "v1_1.json")
+	fc.TouchDB(t)
+	fc.SlowExports(t, "0.8")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var out, errOut streamtest.SyncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, []string{attachCmd, "opencode:" + id}, strings.NewReader(""), &out, &errOut)
+	}()
+	streamtest.WaitFor(t, "streaming line", func() bool {
+		select {
+		case err := <-done:
+			t.Fatalf("attach exited early: %v (stdout=%q, stderr=%q)", err, out.String(), errOut.String())
+		default:
+		}
+		return strings.Contains(out.String(), agentrun.StreamingLine+"\n")
+	})
+	// What the server had acked when attach said streaming: more than
+	// session.open.
+	if stored := e.in.Stored(id); len(stored) < 2 {
+		t.Fatalf("stored kinds = %v when attach said streaming, want the conversation too", stored)
 	}
 	cancel()
 	if err := <-done; err != nil {

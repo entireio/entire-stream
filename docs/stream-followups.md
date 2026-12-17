@@ -1128,16 +1128,6 @@ Missing features, gaps for less common options, and robustness.
     leave it unstarted, said once, unless its file grew since), with
     `livestream` telling a closed saved stream (`ReadSaved` has it).
 
-- **174. OpenCode can say streaming before its first export is sent.**
-    _(OpenCode)_ What: start OpenCode's root stream after its first export
-    has filled the log, or have the delivered `Flush` wait for it. Why:
-    `opencode` `follower.open` creates an empty log and starts the stream,
-    and only then `exportTracked` exports into it, so on a first attach the
-    first `Flush` can resolve on `session.open` alone; the plugins show
-    `streaming`, and `attach --detach` says "streaming in the background",
-    about one export early. Where: `internal/opencode`
-    (`follow.go`: `start`, `open`, `exportTracked`).
-
 ## Low
 
 Edge cases, checks and tidying.

@@ -83,7 +83,7 @@ func NewFakeOpenCode(t *testing.T, version, body string) FakeOpenCode {
 V='`+version+`'
 FIX='`+filepath.Dir(OpenCodeFixture(t, "v1_1.json"))+`'
 DB="$XDG_DATA_HOME/opencode"
-out() { if [ -p /dev/stdout ]; then head -c 65536 "$1"; else cat "$1"; fi; }
+out() { if [ -f "$F/slow" ]; then sleep "$(cat "$F/slow")"; fi; if [ -p /dev/stdout ]; then head -c 65536 "$1"; else cat "$1"; fi; }
 if [ "$*" != --version ]; then
 	if git check-ignore -q .entire/tmp/opencode/probe 2>/dev/null; then echo ignored; else echo "not ignored"; fi >> '`+o.ignored+`'
 fi
@@ -170,6 +170,15 @@ func (o FakeOpenCode) ExportAs(t *testing.T, id, fixture string) {
 func (o FakeOpenCode) ExportData(t *testing.T, id string, data []byte) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(o.folder, "export-"+id+".json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// SlowExports makes each list and export take seconds longer (a
+// fraction, as sleep takes it), as a large session's export does.
+func (o FakeOpenCode) SlowExports(t *testing.T, seconds string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(o.folder, "slow"), []byte(seconds), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

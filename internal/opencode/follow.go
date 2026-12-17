@@ -155,7 +155,7 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 		return err
 	}
 	defer func() { _ = w.Close() }()
-	f := &follower{ctx: ctx, cfg: cfg, clock: clk, starter: sessions, s: s, reported: map[string]bool{}, db: db, busy: busy, child: map[string]*tracked{}, skipped: map[string]bool{}, unstarted: map[string]string{}}
+	f := &follower{claimed: cfg.Claimed && s.ID != "", ctx: ctx, cfg: cfg, clock: clk, starter: sessions, s: s, reported: map[string]bool{}, db: db, busy: busy, child: map[string]*tracked{}, skipped: map[string]bool{}, unstarted: map[string]string{}}
 	defer f.stop()
 	f.look(true)
 	if f.root == nil && !f.refused {
@@ -232,6 +232,11 @@ type follower struct {
 	last  time.Time // when the last opencode run ended
 
 	root *tracked // the session, once its stream started
+	// first: the root's export that start ran before its stream
+	// (prefill), for the look that started it to take; nil once taken.
+	first *firstExport
+	// claimed: Config.Claimed, for a session given by ID (not discovered).
+	claimed bool
 
 	children []*tracked          // the root's subagents followed, in the order found
 	child    map[string]*tracked // children by OpenCode session ID
@@ -274,6 +279,9 @@ type tracked struct {
 	// an export that changed something).
 	activeUntil time.Time
 	failed      bool // its last export failed
+	// prefilled: messages written to its log before its stream started
+	// (prefill), counted as its first export's changes.
+	prefilled int
 
 	// A subagent's activity (see due):
 	calling    bool      // a call of its launcher's naming it is pending or running
@@ -419,7 +427,12 @@ func (f *follower) look(force bool) {
 	if f.root == nil && !f.start() {
 		return
 	}
-	if force || changed || f.root.again {
+	switch {
+	case f.first != nil:
+		e := f.first
+		f.first = nil
+		f.takeExport(f.root, e.data, e.err, e.before)
+	case force || changed || f.root.again:
 		f.exportTracked(f.root)
 	}
 	// Each child once a look; children found meanwhile join as the list is
@@ -459,12 +472,60 @@ func (f *follower) exportFinished(deadline time.Time) {
 
 // exportTracked exports t and takes the export (take).
 func (f *follower) exportTracked(t *tracked) {
+	before := f.fingerprint()
+	data, err := export(f.ctx, f.cfg, t.id())
+	f.takeExport(t, data, err, before)
+}
+
+// takeExport takes an export of t run this look (exportTracked, or
+// start's prefill); before is the database's fingerprint before it ran.
+func (f *follower) takeExport(t *tracked, data []byte, err error, before string) {
 	confirming := t.confirming || f.confirmAll
 	t.again, t.confirming = false, false
 	t.looked = f.looks
-	before := f.fingerprint()
-	data, err := export(f.ctx, f.cfg, t.id())
 	f.take(t, data, err, confirming, before)
+}
+
+// firstExport is the root's export that start ran before opening its
+// stream (prefill).
+type firstExport struct {
+	data   []byte
+	err    error
+	before string // the database's fingerprint before it ran
+}
+
+// prefill, for a session the caller claimed (Config.Claimed), exports the
+// root p and writes it to p's log before its stream starts, so the stream
+// starts with the conversation so far. It returns the export for the look
+// to take (reports, subagents, the wake), and how many messages it wrote,
+// which that take counts as its changes. Nothing is written for an export
+// that failed or a log it can't write: take reports or writes them.
+func (f *follower) prefill(p place) (*firstExport, int) {
+	if !f.claimed {
+		return nil, 0
+	}
+	e := &firstExport{before: f.fingerprint()}
+	e.data, e.err = export(f.ctx, f.cfg, p.id)
+	if e.err != nil {
+		return e, 0
+	}
+	lines, err := transcript.OpenCodeSnapshotLines(e.data)
+	if err != nil {
+		return e, 0
+	}
+	if err := createLog(f.cfg.Repo, p); err != nil {
+		return e, 0
+	}
+	l, err := openLog(f.cfg.Repo, p)
+	if err != nil {
+		return e, 0
+	}
+	defer l.close()
+	changed, drops, err := l.updateLines(lines)
+	if err != nil {
+		return e, 0
+	}
+	return e, changed + drops
 }
 
 // take appends what changed in export data (err: it failed) to t's log and
@@ -483,6 +544,8 @@ func (f *follower) take(t *tracked, data []byte, err error, confirming bool, bef
 			err = fmt.Errorf("read the export: %w", perr)
 		} else {
 			changed, drops, err = t.log.updateLines(lines)
+			changed += t.prefilled
+			t.prefilled = 0
 		}
 		switch {
 		case changed+drops > 0:
@@ -557,11 +620,13 @@ func (f *follower) discover() bool {
 // so. A failure is reported and tried again on the next change.
 func (f *follower) start() bool {
 	t := &tracked{at: place{id: f.s.ID}, stream: f.s.ID}
+	first, prefilled := f.prefill(t.at)
 	if err := f.open(t); err != nil {
 		f.refuse(" " + t.id() + err.Error())
 		return false
 	}
-	f.root = t
+	t.prefilled = prefilled
+	f.root, f.first = t, first
 	f.cfg.Report("Streaming OpenCode session " + t.id())
 	f.cfg.Report("Its messages, redacted, are logged to " + logPath(f.cfg, t.id()))
 	f.seed()

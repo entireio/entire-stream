@@ -1582,8 +1582,12 @@ and cloud sessions, and long-running sessions).
   again). The live line means the link is ready; the streaming line means
   the session is delivered. Content acked by an earlier run counts: a
   resumed session with nothing new says streaming without a request.
-  OpenCode's stream starts on an empty log that its first export then
-  fills, so it can say streaming before that export is sent (follow-up 174).
+  OpenCode's attach (`opencode.Config.Claimed`: the session is claimed
+  before it is followed) exports the session into its log before starting
+  its stream, so that first `Flush` waits for the conversation and not
+  `session.open` alone; that export is the first look's, not a second one.
+  A launched OpenCode session, claimed only once its stream opens, starts
+  its stream first, as before (a launch prints no streaming line).
   The starting line tells the plugins this build prints the streaming
   line: without it (an older `entire-stream`) they take the live line as
   streaming. Nothing is printed after the run's summary. A detached worker

@@ -708,7 +708,10 @@ file and the migration undone for good; the answer must be one absolute
 path without control characters (it is printed); else `$OPENCODE_DB`,
 relative to `DataDir`; else `DataDir`'s `opencode.db`, each fallback
 reported, with why and the file watched; `:memory:` is refused),
-`Report` and `FinalFlush`. OpenCode names the file by `OPENCODE_DB` and by
+`Report`, `FinalFlush` and `Claimed` (the caller, attach, holds the
+session's stream state lock: its log is written from the first export
+before its stream starts, so the stream starts with the conversation, not
+an empty log). OpenCode names the file by `OPENCODE_DB` and by
 the release channel built into the binary (`opencode-<channel>.db` outside
 the release channels), so only `opencode` can say which it is; the command
 warns, before `opencode` starts, when the file isn't there. Refusals wrap `ErrInvalidID`,

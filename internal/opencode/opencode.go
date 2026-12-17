@@ -59,6 +59,13 @@ type Config struct {
 	// FinalFlush bounds, once Follow's end is closed, sending what the ended
 	// session still has, session.close included. Zero means 5 s.
 	FinalFlush time.Duration
+	// Claimed says the caller holds the stream state lock of the session
+	// Follow is given by ID (agentrun.StartStreaming's Claim): no other run
+	// writes its log, so Follow exports it into the log before starting its
+	// stream, which then starts with the conversation so far, not an empty
+	// log (a first Flush then waits for it: attach's "streaming"). Without
+	// it, or for a session Follow discovers, the stream starts first.
+	Claimed bool
 }
 
 // Session is an OpenCode session found by Locate or Latest, or expected by
