@@ -173,3 +173,40 @@ func TestAttachDetachSaysStillSendingUntilTheServerAcks(t *testing.T) {
 		t.Fatalf("worker status = %v (exit %d), want clean exit 0", ws, ws.ExitStatus())
 	}
 }
+
+// TestAttachDetachReportsARefusal: a session the server refuses for good
+// (403) before any ack stops the worker, which writes why; --detach returns
+// that reason as an error at once, not "still sending" at its ack timeout.
+func TestAttachDetachReportsARefusal(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "abababab-abab-4bab-8bab-abababababab"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	e.in.FailNext(1_000_000, 403)
+
+	var out bytes.Buffer
+	start := time.Now()
+	err := agentrun.DetachAttach(t.Context(), agentrun.DetachAttachConfig{
+		Bin:        os.Args[0],
+		Args:       []string{"-test.run=^TestAttachDetachHelper$", "--", attachCmd, "claude:" + id},
+		Out:        &out,
+		AckTimeout: 10 * time.Second,
+	})
+	if m := regexp.MustCompile(`pid ([0-9]+)`).FindStringSubmatch(out.String()); m != nil {
+		if pid, perr := strconv.Atoi(m[1]); perr == nil {
+			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGTERM) }) //nolint:errcheck // a worker left by a failure
+		}
+	}
+	if err == nil || !strings.Contains(err.Error(), "stopped before Entire had the session") || !strings.Contains(err.Error(), "403") {
+		t.Fatalf("DetachAttach = %v (stdout %q), want the refusal (403)", err, out.String())
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("returned after %v: waited for the ack timeout", took)
+	}
+	if strings.Contains(out.String(), "still sending") {
+		t.Fatalf("stdout = %q: still sending for a refused session", out.String())
+	}
+	if logs := streamtest.StatusLogs(t, e.repo); !strings.Contains(logs, "not streaming session "+id+": server refused the events: 403") {
+		t.Fatalf("the worker's log doesn't say why it stopped:\n%s", logs)
+	}
+}
