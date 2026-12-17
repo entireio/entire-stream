@@ -1587,7 +1587,7 @@ checks commands against the current host, turn and permission requests.
   prompt refusal at 30 s with a local deadline for the plugin,
   watch-only operation until a supported permission mode arrives,
   and a fail-closed per-agent slash-command allowlist (Claude: `/compact`,
-  `/cost`, `/model`; never `/exit`). A page `End` or plugin `session.end`
+  `/cost`, `/usage`, `/model`; never `/exit`). A page `End` or plugin `session.end`
   gives the follower time to read final lines and send `session.close`.
   End stays available in watch-only mode. The host reports its own phase
   as ended on exit to free the host slot independently of `session.close`.
@@ -1617,12 +1617,37 @@ checks commands against the current host, turn and permission requests.
 
 #### Optional Claude Code plugin (`plugins/claude-code`)
 
-An optional Claude Code plugin module registers `/entire` with `/entire stream`, `/entire stream off`, and `/entire stream status`, plus a passive, watch-only `stream` tool (`mcp__entire-stream__stream`, actions `start`, `stop`, `status`) for natural-language requests in chat. It is installed from this repository's marketplace (`.claude-plugin/marketplace.json`) or loaded with `claude --plugin-dir plugins/claude-code`. It writes nothing to Claude's settings and does nothing until invoked:
+An optional Claude Code plugin module registers `/entire` with `/entire stream`, `/entire console`, `/entire off`, and `/entire status`. It is installed from this repository's marketplace (`.claude-plugin/marketplace.json`) or loaded with `claude --plugin-dir plugins/claude-code`. It writes nothing to Claude's settings and does nothing until invoked. The page can read the active model with `/model`. Only the terminal can change it.
 
 - `/entire stream` validates the current `$.session.id()` and spawns `entire stream attach claude:<id>` via `$.process.spawn`, so Claude Code owns and cleans up the child process on `/entire stream off`, session end, reload, or exit. It waits up to 10 seconds for the `live:` line, then returns and lets the stream keep starting in the background. It runs mid-turn (`immediate`). It says that teammates see the conversation so far: `attach` sends the session from its start (or from the last acked event). It does not show the `live:` line's URL, which is the API's event stream, not a page.
-- `mcp__entire-stream__stream` shares the same per-session lifecycle and status line as `/entire stream`. A fail-closed `tool.check` hook (with `.catch`) returns `decision: "allow"` only for `status` and `decision: "ask"` for `start`, `stop` (so prompt injection cannot silently cut off teammates' live view), and unknown/malformed actions; `tool.run` propagates `isError: true` on start or validation failures and in `.catch`.
+- `/entire console` opens `entire stream attach --console claude:<id>` with
+  `$.process.open`. The plugin rejects a second start while opening and
+  closes the child if the user stopped it during startup. To upgrade from
+  watch-only, it first releases that session lock. If startup fails before
+  ready, it restores the watch unless the user cancelled it.
+  A `console.unavailable` notice leaves the child streaming without controls.
+  The terminal shows watch-only status and handles all permission prompts.
+  A busy session holds a web prompt until idle or its bridge deadline.
+  Off and End cancel this wait before handing the prompt to Claude.
+- The plugin uses stdin/stdout NDJSON. It closes the bridge on a line over
+  1,048,576 UTF-16 code units and discards late commands after shutdown.
+  The plugin forwards human decisions requested by `classic.PermissionRequest`.
+  Claude handles unsupported modes, failed writes, timeouts (30 seconds),
+  turn completion and disconnects locally.
+- At most 32 page prompts can await matching turns. A successful submission
+  and its matching turn share one `prompt.sent` acknowledgement. The plugin
+  reports `prompt.read` only when Claude stamps a main user row with this
+  plugin's origin and the next main turn matches the submitted text or the
+  exact attributed row Claude appended for that submission.
+- A Stop expires after 30 seconds and must name the current turn to abort it.
+  Independently, the plugin tracks an accepted prompt for up to five minutes
+  so a later turn can still report it read. Losing this association releases
+  the queue slot without claiming cancellation or extending Stop.
+- Permission request IDs include the bridge host ID. Without it, or with 256 decisions pending, Claude handles the request locally. The plugin marks shortened JSON previews so the page can warn before approval.
 - A failure to start is explained: no transcript on disk yet (send a message first), a stream plugin without `attach` (upgrade it), no stream plugin (install it), a session another run already streams, or a binary that cannot be started. The plugin's `entireBinary` option (`userConfig`) sets the path to `entire` for a Claude Code whose `PATH` lacks it.
-- `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) stop streaming and say so: each ends the session the person opted in for, and the next one streams only after `/entire stream` or a confirmed `stream` tool prompt. A stream whose child exits on its own clears the status line and says so.
+- `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) stop streaming and console mode and say so: each ends the session the person opted in for, and the next one starts only after `/entire stream` or `/entire console`. A child that exits on its own clears the status line, releases any pending permission prompts, and says so.
+
+- `mcp__entire-stream__stream` shares the same per-session lifecycle and status line as `/entire stream`. A fail-closed `tool.check` hook (with `.catch`) returns `decision: "allow"` only for `status` and `decision: "ask"` for `start`, `stop` (so prompt injection cannot silently cut off teammates' live view), and unknown/malformed actions; `tool.run` propagates `isError: true` on start or validation failures and in `.catch`.
 - Streams are kept per session id, so a module instance serving more than one session keeps them apart.
 
 #### Optional OpenCode plugin (`plugins/opencode`)

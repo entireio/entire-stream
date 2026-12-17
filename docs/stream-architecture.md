@@ -75,7 +75,36 @@ one is placed on purpose.
 
 ### Optional agent plugins: `plugins/claude-code`, `plugins/opencode`
 
-`plugins/claude-code/` is an optional Claude Code plugin module (installed from this repository's marketplace, or loaded with `claude --plugin-dir plugins/claude-code`) that adds `/entire stream`, `/entire stream off`, `/entire stream status` slash commands, plus a watch-only `stream` tool (`mcp__entire-stream__stream`, gated by a fail-closed `tool.check` confirmation prompt on `start`/`stop`). It is a thin trigger over `entire stream attach claude:<id>` via Claude Code's in-process `$.process.spawn` API: it writes nothing to Claude's settings, does nothing until a command runs or the user confirms the tool prompt, and leaves all transcript reading and streaming in the Go layers above.
+Install from the marketplace or load with `claude --plugin-dir plugins/claude-code`.
+The plugin writes nothing to Claude's settings. It starts a child only on request.
+`/entire stream` spawns a watch-only attach. `/entire console` opens
+`entire stream attach --console claude:<id>` with a bidirectional NDJSON pipe.
+Both use one session lock. An upgrade stops watch first and restores it if the
+bridge fails before ready, unless the user cancelled. `/entire status` reports
+the current mode and `/entire off` stops either child.
+
+For `/usage` and `/cost` the plugin reads Claude’s session usage. For
+`/compact` it invokes session compaction. Their `prompt.read` events carry
+an optional `command_result` with numeric measurements and an outcome
+code for the owner’s page. The plugin excludes raw errors and summary text.
+For `/model`, the plugin reads the session model and reports only a validated
+identifier. It refuses model arguments, even from older pages. The native
+command can persist a new default, so only the terminal can switch models.
+
+The Claude command package owns the allowlist and filters optional results.
+The bridge drops malformed results without losing the prompt receipt.
+Detach, End and pipe exit all cancel pending timers and permission waiters.
+
+The plugin uses the engine-stamped origin on a single-block main user row to distinguish
+page prompts from identical local input. A matching turn shares the submission
+acknowledgement, sent before the read event. Without this evidence the bridge
+expires a queued Stop. The plugin checks the active turn ID before aborting.
+Only human permission requests in supported modes go to the page. A failed
+write, disconnect, mode revocation, turn end or 30 s deadline returns the
+decision to Claude. The Go bridge checks the mode and request ID before
+forwarding a decision. Transcript reading and API delivery stay in Go.
+
+The watch-only `stream` tool asks for confirmation on start and stop. It cannot stop a console session.
 
 `plugins/opencode/` is the matching optional OpenCode 1.x plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`): it registers `/entire` (`stream`, `stream off`, `stream status`) via `config` and `command.execute.before`, spawns `entire stream attach opencode:<id>` via `node:child_process`, tracks streams per session ID, and stops the full process tree on `/entire stream off`, `session.deleted`, `server.instance.disposed`, or `dispose()`.
 

@@ -85,11 +85,11 @@ func attachFromEnv() (agent, id string, err error) {
 	}
 }
 
-func consoleAllowedSlash(agentName string) []string {
+func configureConsoleCommands(agentName string, cfg *console.StdioConfig) {
 	if agentName == claude.Name {
-		return claude.ConsoleCommands()
+		cfg.AllowedSlashCommands = claude.ConsoleCommands()
+		cfg.FilterCommandResult = claude.ConsoleResult
 	}
-	return nil
 }
 
 // runAttach is `entire stream attach`: follows an existing session in this
@@ -140,16 +140,17 @@ func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.
 	}
 	if consoleMode {
 		o.OnAttachStart = func(ctx context.Context, s *agentrun.Streaming, sessionID, displayAgent, _ string, report func(string), finish func()) error {
-			return console.RunStdio(ctx, console.StdioConfig{
-				Finish:               finish,
-				Client:               s.Client,
-				SessionID:            sessionID,
-				AgentName:            displayAgent,
-				AgentVersion:         agentVersion,
-				ViewerURL:            s.Link(sessionID),
-				AllowedSlashCommands: consoleAllowedSlash(agentName),
-				Report:               report,
-			}, in, out)
+			cfg := console.StdioConfig{
+				Finish:       finish,
+				Client:       s.Client,
+				SessionID:    sessionID,
+				AgentName:    displayAgent,
+				AgentVersion: agentVersion,
+				ViewerURL:    s.Link(sessionID),
+				Report:       report,
+			}
+			configureConsoleCommands(agentName, &cfg)
+			return console.RunStdio(ctx, cfg, in, out)
 		}
 	}
 	var runErr error

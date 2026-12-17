@@ -24,6 +24,7 @@ var validRequestID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,256}$`)
 const maxCommandAgeMS int64 = 30_000
 
 const (
+	statusFailed       = "failed"
 	expiredTurnEnd     = "turn_end"
 	permissionAsk      = "permission.ask"
 	permissionResolved = "permission.resolved"
@@ -43,6 +44,7 @@ type StdioConfig struct {
 	ViewerURL            string
 	Finish               func() // Flush and close the transcript on explicit End only.
 	PermissionMode       string
+	FilterCommandResult  func(json.RawMessage) json.RawMessage
 	AllowedSlashCommands []string // fail-closed allowlist of leading "/" commands (e.g. "/compact")
 	Report               func(string)
 }
@@ -61,20 +63,30 @@ func isAllowedPageText(text string, allowed map[string]bool) bool {
 }
 
 type stdioInMsg struct {
-	SummaryTruncated bool   `json:"summary_truncated,omitempty"`
-	Kind             string `json:"kind"`
-	TurnID           string `json:"turn_id,omitempty"`
-	PermissionMode   string `json:"permission_mode,omitempty"`
-	Reason           string `json:"reason,omitempty"`
-	RequestID        string `json:"request_id,omitempty"`
-	Tool             string `json:"tool,omitempty"`
-	Summary          string `json:"summary,omitempty"`
-	State            string `json:"state,omitempty"`
-	Decision         string `json:"decision,omitempty"`
-	AnsweredVia      string `json:"answered_via,omitempty"`
-	Expired          string `json:"expired,omitempty"`
-	Seq              int64  `json:"seq,omitempty"`
-	Why              string `json:"why,omitempty"`
+	CommandResult    json.RawMessage `json:"command_result,omitempty"`
+	SummaryTruncated bool            `json:"summary_truncated,omitempty"`
+	Kind             string          `json:"kind"`
+	TurnID           string          `json:"turn_id,omitempty"`
+	PermissionMode   string          `json:"permission_mode,omitempty"`
+	Reason           string          `json:"reason,omitempty"`
+	RequestID        string          `json:"request_id,omitempty"`
+	Tool             string          `json:"tool,omitempty"`
+	Summary          string          `json:"summary,omitempty"`
+	State            string          `json:"state,omitempty"`
+	Decision         string          `json:"decision,omitempty"`
+	AnsweredVia      string          `json:"answered_via,omitempty"`
+	Expired          string          `json:"expired,omitempty"`
+	Seq              int64           `json:"seq,omitempty"`
+	Why              string          `json:"why,omitempty"`
+}
+
+// Command output is untrusted. Only a turnless receipt with an explicit
+// agent filter may carry a result. An invalid result never loses the receipt.
+func (b *stdioBridge) commandResult(msg stdioInMsg) json.RawMessage {
+	if msg.TurnID != "" || len(msg.CommandResult) == 0 || b.cfg.FilterCommandResult == nil {
+		return nil
+	}
+	return b.cfg.FilterCommandResult(msg.CommandResult)
 }
 
 type stdioOutMsg struct {
@@ -850,11 +862,11 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 		}
 		reason := msg.Reason
 		switch reason {
-		case "completed", "interrupted", "failed":
+		case "completed", "interrupted", statusFailed:
 		case "":
 			reason = "completed"
 		default:
-			reason = "failed"
+			reason = statusFailed
 		}
 		b.enqueueEvent(b.nextEventKey("e"), "turn.end", struct {
 			TurnID string `json:"turn_id"`
@@ -932,9 +944,10 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 		}
 		b.stateMu.Unlock()
 		b.enqueueEvent(fmt.Sprintf("p%d.read", msg.Seq), livestream.EventPromptRead, struct {
-			Seq    int64  `json:"seq"`
-			TurnID string `json:"turn_id"`
-		}{msg.Seq, msg.TurnID})
+			Seq    int64           `json:"seq"`
+			TurnID string          `json:"turn_id"`
+			Result json.RawMessage `json:"command_result,omitempty"`
+		}{msg.Seq, msg.TurnID, b.commandResult(msg)})
 		if stop {
 			b.writeOut(stdioOutMsg{Kind: stopMessage, TurnID: msg.TurnID})
 		}
