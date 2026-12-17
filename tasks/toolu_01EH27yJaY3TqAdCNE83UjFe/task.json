@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EH27yJaY3TqAdCNE83UjFe",
+  "agent_id": "a6120d10d5ec8f96a",
+  "subagent_type": "general-purpose",
+  "task_description": "Pi extension to detach+stop",
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 98195,
+    "cache_read_tokens": 1056786,
+    "output_tokens": 24073,
+    "api_call_count": 14
+  },
+  "started_at": "2026-12-16T20:10:08.964667-10:00",
+  "completed_at": "2026-12-16T20:15:25.387874-10:00"
+}

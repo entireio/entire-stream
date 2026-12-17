@@ -3,7 +3,7 @@
   "checkpoint_id": "01MA1BBPDJER61QE2C4VRXMY0E",
   "strategy": "manual-commit",
   "branch": "peyton/attach-end-on-eof",
-  "checkpoints_count": 8,
+  "checkpoints_count": 15,
   "files_touched": [
     "AGENTS.md",
     "README.md",
@@ -13,6 +13,7 @@
     "docs/stream-followups.md",
     "internal/agentguide/pi-extension.ts",
     "internal/agentguide/piext_test.go",
+    "internal/livestream/heldby_test.go",
     "internal/livestream/state.go",
     "internal/stream/agentrun/attach.go",
     "internal/stream/agentrun/detach_other.go",
@@ -23,10 +24,17 @@
     "internal/stream/agentrun/endfront_unix.go",
     "internal/stream/agentrun/endfront_unix_test.go",
     "internal/stream/agentrun/flags.go",
+    "internal/stream/agentrun/hostwatch.go",
     "internal/stream/agentrun/launch.go",
+    "internal/stream/agentrun/stopattach.go",
+    "internal/stream/agentrun/stopattach_other.go",
+    "internal/stream/agentrun/stopattach_unix.go",
+    "internal/stream/agentrun/watchhost_unix_test.go",
     "internal/stream/agentrun/winddown_test.go",
     "internal/stream/attach.go",
     "internal/stream/attach_unix_test.go",
+    "internal/stream/stop.go",
+    "internal/stream/stop_unix_test.go",
     "internal/stream/stream.go",
     "internal/stream/stream_test.go",
     "plugins/claude-code/README.md",
@@ -92,24 +100,38 @@
       "compact_transcript": "/7/transcript.jsonl",
       "content_hash": "/7/content_hash.txt",
       "prompt": "/7/prompt.txt"
+    },
+    {
+      "metadata": "/8/metadata.json",
+      "transcript": "/8/full.jsonl",
+      "compact_transcript": "/8/transcript.jsonl",
+      "content_hash": "/8/content_hash.txt",
+      "prompt": "/8/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 64,
-    "cache_creation_tokens": 136888,
-    "cache_read_tokens": 90238,
-    "output_tokens": 744,
-    "api_call_count": 8
+    "input_tokens": 548,
+    "cache_creation_tokens": 1077286,
+    "cache_read_tokens": 84860830,
+    "output_tokens": 245242,
+    "api_call_count": 256,
+    "subagent_tokens": {
+      "input_tokens": 50,
+      "cache_creation_tokens": 178922,
+      "cache_read_tokens": 1729092,
+      "output_tokens": 43667,
+      "api_call_count": 25
+    }
   },
   "redaction": {
-    "replacements": 0,
+    "replacements": 10,
     "layers": {
-      "betterleaks": 0,
+      "betterleaks": 6,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 0,
+      "entropy": 4,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0

@@ -1,0 +1,19 @@
+{
+  "tool_use_id": "toolu_01LXyCUN91GDy9kfozPCrnFM",
+  "agent_id": "a12f0023a590921c5",
+  "subagent_type": "general-purpose",
+  "task_description": "OpenCode plugin to detach+stop",
+  "files": [
+    "plugins/opencode/entire-stream.test.mjs",
+    "plugins/opencode/entire-stream.ts"
+  ],
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 80727,
+    "cache_read_tokens": 672306,
+    "output_tokens": 19594,
+    "api_call_count": 11
+  },
+  "started_at": "2026-12-16T20:10:08.819234-10:00",
+  "completed_at": "2026-12-16T20:12:56.428097-10:00"
+}
