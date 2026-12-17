@@ -1,0 +1,1 @@
+Reply with just the word ready. This is a second test of entire stream attach --detach.
