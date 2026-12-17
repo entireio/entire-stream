@@ -499,7 +499,8 @@ exec sleep 30
 	)
 	t.Run("starting until Entire has the session", func(t *testing.T) {
 		t.Parallel()
-		liveOnly := strings.Replace(liveScript, "echo \"entire stream: streaming\"\n", "", 1)
+		liveOnly := "echo \"entire stream: starting (streaming follows once Entire has the session)\"\n" +
+			strings.Replace(liveScript, "echo \"entire stream: streaming\"\n", "", 1)
 		got, _ := runPiCommand(t, liveOnly,
 			piCmdStep{Kind: kindCmd, Args: streamArg},
 			piCmdStep{Kind: kindCmd, Args: streamStatus},
@@ -509,6 +510,23 @@ exec sleep 30
 		}
 		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Starting stream for session pi-sess-1") {
 			t.Fatalf("status = %+v, want starting", got[1].Notes)
+		}
+		if len(got[0].Notes) != 1 || !strings.HasPrefix(got[0].Notes[0].Msg, "Starting to stream to Entire") {
+			t.Fatalf("start note = %+v, want starting", got[0].Notes)
+		}
+	})
+	t.Run("an older entire-stream's live line (no starting marker) means streaming", func(t *testing.T) {
+		t.Parallel()
+		oldBinary := strings.Replace(liveScript, "echo \"entire stream: streaming\"\n", "", 1)
+		got, _ := runPiCommand(t, oldBinary,
+			piCmdStep{Kind: kindCmd, Args: streamArg},
+			piCmdStep{Kind: kindCmd, Args: streamStatus},
+		)
+		if last := got[0].Statuses[len(got[0].Statuses)-1]; last.Text == nil || *last.Text != "● streaming" {
+			t.Fatalf("start status = %+v, want streaming", got[0].Statuses)
+		}
+		if len(got[1].Notes) != 1 || !strings.Contains(got[1].Notes[0].Msg, "Streaming session pi-sess-1") {
+			t.Fatalf("status = %+v, want streaming", got[1].Notes)
 		}
 	})
 	t.Run("start, duplicate guard, status, and stop", func(t *testing.T) {

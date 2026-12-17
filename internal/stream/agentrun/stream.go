@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -198,10 +199,16 @@ type LinkStarter struct {
 	*sessionsource.Starter
 
 	link func(sessionID string)
-	// delivered, when set, is called once for each session started whose
-	// first content the server has acked (its first Flush returned nil); a
-	// session that stops first is never reported.
-	delivered func(sessionID string)
+	// delivered, when set before the follow starts, is called once, when the
+	// server has acked the content session deliverID had when one of its
+	// Starts returned (that Start's Flush returned nil). A stream stopped
+	// first reports nothing; a later Start of the same session (an agent's
+	// restart of its stream) tries again until one is acked. Content acked
+	// by an earlier run counts: a resumed session with nothing new is
+	// reported without a request.
+	deliverID string
+	delivered func()
+	reported  atomic.Bool
 	mu        sync.Mutex
 	ids       []string
 }
@@ -227,13 +234,13 @@ func (s *LinkStarter) Start(ctx context.Context, t sessionsource.Transcript) (se
 	s.mu.Unlock()
 	if first {
 		s.link(t.SessionID)
-		if s.delivered != nil {
-			go func() {
-				if sess.Flush(ctx) == nil {
-					s.delivered(t.SessionID)
-				}
-			}()
-		}
+	}
+	if s.delivered != nil && t.SessionID == s.deliverID && !s.reported.Load() {
+		go func() {
+			if sess.Flush(ctx) == nil && s.reported.CompareAndSwap(false, true) {
+				s.delivered()
+			}
+		}()
 	}
 	return sess, nil
 }

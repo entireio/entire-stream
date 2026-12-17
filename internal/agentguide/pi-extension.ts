@@ -80,6 +80,15 @@ function saysStreaming(text: string): boolean {
 	return /(^|\n)entire stream: streaming\r?\n/.test(text);
 }
 
+/**
+ * Whether attach printed the marker a build that says streaming writes
+ * before its live line; without it (an older entire-stream) the live line
+ * means streaming.
+ */
+function confirmsDelivery(text: string): boolean {
+	return /(^|\n)entire stream: starting /.test(text);
+}
+
 function parseLiveLine(text: string): { live: true; url: string | null } | null {
 	const match = text.match(/entire stream:\s*live:\s*([^\r\n]+)\r?\n/);
 	if (!match) return null;
@@ -281,7 +290,7 @@ export default function (pi: ExtensionAPI) {
 		while (true) {
 			if (active && active.sessionId === id) {
 				return {
-					msg: active.live
+					msg: active.streaming
 						? active.link
 							? `Already streaming this session: ${active.link}`
 							: `Already streaming session ${id} to Entire.`
@@ -353,12 +362,11 @@ export default function (pi: ExtensionAPI) {
 			if (parsed && active === state && !state.stopped) {
 				state.live = true;
 				state.link = parsed.url;
+				if (!confirmsDelivery(output)) state.streaming = true;
 				finishStart({ ok: true, link: parsed.url });
 			}
-			if (state.live && saysStreaming(output)) {
-				state.streaming = true;
-				if (active === state && !state.stopped) ctx.ui?.setStatus?.(STATUS_KEY, "● streaming");
-			}
+			if (state.live && !state.streaming && saysStreaming(output)) state.streaming = true;
+			if (state.streaming && active === state && !state.stopped) ctx.ui?.setStatus?.(STATUS_KEY, "● streaming");
 		};
 		child.stdout?.on("data", onChunk);
 		child.stderr?.on("data", onChunk);
@@ -411,10 +419,13 @@ export default function (pi: ExtensionAPI) {
 			};
 		}
 		if (res.ok) {
+			const what = state.streaming
+				? "Streaming to Entire"
+				: "Starting to stream to Entire (/entire stream status says streaming once Entire has it)";
 			return {
 				msg: res.link
-					? `Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): ${res.link}. Run /entire stream off to stop.`
-					: "Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream off to stop.",
+					? `${what}, starting with the conversation so far (with built-in, repository, and user redaction rules applied): ${res.link}. Run /entire stream off to stop.`
+					: `${what}, starting with the conversation so far (with built-in, repository, and user redaction rules applied). Run /entire stream off to stop.`,
 				level: "info",
 			};
 		}

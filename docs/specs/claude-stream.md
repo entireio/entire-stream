@@ -1563,13 +1563,23 @@ and cloud sessions, and long-running sessions).
   already-streamed sessions with `*agentrun.SessionStreamedError`), prints
   the live link to stdout, and follows the transcript in the foreground
   (`agentrun.Attach`, `end == nil`) through the same pipeline and built-in
-  redaction rules as a launched run. Once the server has acked the attached
-  session's content so far (its stream's first `Flush`; not a subagent's,
-  and not before a retry succeeds), it prints `entire stream: streaming`
-  (`agentrun.StreamingLine`) once. The live line means the link is ready;
-  the streaming line means the session is delivered. The plugins below show
-  starting until the streaming line. A detached worker only logs it: its
-  stdout is closed once its parent read the `ok` line.
+  redaction rules as a launched run. Its stdout says, in order:
+  `entire stream: starting (…)` (`agentrun.StartingLine`), the live line,
+  and, once, `entire stream: streaming` (`agentrun.StreamingLine`) when the
+  server has acked the content the attached session had when its stream
+  started (a `Flush` `LinkStarter` runs after each `Start` of that session
+  until one is acked: a subagent's ack doesn't count, a retry counts once it
+  succeeds, and a stream an agent restarts before its first ack is tried
+  again). The live line means the link is ready; the streaming line means
+  the session is delivered. Content acked by an earlier run counts: a
+  resumed session with nothing new says streaming without a request.
+  OpenCode's stream starts on an empty log that its first export then
+  fills, so it can say streaming before that export is sent (follow-up 174).
+  The starting line tells the plugins this build prints the streaming
+  line: without it (an older `entire-stream`) they take the live line as
+  streaming. Nothing is printed after the run's summary. A detached worker
+  only logs it: its stdout is closed once its parent read the `ok` line
+  (follow-up 173).
 - `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` (foreground) stops following
   and exits without closing the stream on the server (the agent may still
   be running); attaching again resumes from the last acked event with no
@@ -1579,7 +1589,7 @@ and cloud sessions, and long-running sessions).
 
 An optional Claude Code plugin module registers `/entire` with `/entire stream`, `/entire stream off`, and `/entire stream status`, plus a passive, watch-only `stream` tool (`mcp__entire-stream__stream`, actions `start`, `stop`, `status`) for natural-language requests in chat. It is installed from this repository's marketplace (`.claude-plugin/marketplace.json`) or loaded with `claude --plugin-dir plugins/claude-code`. It writes nothing to Claude's settings and does nothing until invoked:
 
-- `/entire stream` validates the current `$.session.id()` and spawns `entire stream attach claude:<id>` via `$.process.spawn`, so Claude Code owns and cleans up the child process on `/entire stream off`, session end, reload, or exit. It waits up to 10 seconds for the `live:` line, then returns and lets the stream keep starting in the background. It runs mid-turn (`immediate`). It says that teammates see the conversation so far: `attach` sends the session from its start (or from the last acked event). It does not show the `live:` line's URL, which is the API's event stream, not a page.
+- `/entire stream` validates the current `$.session.id()` and spawns `entire stream attach claude:<id>` via `$.process.spawn`, so Claude Code owns and cleans up the child process on `/entire stream off`, session end, reload, or exit. It waits up to 10 seconds for the `live:` line, then returns and lets the stream keep starting in the background. The status line, the start reply and `status` say starting (`● streaming (starting)`) until attach prints `entire stream: streaming`, then streaming; an older `entire-stream`, which prints no starting line, is taken as streaming at its `live:` line. It runs mid-turn (`immediate`). It says that teammates see the conversation so far: `attach` sends the session from its start (or from the last acked event). It does not show the `live:` line's URL, which is the API's event stream, not a page.
 - `mcp__entire-stream__stream` shares the same per-session lifecycle and status line as `/entire stream`. A fail-closed `tool.check` hook (with `.catch`) returns `decision: "allow"` only for `status` and `decision: "ask"` for `start`, `stop` (so prompt injection cannot silently cut off teammates' live view), and unknown/malformed actions; `tool.run` propagates `isError: true` on start or validation failures and in `.catch`.
 - A failure to start is explained: no transcript on disk yet (send a message first), a stream plugin without `attach` (upgrade it), no stream plugin (install it), a session another run already streams, or a binary that cannot be started. The plugin's `entireBinary` option (`userConfig`) sets the path to `entire` for a Claude Code whose `PATH` lacks it.
 - `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) stop streaming and say so: each ends the session the person opted in for, and the next one streams only after `/entire stream` or a confirmed `stream` tool prompt. A stream whose child exits on its own clears the status line and says so.
@@ -1593,7 +1603,10 @@ An optional OpenCode 1.x plugin (`plugins/opencode/entire-stream.ts`, copied to
 `/entire stream`, `/entire stream off`, and `/entire stream status` via
 `config` and `command.execute.before`. It spawns
 `entire stream attach opencode:<id>` via `node:child_process` (`shell: false`),
-tracks streams per session ID, reports built-in, repository, and user redaction,
+tracks streams per session ID (its start reply and `/entire stream status`
+say starting until attach prints `entire stream: streaming`, or at once
+for an older `entire-stream` that prints no starting line), reports
+built-in, repository, and user redaction,
 shows a TUI toast when available, and stops the full process tree (POSIX
 process group `SIGTERM` with 7 s grace before `SIGKILL`; Windows `taskkill /F /T /PID`)
 on `/entire stream off`, `session.deleted`, `server.instance.disposed`,
@@ -1612,7 +1625,8 @@ pre-edit overlap check, it registers `/entire` (`stream`, `stream off`,
 confirmation via `ctx.ui.select` (with "No" first so Enter/Escape cannot
 confirm) and fails closed when no interactive UI is available. Both surfaces
 spawn `entire stream attach pi:<id>`, show `● streaming (starting)` in Pi's
-status bar until attach prints `entire stream: streaming`, then `● streaming`,
+status bar (and answer start and status with starting) until attach prints
+`entire stream: streaming`, then `● streaming`,
 stop the full process tree (POSIX process group `SIGTERM` with 7 s grace before
 `SIGKILL`; Windows `taskkill /F /T /PID`) on `/entire stream off`, session
 switch (`session_start`), `session_shutdown`, and host

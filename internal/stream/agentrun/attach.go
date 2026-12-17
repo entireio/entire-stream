@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -62,18 +63,25 @@ func Attach(ctx context.Context, c AttachConfig) error {
 		if detached {
 			fmt.Fprintf(c.Out, "ok %s (%s)\n", s.Link(c.SessionID), c.Agent)
 		} else {
+			fmt.Fprintln(c.Out, StartingLine)
 			fmt.Fprintf(c.Out, "entire stream: %s (%s)\n", s.Link(c.SessionID), c.Agent)
 			fmt.Fprintln(c.Out, "entire stream: press Ctrl-C to stop (the session keeps running; attach again to resume)")
 		}
 	}
 	// The live line names the link; streaming says the server has the
 	// session's content so far. A detached worker's stdout is closed once
-	// its parent read the ok line, so only its log says so.
-	s.Starter.delivered = func(id string) {
-		if id != c.SessionID {
+	// its parent read the ok line, so only its log says so. Nothing is
+	// printed once the run has stopped (its summary is the last word).
+	var outMu sync.Mutex
+	stopped := false
+	s.Starter.deliverID = c.SessionID
+	s.Starter.delivered = func() {
+		outMu.Lock()
+		defer outMu.Unlock()
+		if stopped {
 			return
 		}
-		c.Status.Printf("streaming: the server has session %s so far", id)
+		c.Status.Printf("streaming: the server has session %s so far", c.SessionID)
 		if c.Out != nil && !detached {
 			fmt.Fprintln(c.Out, StreamingLine)
 		}
@@ -104,15 +112,24 @@ func Attach(ctx context.Context, c AttachConfig) error {
 		cancel()
 		followErr = <-observed
 	}
+	outMu.Lock()
+	stopped = true
+	outMu.Unlock()
 	s.Client.Close()
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
 	return followErr
 }
 
-// StreamingLine is what foreground attach prints once the server has acked
-// the attached session's content so far, after its live line: the plugins'
-// cue that the session is streaming rather than starting.
-const StreamingLine = "entire stream: streaming"
+// Foreground attach's stdout contract with the plugins. StartingLine comes
+// first and says this build prints StreamingLine: a plugin that sees the
+// live line without it (an older entire-stream) takes the live line as
+// streaming. StreamingLine comes once, when the server has acked the
+// attached session's content so far: the plugins' cue that the session is
+// streaming rather than starting.
+const (
+	StartingLine  = "entire stream: starting (streaming follows once Entire has the session)"
+	StreamingLine = "entire stream: streaming"
+)
 
 // DetachAttachConfig is what DetachAttach needs to start a detached
 // `entire stream attach` worker and wait for its live link.

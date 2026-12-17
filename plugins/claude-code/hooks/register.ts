@@ -34,7 +34,11 @@ const START_TIMEOUT_MS = 10_000;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 // The line `entire stream` prints once a session's stream has started (its
 // link), and the one it prints once Entire has acked the session so far.
+// STARTING_RE is the marker a build that prints the streaming line writes
+// before the live line; without it (an older entire-stream) the live line
+// means streaming.
 const LIVE_RE = /(^|\n)entire stream: live: /;
+const STARTING_RE = /(^|\n)entire stream: starting /;
 const STREAMING_RE = /(^|\n)entire stream: streaming\r?\n/;
 const STATUS_STREAMING = "● streaming";
 const STATUS_STARTING = "● streaming (starting)";
@@ -132,12 +136,11 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
           entry.output = appendBounded(entry.output, step.value.text);
           if (!entry.live && LIVE_RE.test(entry.output)) {
             entry.live = true;
+            if (!STARTING_RE.test(entry.output)) entry.streaming = true;
             settle({ live: true });
           }
-          if (entry.live && STREAMING_RE.test(entry.output)) {
-            entry.streaming = true;
-            if (ctx.sessions.get(id) === entry) $.ui.status(STATUS_STREAMING);
-          }
+          if (entry.live && !entry.streaming && STREAMING_RE.test(entry.output)) entry.streaming = true;
+          if (entry.streaming && ctx.sessions.get(id) === entry) $.ui.status(STATUS_STREAMING);
         }
       }
     } catch (err) {
@@ -179,7 +182,7 @@ async function start($: EngineInterface, ctx: Ctx, id: string, viaTool = false):
   const existing = ctx.sessions.get(id);
   if (existing) {
     return {
-      text: existing.live
+      text: existing.streaming
         ? `Already streaming this session (${id}) to Entire.`
         : `Already starting to stream this session (${id}).`,
     };
@@ -207,7 +210,9 @@ async function start($: EngineInterface, ctx: Ctx, id: string, viaTool = false):
   if (outcome.live) {
     return {
       text:
-        `Streaming this session (${id}) to Entire: teammates can follow it live, ` +
+        (entry.streaming
+          ? `Streaming this session (${id}) to Entire: teammates can follow it live, `
+          : `Starting to stream this session (${id}) to Entire: the status shows ● streaming once Entire has it, and teammates follow it live, `) +
         "starting with the conversation so far (with built-in, repository, and " +
         "user redaction rules applied). " +
         (viaTool ? 'Call the stream tool with action "stop" (or run `/entire stream off`) to stop.' : "Run `/entire stream off` to stop."),
