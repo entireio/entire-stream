@@ -115,6 +115,22 @@ type stdioBridge struct {
 	openPerms      map[string]bool
 }
 
+var hostCode = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+
+// Only expose a bounded machine code in diagnostics. Problem details may
+// echo user input or contain newlines, and the caller logs these messages.
+func hostDiagnostic(err error) error {
+	he, ok := errors.AsType[*livestream.HostError](err)
+	if !ok {
+		return err
+	}
+	safe := &livestream.HostError{StatusCode: he.StatusCode, RetryAfter: he.RetryAfter}
+	if hostCode.MatchString(he.Code) {
+		safe.Code = he.Code
+	}
+	return safe
+}
+
 func hostRetryAfter(err error) time.Duration {
 	if he, ok := errors.AsType[*livestream.HostError](err); ok {
 		return he.RetryAfter
@@ -229,7 +245,7 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 		if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, livestream.ErrConsoleUnsupported)) {
 			return followWithoutControl(ctx, cfg, in, out, report)
 		}
-		return fmt.Errorf("register console stdio host: %w", err)
+		return fmt.Errorf("register console stdio host: %w", hostDiagnostic(err))
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -242,7 +258,7 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 		livestream.Retryable,
 		hostRetryAfter,
 		func(what string, callErr error) {
-			report("console " + what + ": " + callErr.Error())
+			report("console " + what + ": " + hostDiagnostic(callErr).Error())
 			if he, ok := errors.AsType[*livestream.HostError](callErr); ok && he.Code == livestream.CodeHostSuperseded {
 				q.stop()
 				cancel()
@@ -453,7 +469,7 @@ func (b *stdioBridge) heartbeatLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			if err := b.cfg.Client.Heartbeat(ctx, b.cfg.SessionID, b.hostID); err != nil && ctx.Err() == nil {
-				b.report("console heartbeat: " + err.Error())
+				b.report("console heartbeat: " + hostDiagnostic(err).Error())
 				if he, ok := errors.AsType[*livestream.HostError](err); ok && he.Code == livestream.CodeHostSuperseded {
 					b.queue.stop()
 					b.cancel()
@@ -500,9 +516,9 @@ func (b *stdioBridge) pollLoop(ctx context.Context) error {
 			}
 			if !livestream.Retryable(err) {
 				b.cancel()
-				return fmt.Errorf("console poll: %w", err)
+				return fmt.Errorf("console poll: %w", hostDiagnostic(err))
 			}
-			b.report("console poll: " + err.Error())
+			b.report("console poll: " + hostDiagnostic(err).Error())
 			select {
 			case <-ctx.Done():
 				return nil

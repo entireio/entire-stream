@@ -397,7 +397,8 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	})
 
 	const dangling = "req-at-turn-end"
-	sendIn(stdioInMsg{Kind: permissionAsk, RequestID: dangling, Tool: "Read", Summary: "README.md"})
+	ask := stdioInMsg{Kind: permissionAsk, RequestID: dangling, Tool: "Read", Summary: "README.md"}
+	sendIn(ask)
 	sendIn(stdioInMsg{Kind: "turn.end", TurnID: "t1", Reason: "completed"})
 	api.waitFor(t, "turn end expires pending permission", func() bool { return api.resolved[dangling] == expiredTurnEnd })
 	sendIn(stdioInMsg{Kind: permissionResolved, RequestID: dangling, Expired: expiredTurnEnd})
@@ -406,7 +407,8 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	})
 
 	const pending = "req-at-session-end"
-	sendIn(stdioInMsg{Kind: permissionAsk, RequestID: pending, Tool: "Read", Summary: "README.md"})
+	ask.RequestID = pending
+	sendIn(ask)
 	api.waitFor(t, "pending at shutdown", func() bool { return api.permissions[pending] != "" })
 	api.queueCommand(t, livestream.CommandEnd, map[string]any{})
 	gotEnd := nextOut(t)

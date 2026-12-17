@@ -41,8 +41,9 @@ func TestRegistrationBoundary(t *testing.T) {
 				w.Header().Set("Content-Type", "application/problem+json")
 				w.WriteHeader(status)
 				writeTestJSON(t, w, struct {
-					Code string `json:"code"`
-				}{code})
+					Code   string `json:"code"`
+					Detail string `json:"detail"`
+				}{code, "private detail\nforged entry"})
 			}))
 			defer srv.Close()
 			client := livestream.NewClient(livestream.Config{Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken}, StateDir: t.TempDir()})
@@ -58,7 +59,7 @@ func TestRegistrationBoundary(t *testing.T) {
 			}
 			if status == http.StatusForbidden {
 				he, ok := errors.AsType[*livestream.HostError](err)
-				if !ok || he.Code != livestream.CodeNotOwner || out.Len() != 0 || finished {
+				if !ok || he.Code != livestream.CodeNotOwner || strings.Contains(err.Error(), "private detail") || out.Len() != 0 || finished {
 					t.Fatalf("owner refusal: %v, output %q, finished=%t", err, out.String(), finished)
 				}
 				return
