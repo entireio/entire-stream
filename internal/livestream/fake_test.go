@@ -439,6 +439,7 @@ type fakeCreds struct {
 	afterRefresh   string // token after RefreshToken; "" keeps token
 	apiURL, repoID string
 	freshRepoID    string // repo ID after RefreshTarget; "" keeps repoID
+	freshAPIURL    string // API URL after RefreshTarget; "" keeps apiURL
 	targetFails    int    // the next Target calls that fail
 	tokenRefreshes int
 	targetRefresh  int
@@ -476,6 +477,9 @@ func (c *fakeCreds) RefreshTarget(context.Context) error {
 	c.targetRefresh++
 	if c.freshRepoID != "" {
 		c.repoID = c.freshRepoID
+	}
+	if c.freshAPIURL != "" {
+		c.apiURL = c.freshAPIURL
 	}
 	return nil
 }
