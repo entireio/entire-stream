@@ -125,6 +125,11 @@ func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.
 	default:
 		return fmt.Errorf("attach takes at most one <agent>:<session-id> reference, got %d", len(pos))
 	}
+	if endOnEOF {
+		if handled, err := agentrun.EndOnEOFFront(in, out, errout); handled {
+			return err
+		}
+	}
 	if detach && !agentrun.IsDetached() {
 		childArgs := []string{attachCmd}
 		if o.Context != "" {
@@ -150,6 +155,7 @@ func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.
 	default:
 		runErr = fmt.Errorf("unknown agent %q", agentName)
 	}
+	agentrun.EndWorkerDone(runErr)
 	if runErr != nil && agentrun.IsDetached() && out != nil {
 		fmt.Fprintf(out, "error %s\n", strings.ReplaceAll(runErr.Error(), "\n", " "))
 	}

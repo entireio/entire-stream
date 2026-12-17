@@ -102,6 +102,9 @@ func Attach(ctx context.Context, c AttachConfig) error {
 			close(ended)
 		}()
 	}
+	if ended != nil {
+		go endWorkerWatch(ended, endWorkerFront(), cancel)
+	}
 	end := make(chan struct{})
 	observed := make(chan error, 1)
 	go func() { observed <- c.Follow(followCtx, s, end) }()
@@ -123,6 +126,32 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	s.Client.Close()
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
 	return followErr
+}
+
+// endWorkerWatch stops the follow at once (cancel: the stream left open)
+// when the close outlives endDeadline after stdin's end, and, in a front's
+// worker, when the front dies with stdin still open (a plugin's kill after
+// its wait: no one is left to stop the worker). The front dying after
+// stdin's end is the host going: the close goes on.
+func endWorkerWatch(ended <-chan struct{}, front *os.File, cancel func()) {
+	frontGone := make(chan struct{})
+	if front != nil {
+		go func() {
+			_, _ = io.Copy(io.Discard, front) //nolint:errcheck // an error is the front gone too
+			close(frontGone)
+		}()
+	}
+	select {
+	case <-ended:
+	case <-frontGone:
+		select {
+		case <-ended: // both at once: the host going
+		default:
+			cancel()
+			return
+		}
+	}
+	time.AfterFunc(endDeadline, cancel)
 }
 
 // DetachAttachConfig is what DetachAttach needs to start a detached

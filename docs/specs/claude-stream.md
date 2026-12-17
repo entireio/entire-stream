@@ -1584,6 +1584,24 @@ and cloud sessions, and long-running sessions).
   so attach never outlives its agent with the stream left open. In that
   mode `SIGPIPE` is ignored, so a write to the dead host's stdout fails
   rather than end attach before `session.close`.
+- On Unix, in that mode attach is a front (`agentrun.EndOnEOFFront`) for a
+  worker, the same command, with stdin, stdout and stderr passed through.
+  A host may end its child's process tree as it exits: Claude Code closes
+  a held child's stdin, SIGTERMs every process descended from it (in a
+  session of its own or not) about 20 ms later and SIGKILLs them about
+  0.6 s after that, sooner than the settle and the close. So the front
+  starts a launcher, which starts the worker in a session of its own and
+  exits at once: the worker, left to init, is no longer the host's, and
+  closes the session at stdin's end. The front passes a Ctrl-C on, and a
+  SIGTERM or SIGHUP unless stdin ends within 250 ms (the host going, not
+  `/entire stream off`), and exits with the worker's code, which the worker
+  reports with its pid on a pipe (fd 4). The worker reads the front's death
+  on another (fd 3): with stdin still open (a plugin's kill after its
+  wait) it stops at once, the stream left open; after stdin's end the
+  close goes on. A close still running 15 s after stdin's end stops at
+  once, left open, so the worker never lingers. A host that quits within
+  the launcher's few milliseconds still ends the worker. Elsewhere
+  (Windows), attach runs as it is.
 
 #### Optional Claude Code plugin (`plugins/claude-code`)
 

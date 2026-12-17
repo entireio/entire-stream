@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -145,4 +146,48 @@ func TestWindDownEndedClosesTheSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEndWorkerWatch(t *testing.T) {
+	saved := endDeadline
+	endDeadline = 200 * time.Millisecond
+	t.Cleanup(func() { endDeadline = saved })
+	watch := func(t *testing.T) (ended chan struct{}, front *os.File, cancelled chan struct{}) {
+		t.Helper()
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
+		ended, cancelled = make(chan struct{}), make(chan struct{})
+		go endWorkerWatch(ended, r, sync.OnceFunc(func() { close(cancelled) }))
+		return ended, w, cancelled
+	}
+	isCancelled := func(c chan struct{}, within time.Duration) bool {
+		select {
+		case <-c:
+			return true
+		case <-time.After(within):
+			return false
+		}
+	}
+	t.Run("the front killed with stdin open stops at once", func(t *testing.T) {
+		_, front, cancelled := watch(t)
+		_ = front.Close()
+		if !isCancelled(cancelled, 100*time.Millisecond) {
+			t.Fatal("not cancelled")
+		}
+	})
+	t.Run("the front gone after stdin's end lets the close run, to the deadline", func(t *testing.T) {
+		ended, front, cancelled := watch(t)
+		close(ended)
+		time.Sleep(20 * time.Millisecond)
+		_ = front.Close()
+		if isCancelled(cancelled, 100*time.Millisecond) {
+			t.Fatal("cancelled before the deadline")
+		}
+		if !isCancelled(cancelled, time.Second) {
+			t.Fatal("not cancelled at the deadline")
+		}
+	})
 }

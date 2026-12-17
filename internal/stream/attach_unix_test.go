@@ -4,6 +4,8 @@ package stream
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -293,5 +295,162 @@ func TestAttachHostGoneClosesTheSession(t *testing.T) {
 	}
 	if stored := e.in.Stored(id); stored[len(stored)-1] != streamtest.KindClose {
 		t.Fatalf("stored kinds = %v, want the session closed", stored)
+	}
+}
+
+// pluginHost starts `attach --end-on-stdin-eof claude:<id>` as a plugin host
+// does: in its own process group, stdin a pipe the host holds, stdout read.
+type pluginHost struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	exited chan error
+}
+
+func startPluginHost(t *testing.T, id string) *pluginHost {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAttachHostGoneHelper$", "--", attachCmd, endOnEOFFlag, "claude:"+id)
+	cmd.Env = append(os.Environ(), "ENTIRE_TEST_ATTACH_HOST=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout = io.Discard
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	h := &pluginHost{cmd: cmd, stdin: stdin, exited: make(chan error, 1)}
+	go func() { h.exited <- cmd.Wait() }()
+	t.Cleanup(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }) //nolint:errcheck // gone already, mostly
+	return h
+}
+
+// group signals the child's process group, as Claude Code ends a held
+// child's tree and the other plugins stop theirs.
+func (h *pluginHost) group(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	// No group (ESRCH), or only an unreaped zombie in it (EPERM on macOS):
+	// all gone already.
+	if err := syscall.Kill(-h.cmd.Process.Pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EPERM) {
+		t.Fatal(err)
+	}
+}
+
+// tree signals the child's process group and every process descended from
+// it, in a session of its own or not, as Claude Code ends a held child's
+// tree as it exits.
+func (h *pluginHost) tree(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	for _, pid := range h.descendants(t) {
+		_ = syscall.Kill(pid, sig) //nolint:errcheck // one gone already is fine
+	}
+	_ = syscall.Kill(h.cmd.Process.Pid, sig) //nolint:errcheck // gone already is fine
+	h.group(t, sig)
+}
+
+// started waits for session id's history on the server, and for the
+// launcher to be gone: the worker is no longer the host's then. A real one
+// is gone in milliseconds, long before a host quits or a person runs off;
+// a -race test binary takes longer.
+func (h *pluginHost) started(t *testing.T, e *listEnv, id string) {
+	t.Helper()
+	streamtest.WaitFor(t, "history delivered", func() bool { return len(e.in.Events(id)) >= 1 })
+	streamtest.WaitFor(t, "the launcher gone", func() bool { return len(h.descendants(t)) == 0 })
+}
+
+// descendants are the processes descended from the child, by their parents.
+func (h *pluginHost) descendants(t *testing.T) []int {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "ps", "-A", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	children := map[int][]int{}
+	for line := range strings.Lines(string(out)) {
+		var pid, ppid int
+		if _, err := fmt.Sscan(line, &pid, &ppid); err == nil {
+			children[ppid] = append(children[ppid], pid)
+		}
+	}
+	var all []int
+	for todo := children[h.cmd.Process.Pid]; len(todo) > 0; todo = todo[1:] {
+		all = append(all, todo[0])
+		todo = append(todo, children[todo[0]]...)
+	}
+	return all
+}
+
+// waitStreamer waits until no running process holds session id's stream.
+func waitStreamer(t *testing.T, repo, id string) {
+	t.Helper()
+	streams, err := os.OpenRoot(filepath.Join(repo, ".entire", "tmp", "streams"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer streams.Close()
+	streamtest.WaitFor(t, "the streamer gone", func() bool {
+		_, running := agentrun.LiveHolder(streams, id)
+		return !running
+	})
+}
+
+// Claude Code, exiting, closes a held child's stdin, SIGTERMs its tree
+// (its process group and every descendant) about 20 ms later and SIGKILLs it
+// about 0.6 s after that: too soon for the settle and the close. The
+// session is closed all the same.
+func TestAttachClaudeCodeExitClosesTheSession(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "efefefef-efef-4fef-8fef-efefefefefef"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	h := startPluginHost(t, id)
+	h.started(t, e, id)
+	_ = h.stdin.Close()
+	time.Sleep(20 * time.Millisecond)
+	h.tree(t, syscall.SIGTERM)
+	time.Sleep(600 * time.Millisecond)
+	h.tree(t, syscall.SIGKILL)
+	streamtest.WaitFor(t, "the session closed", func() bool {
+		stored := e.in.Stored(id)
+		return len(stored) > 0 && stored[len(stored)-1] == streamtest.KindClose
+	})
+	waitStreamer(t, e.repo, id)
+}
+
+// `/entire stream off` SIGTERMs the group with stdin open: the stream stops
+// and stays open, and nothing of attach is left running.
+func TestAttachEndOnEOFSIGTERMLeavesItOpen(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	h := startPluginHost(t, id)
+	h.started(t, e, id)
+	h.group(t, syscall.SIGTERM)
+	select {
+	case err := <-h.exited:
+		t.Logf("attach exited: %v", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("attach outlived the SIGTERM")
+	}
+	waitStreamer(t, e.repo, id)
+	if stored := e.in.Stored(id); slices.Contains(stored, streamtest.KindClose) {
+		t.Fatalf("stored kinds = %v, want the session left open", stored)
+	}
+}
+
+// A plugin's kill after its wait (SIGKILL to the group, stdin still open)
+// leaves no attach behind holding the session.
+func TestAttachEndOnEOFKilledLeavesNothingRunning(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	h := startPluginHost(t, id)
+	h.started(t, e, id)
+	h.group(t, syscall.SIGKILL)
+	waitStreamer(t, e.repo, id)
+	if stored := e.in.Stored(id); slices.Contains(stored, streamtest.KindClose) {
+		t.Fatalf("stored kinds = %v, want the session left open", stored)
 	}
 }
