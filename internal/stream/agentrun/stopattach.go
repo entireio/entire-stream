@@ -24,43 +24,61 @@ const AttachHolder = "entire stream attach"
 // signal would stop too. The holder is who holds the session's lock now
 // (livestream.HeldBy), never a record a crashed run left. A close the
 // server didn't acknowledge (attach gave up its final flush) is an error:
-// the stream is still open.
-func StopAttach(repo, agent, id string, closing bool, wait time.Duration) (livestream.Holder, error) {
+// the stream is still open. opened is false after a close that came before
+// attach opened any stream (it had sent nothing): nothing is open.
+func StopAttach(repo, agent, id string, closing bool, wait time.Duration) (h livestream.Holder, opened bool, err error) {
 	if other := sessionAgent(repo, id); other != "" && other != agent {
-		return livestream.Holder{}, fmt.Errorf("session %s is %s's, not %s's: entire stream stop %s:%s", id, other, agent, other, id)
+		return livestream.Holder{}, false, fmt.Errorf("session %s is %s's, not %s's: entire stream stop %s:%s", id, other, agent, other, id)
 	}
 	root, err := OpenStreams(repo)
 	if errors.Is(err, fs.ErrNotExist) {
-		return livestream.Holder{}, fmt.Errorf("session %s:%s is not being streamed in this checkout", agent, id)
+		return livestream.Holder{}, false, fmt.Errorf("session %s:%s is not being streamed in this checkout", agent, id)
 	}
 	if err != nil {
-		return livestream.Holder{}, err
+		return livestream.Holder{}, false, err
 	}
 	defer root.Close()
 	h, held := livestream.HeldBy(root, id)
 	switch {
 	case !held:
-		return h, fmt.Errorf("session %s:%s is not being streamed in this checkout", agent, id)
+		return h, false, fmt.Errorf("session %s:%s is not being streamed in this checkout", agent, id)
 	case h.Command != AttachHolder:
-		return h, fmt.Errorf("session %s:%s is streamed by `%s` (pid %d), not by attach: stop it there (Ctrl-C there closes its stream)", agent, id, h.Command, h.PID)
+		return h, false, fmt.Errorf("session %s:%s is streamed by `%s` (pid %d), not by attach: stop it there (Ctrl-C there closes its stream)", agent, id, h.Command, h.PID)
 	}
 	if err := signalAttach(h.PID, closing); err != nil {
-		return h, err
+		return h, false, err
 	}
 	// Done once attach has let the session go: its record cleared on
 	// release (read, not probed, so a client claiming the session meanwhile
 	// isn't refused), or its process gone.
 	for deadline := time.Now().Add(wait); stillHolding(root, id, h.PID); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			return h, fmt.Errorf("the attach streaming session %s:%s (pid %d) is still running after %v", agent, id, h.PID, wait)
+			return h, false, fmt.Errorf("the attach streaming session %s:%s (pid %d) is still running after %v", agent, id, h.PID, wait)
 		}
 	}
-	if closing {
-		if saved, err := livestream.ReadSaved(root); err == nil && !saved[id].Closed {
-			return h, fmt.Errorf("the attach (pid %d) has exited, but session %s:%s's stream is still open: the server didn't acknowledge its close in time (see %s); 'entire stream attach %s:%s' resumes it", h.PID, agent, id, filepath.Join(LogsDir, agent+"-"+id+".log"), agent, id)
-		}
+	if !closing {
+		return h, true, nil
 	}
-	return h, nil
+	saved, err := livestream.ReadSaved(root)
+	if err != nil {
+		return h, true, nil // attach has exited; an unreadable state can't tell more
+	}
+	opened, err = closeOutcome(saved, agent, id, h.PID)
+	return h, opened, err
+}
+
+// closeOutcome is how a close of session id by the attach pid ended, by its
+// saved stream: closed by the server; still open (an error); or never
+// opened (no saved stream: the close came before attach sent anything).
+func closeOutcome(saved map[string]livestream.Saved, agent, id string, pid int) (opened bool, err error) {
+	s, ok := saved[id]
+	switch {
+	case !ok:
+		return false, nil
+	case !s.Closed:
+		return true, fmt.Errorf("the attach (pid %d) has exited, but session %s:%s's stream is still open: the server didn't acknowledge its close in time (see %s); 'entire stream attach %s:%s' resumes it", pid, agent, id, filepath.Join(LogsDir, agent+"-"+id+".log"), agent, id)
+	}
+	return true, nil
 }
 
 // stillHolding is whether process pid still holds session id: its record

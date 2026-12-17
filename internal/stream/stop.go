@@ -64,14 +64,18 @@ func runStop(ctx context.Context, args []string, out, errout io.Writer) error {
 	if closing {
 		wait = closeWait
 	}
-	h, err := agentrun.StopAttach(project.Repo, agentName, id, closing, wait)
+	h, opened, err := agentrun.StopAttach(project.Repo, agentName, id, closing, wait)
 	if err != nil {
 		return err
 	}
 	ref := agentName + ":" + id
-	if closing {
+	switch {
+	case closing && !opened:
+		_, err = fmt.Fprintf(out, "entire stream: stopped %s's attach (pid %d) before it streamed anything: no stream is open\n", ref, h.PID)
+		return writeErr(err)
+	case closing:
 		_, err = fmt.Fprintf(out, "entire stream: closed %s's stream (attach, pid %d, has exited)\n", ref, h.PID)
-	} else {
+	default:
 		_, err = fmt.Fprintf(out, "entire stream: stopped streaming %s (attach, pid %d); the stream stays open: 'entire stream attach %s' resumes it\n", ref, h.PID, ref)
 	}
 	return writeErr(err)
