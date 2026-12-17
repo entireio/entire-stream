@@ -3,7 +3,7 @@
   "checkpoint_id": "01MA0XJ554K3FVBG0N8MNMZBC9",
   "strategy": "manual-commit",
   "branch": "peyton/attach-end-on-eof",
-  "checkpoints_count": 6,
+  "checkpoints_count": 9,
   "files_touched": [
     "internal/stream/agentrun/endfront_unix.go",
     "internal/stream/agentrun/endfront_unix_test.go",
@@ -51,14 +51,21 @@
       "compact_transcript": "/5/transcript.jsonl",
       "content_hash": "/5/content_hash.txt",
       "prompt": "/5/prompt.txt"
+    },
+    {
+      "metadata": "/6/metadata.json",
+      "transcript": "/6/full.jsonl",
+      "compact_transcript": "/6/transcript.jsonl",
+      "content_hash": "/6/content_hash.txt",
+      "prompt": "/6/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 28,
+    "input_tokens": 4429,
     "cache_creation_tokens": 247146,
-    "cache_read_tokens": 114434,
-    "output_tokens": 247,
-    "api_call_count": 6
+    "cache_read_tokens": 126669,
+    "output_tokens": 287,
+    "api_call_count": 8
   },
   "redaction": {
     "replacements": 0,
