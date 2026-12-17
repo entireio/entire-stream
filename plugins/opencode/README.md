@@ -21,7 +21,7 @@ cp plugins/opencode/entire-stream.ts ~/.config/opencode/plugins/entire-stream.ts
 Inside an OpenCode session (after at least one message has been saved):
 
 - `/entire stream` — start streaming the current session live to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied)
-- `/entire stream status` — show whether this session is streaming (and its web link when available)
+- `/entire stream status` — show whether this session is streaming (and its web link when available); it says starting until Entire has received the conversation so far
 - `/entire stream off` — stop streaming (the session remains resumable)
 
 Note: OpenCode 1.x's `command.execute.before` hook cannot end a slash command without running a model turn, so each `/entire` command shows a TUI toast and echoes the status message through one model turn (which also appears in the session transcript).

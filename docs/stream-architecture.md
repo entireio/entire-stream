@@ -76,6 +76,8 @@ one is placed on purpose.
 
 `plugins/claude-code/` is an optional Claude Code plugin module (installed from this repository's marketplace, or loaded with `claude --plugin-dir plugins/claude-code`) that adds `/entire stream`, `/entire stream off`, `/entire stream status` slash commands, plus a watch-only `stream` tool (`mcp__entire-stream__stream`, gated by a fail-closed `tool.check` confirmation prompt on `start`/`stop`). It is a thin trigger over `entire stream attach claude:<id>` via Claude Code's in-process `$.process.spawn` API: it writes nothing to Claude's settings, does nothing until a command runs or the user confirms the tool prompt, and leaves all transcript reading and streaming in the Go layers above.
 
+The plugins (and Pi's extension, `internal/agentguide/pi-extension.ts`) read three stdout lines of `entire stream attach`: `entire stream: starting` (this build says when the session is delivered), `entire stream: live:` (the link is ready: the start returns) and `entire stream: streaming` (the server has the session: the status leaves starting). Without the starting line, an older `entire-stream`, the live line means streaming. Renaming any of them breaks the plugins.
+
 `plugins/opencode/` is the matching optional OpenCode 1.x plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`): it registers `/entire` (`stream`, `stream off`, `stream status`) via `config` and `command.execute.before`, spawns `entire stream attach opencode:<id>` via `node:child_process`, tracks streams per session ID, and stops the full process tree on `/entire stream off`, `session.deleted`, `server.instance.disposed`, or `dispose()`.
 
 ### Protocol: `livestream`
@@ -928,7 +930,11 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   dispatches to the agent package's `Attach`, which locates the existing
   session in this checkout, claims it via `agentrun.StartStreaming`, prints
   the live link, and follows it via `agentrun.Attach` until interrupted
-  (leaving the stream open so re-attaching resumes from the last ack). With
+  (leaving the stream open so re-attaching resumes from the last ack). In
+  the foreground its stdout is `agentrun.StartingLine`, the live line, then
+  once `agentrun.StreamingLine`: `LinkStarter` runs a `Flush` after each
+  `Start` of the attached session (`deliverID`) until one returns nil, and
+  calls `delivered`; subagents' streams don't count. With
   `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
   its startup line on stdout, prints the link and PID, and returns at once.
   With no reference given, reads the caller's session-ID environment

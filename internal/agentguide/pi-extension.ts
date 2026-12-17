@@ -30,6 +30,8 @@ type StreamState = {
 	child: ChildProcess;
 	sessionId: string;
 	live: boolean;
+	/** Entire has acked the session's content (`entire stream: streaming`). */
+	streaming: boolean;
 	link: string | null;
 	stopped: boolean;
 	failed: boolean;
@@ -71,6 +73,20 @@ function isValidSessionId(id: unknown): id is string {
 function appendBounded(buf: string, chunk: string): string {
 	if (!chunk || buf.length >= MAX_OUTPUT_CHARS) return buf;
 	return (buf + chunk).slice(0, MAX_OUTPUT_CHARS);
+}
+
+/** Whether attach's output says Entire has acked the session so far. */
+function saysStreaming(text: string): boolean {
+	return /(^|\n)entire stream: streaming\r?\n/.test(text);
+}
+
+/**
+ * Whether attach printed the marker a build that says streaming writes
+ * before its live line; without it (an older entire-stream) the live line
+ * means streaming.
+ */
+function confirmsDelivery(text: string): boolean {
+	return /(^|\n)entire stream: starting /.test(text);
 }
 
 function parseLiveLine(text: string): { live: true; url: string | null } | null {
@@ -252,7 +268,7 @@ export default function (pi: ExtensionAPI) {
 				return { msg: "Not streaming. Run /entire stream to start.", level: "info" };
 			}
 			return {
-				msg: active.live
+				msg: active.streaming
 					? active.link
 						? `Streaming session ${active.sessionId}: ${active.link}`
 						: `Streaming session ${active.sessionId} to Entire.`
@@ -274,7 +290,7 @@ export default function (pi: ExtensionAPI) {
 		while (true) {
 			if (active && active.sessionId === id) {
 				return {
-					msg: active.live
+					msg: active.streaming
 						? active.link
 							? `Already streaming this session: ${active.link}`
 							: `Already streaming session ${id} to Entire.`
@@ -314,7 +330,7 @@ export default function (pi: ExtensionAPI) {
 			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false, failed: false };
+		const state: StreamState = { child, sessionId: id, live: false, streaming: false, link: null, stopped: false, failed: false };
 		active = state;
 		ctx.ui?.setStatus?.(STATUS_KEY, "● streaming (starting)");
 
@@ -340,15 +356,17 @@ export default function (pi: ExtensionAPI) {
 		const onChunk = (chunk: Buffer | string) => {
 			const text = chunk.toString();
 			tailOutput = (tailOutput + text).slice(-MAX_TAIL_CHARS);
-			if (state.live) return;
+			if (state.streaming) return;
 			output = appendBounded(output, text);
-			const parsed = parseLiveLine(output);
+			const parsed = state.live ? null : parseLiveLine(output);
 			if (parsed && active === state && !state.stopped) {
 				state.live = true;
 				state.link = parsed.url;
-				ctx.ui?.setStatus?.(STATUS_KEY, "● streaming");
+				if (!confirmsDelivery(output)) state.streaming = true;
 				finishStart({ ok: true, link: parsed.url });
 			}
+			if (state.live && !state.streaming && saysStreaming(output)) state.streaming = true;
+			if (state.streaming && active === state && !state.stopped) ctx.ui?.setStatus?.(STATUS_KEY, "● streaming");
 		};
 		child.stdout?.on("data", onChunk);
 		child.stderr?.on("data", onChunk);
@@ -401,10 +419,13 @@ export default function (pi: ExtensionAPI) {
 			};
 		}
 		if (res.ok) {
+			const what = state.streaming
+				? "Streaming to Entire"
+				: "Starting to stream to Entire (/entire stream status says streaming once Entire has it)";
 			return {
 				msg: res.link
-					? `Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): ${res.link}. Run /entire stream off to stop.`
-					: "Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream off to stop.",
+					? `${what}, starting with the conversation so far (with built-in, repository, and user redaction rules applied): ${res.link}. Run /entire stream off to stop.`
+					: `${what}, starting with the conversation so far (with built-in, repository, and user redaction rules applied). Run /entire stream off to stop.`,
 				level: "info",
 			};
 		}

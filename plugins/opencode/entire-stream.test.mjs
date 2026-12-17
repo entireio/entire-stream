@@ -33,6 +33,7 @@ function withFakeEntire(t, script) {
 
 const LIVE_SCRIPT = `
 echo "entire stream: live: session ses_1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_1/events (OpenCode)"
+echo "entire stream: streaming"
 exec sleep 30
 `;
 
@@ -173,6 +174,7 @@ test("returns background-starting message when attach takes longer than startTim
 test("notifies and clears state when attach child exits unexpectedly after starting", async (t) => {
   const exitSoon = `
 echo "entire stream: live: session ses_1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_1/events (OpenCode)"
+echo "entire stream: streaming"
 sleep 0.05
 exit 2
 `;
@@ -201,6 +203,7 @@ exit 2
 test("shows web viewer URL when attach prints one", async (t) => {
   const webScript = `
 echo "entire stream: live: session ses_1 at https://entire.com/gh/entireio/entire-stream/live/ses_1 (OpenCode)"
+echo "entire stream: streaming"
 exec sleep 30
 `;
   const env = withFakeEntire(t, webScript);
@@ -225,6 +228,7 @@ echo $$ > "${dispatcherPidFile}"
 sh -c 'trap "" TERM; echo $$ > "${workerPidFile}"; while true; do sleep 1; done' &
 while [ ! -s "${workerPidFile}" ]; do sleep 0.01; done
 echo "entire stream: live: session ses_k1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_k1/events (OpenCode)"
+echo "entire stream: streaming"
 wait
 `;
   const env = withFakeEntire(t, stubbornScript);
@@ -248,6 +252,7 @@ test("pending start is cancelled if a stop or dispose arrives while waiting", as
   const slowExitScript = `
 trap 'sleep 0.08; exit 0' TERM
 echo "entire stream: live: session ses_c1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_c1/events (OpenCode)"
+echo "entire stream: streaming"
 while true; do sleep 0.02; done
 `;
   const env = withFakeEntire(t, slowExitScript);
@@ -290,10 +295,59 @@ test("stops all active streams on server.instance.disposed", async (t) => {
   await hooks.dispose();
 });
 
+test("says starting until attach reports that Entire has the session", async (t) => {
+  const env = withFakeEntire(t, `
+echo "entire stream: starting (streaming follows once Entire has the session)"
+echo "entire stream: live: session ses_a1 at https://entire.com/gh/entireio/entire-stream/live/ses_a1 (OpenCode)"
+while [ ! -f "$(dirname "$0")/acked" ]; do sleep 0.02; done
+echo "entire stream: streaming"
+exec sleep 30
+`);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+  const status = async () => {
+    const out = { parts: [] };
+    await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a1", arguments: "stream status" }, out);
+    return out.parts[0].text;
+  };
+
+  const startOut = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a1", arguments: "stream" }, startOut);
+  assert.match(startOut.parts[0].text, /Starting to stream to Entire/);
+  assert.match(await status(), /Starting stream for session ses_a1/);
+  const againOut = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a1", arguments: "stream" }, againOut);
+  assert.match(againOut.parts[0].text, /Already starting/);
+
+  writeFileSync(path.join(env.dir, "acked"), "");
+  const deadline = Date.now() + 5000;
+  while (!/Streaming session ses_a1/.test(await status()) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.match(await status(), /Streaming session ses_a1: https:\/\/entire\.com\//);
+
+  await hooks.dispose();
+});
+
+test("takes an older entire-stream's live line (no starting marker) as streaming", async (t) => {
+  const env = withFakeEntire(t, `
+echo "entire stream: live: session ses_o1 at https://entire.com/gh/entireio/entire-stream/live/ses_o1 (OpenCode)"
+exec sleep 30
+`);
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+  const startOut = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_o1", arguments: "stream" }, startOut);
+  assert.match(startOut.parts[0].text, /Streaming to Entire/);
+  const statusOut = { parts: [] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_o1", arguments: "stream status" }, statusOut);
+  assert.match(statusOut.parts[0].text, /Streaming session ses_o1/);
+  await hooks.dispose();
+});
+
 test("waits for pending stop before starting again on the same session", async (t) => {
   const slowExitScript = `
 trap 'sleep 0.08; exit 0' TERM
 echo "entire stream: live: session ses_r1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_r1/events (OpenCode)"
+echo "entire stream: streaming"
 while true; do sleep 0.02; done
 `;
   const env = withFakeEntire(t, slowExitScript);

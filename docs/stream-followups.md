@@ -1128,6 +1128,25 @@ Missing features, gaps for less common options, and robustness.
     leave it unstarted, said once, unless its file grew since), with
     `livestream` telling a closed saved stream (`ReadSaved` has it).
 
+- **173. `--detach` returns before the first ack.** _(Command shape)_ What:
+    have `DetachAttach` wait, bounded, for the worker's first ack (the
+    worker writes a second line on its startup pipe before closing it), or
+    reword its message to "started in the background". Why: foreground
+    attach now says `entire stream: streaming` only once the server has
+    the session (cli#3392), but the agent guide's `attach --detach` still
+    reports success at the `ok` line, before any ack; the worker only logs
+    it. Where: `stream/agentrun` (`Attach`, `DetachAttach`),
+    `internal/agentguide` (the guide's wording).
+
+- **174. OpenCode can say streaming before its first export is sent.**
+    _(OpenCode)_ What: start OpenCode's root stream after its first export
+    has filled the log, or have the delivered `Flush` wait for it. Why:
+    `opencode` `follower.open` creates an empty log and starts the stream,
+    and only then `exportTracked` exports into it, so on a first attach the
+    first `Flush` can resolve on `session.open` alone; the plugins show
+    `streaming` about one export early. Where: `internal/opencode`
+    (`follow.go`: `start`, `open`, `exportTracked`).
+
 ## Low
 
 Edge cases, checks and tidying.
@@ -1568,3 +1587,21 @@ Edge cases, checks and tidying.
     recovered, so the agent keeps its parent, and crashes are written to
     the session's status log. Kills (force-quit, cancel timeout, Task
     Manager) still orphan the agent and leave no trace in the log.
+
+- **175. A failed first send leaves the plugins on starting, silently.**
+    _(Plugins)_ What: when the attached session's first `Flush` fails for
+    good (a refusal, a stream stopped by an error), print `entire stream:
+    not streaming: <why>` on foreground stdout and show it in the plugins.
+    Why: the plugins now stay `● streaming (starting)` honestly, but say
+    nothing about why until the child exits. Where: `stream/agentrun`
+    (`LinkStarter`, `Attach`), the three plugins.
+
+- **176. Foreground attach dies on SIGPIPE if its reader is gone.**
+    _(Command shape)_ What: ignore SIGPIPE in foreground attach too, or
+    write the streaming line without letting EPIPE kill the process. Why:
+    foreground attach used to write nothing to stdout after startup; the
+    streaming line can now come much later, and if the reader is gone
+    (`attach … | head -1`, an orphaned child) Go's default for fd 1 ends
+    the process at the first ack, before its summary (the stream stays
+    open and resumes). Where: `stream/agentrun` (`Attach`,
+    `detach_unix.go`'s `ignoreDetachedSignals`).

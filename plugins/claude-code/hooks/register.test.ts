@@ -8,9 +8,15 @@ import { expect, mock, test } from "claude-code/testing";
 
 const SID = "485eb122-4480-4a41-be3d-4106003f5f18";
 
-// What `entire stream` prints once a session's stream starts (agentrun's liveLink).
-function liveLine(id: string): string {
+// What `entire stream` prints once a session's stream starts (agentrun's
+// liveLink): its link, then streaming once Entire has acked it.
+function linkLine(id: string): string {
   return `entire stream: live: session ${id} at https://api.example.test/api/v0/repos/r1/stream/sessions/${id}/events\n`;
+}
+const STARTING_LINE = "entire stream: starting (streaming follows once Entire has the session)\n";
+const STREAMING_LINE = "entire stream: streaming\n";
+function liveLine(id: string): string {
+  return linkLine(id) + STREAMING_LINE;
 }
 
 type Child = {
@@ -133,6 +139,38 @@ function entire($: Engine, args: string) {
 function end($: Engine, reason: "clear" | "resume", sessionId: string) {
   return $.session.end({ reason, sessionId, resume: { id: sessionId } });
 }
+
+test("shows starting until Entire has acked the session, then streaming", async ($, on) => {
+  const c = child([STARTING_LINE + linkLine(SID)]);
+  const w = world(on, [c]);
+  const clock = mock.clock(on);
+
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  const started = await entire($, "stream");
+  expect(started.text).toMatch(/^Starting to stream this session/);
+  expect(w.statuses.at(-1)).toBe("● streaming (starting)");
+  expect((await entire($, "stream")).text).toMatch(/Already starting/);
+  expect((await entire($, "stream status")).text).toMatch(/Starting to stream this session/);
+
+  c.push(STREAMING_LINE);
+  await clock.settle();
+  expect(w.statuses.at(-1)).toBe("● streaming");
+  expect((await entire($, "stream status")).text).toMatch(/Streaming this session \(485eb122/);
+
+  expect((await entire($, "stream off")).text).toMatch(/Stopped streaming/);
+});
+
+test("takes an older entire-stream's live line (no starting marker) as streaming", async ($, on) => {
+  const c = child([linkLine(SID)]);
+  const w = world(on, [c]);
+  mock.clock(on);
+
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  expect((await entire($, "stream")).text).toMatch(/^Streaming this session/);
+  expect(w.statuses.at(-1)).toBe("● streaming");
+  expect((await entire($, "stream status")).text).toMatch(/Streaming this session/);
+  expect((await entire($, "stream off")).text).toMatch(/Stopped streaming/);
+});
 
 test("registers /entire, starts streaming, reports status, and stops cleanly", async ($, on) => {
   const c = child([liveLine(SID)]);
