@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MA2Y059K8WPMRMXK9R4F104G",
+  "session_id": "01a2770c-c600-78c0-a8e9-72a2c1555f00",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-17T21:19:48.009017Z",
+  "branch": "peyton/console-baseline-review",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "docs/decisions/console-transport.md"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "5254ed1d2e57",
+  "checkpoint_transcript_start": 27620,
+  "transcript_lines_at_start": 27620,
+  "compact_transcript_start": 4675,
+  "token_usage": {
+    "input_tokens": 26406,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5565467,
+    "output_tokens": 6612,
+    "api_call_count": 32
+  },
+  "session_token_usage": {
+    "input_tokens": 4341087,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 483563718,
+    "output_tokens": 790200,
+    "api_call_count": 3655
+  },
+  "redaction": {
+    "replacements": 199,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 2,
+      "credential_key": 0,
+      "credential_value": 69,
+      "credentialed_uri": 47,
+      "entropy": 81,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 53
+  }
+}
