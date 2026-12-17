@@ -41,7 +41,7 @@ func EndOnEOFFront(in io.Reader, out, errout io.Writer) (handled bool, err error
 	case os.Getenv(endLaunchEnv) == "1":
 		return true, launchEndWorker()
 	case IsEndWorker():
-		fmt.Fprintf(endReport(), "pid %d\n", os.Getpid())
+		endWorkerStart()
 		return false, nil
 	}
 	stdin, ok := in.(*os.File)
@@ -49,6 +49,17 @@ func EndOnEOFFront(in io.Reader, out, errout io.Writer) (handled bool, err error
 		return false, nil
 	}
 	return true, runEndFront(stdin, out, errout)
+}
+
+// endWorkerStart keeps the worker's pipes and marker to itself (the
+// processes it starts, such as the entire CLI, inherit none: a child holding
+// the report open would hide the worker's exit from the front) and reports
+// its pid to the front.
+func endWorkerStart() {
+	syscall.CloseOnExec(endFrontFD)
+	syscall.CloseOnExec(endReportFD)
+	_ = os.Unsetenv(endWorkerEnv) // IsEndWorker read it already
+	fmt.Fprintf(endReport(), "pid %d\n", os.Getpid())
 }
 
 // launchEndWorker starts the worker, in a session of its own with the

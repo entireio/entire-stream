@@ -525,21 +525,18 @@ test("tool.run error fallback returns isError when session lookup fails", async 
   expect(runFallback.result).toMatch(/Could not run entire stream tool:/);
 });
 
-test("closes the session when Claude Code exits, and ends a child that doesn't stop", async ($, on) => {
+test("at the session's end, closes the child's stdin and returns without waiting or killing it", async ($, on) => {
+  // A child that doesn't exit at its stdin's end: attach bounds its own
+  // close (15 s), so the plugin neither waits for it nor ends it, and
+  // Claude Code's exit isn't held up.
   const c = child([liveLine("s1")], undefined, true);
   const w = world(on, [c], "s1");
-  const clock = mock.clock(on);
+  mock.clock(on);
 
   await entire($, "stream");
-  const ending = $.session.end({ reason: "prompt_input_exit", sessionId: "s1" } as never);
-  await clock.settle();
+  await $.session.end({ reason: "prompt_input_exit", sessionId: "s1" } as never);
   expect(c.inputEnded).toBe(true);
+  expect(c.signals).toEqual([]);
   expect(c.killed).toBe(false);
-  // It should close within the settle and the final flush; past the wait,
-  // the plugin ends it rather than leave it running.
-  await clock.advance(20_000);
-  await ending;
-  expect(c.killed).toBe(true);
-  expect(c.closed).toBe(true);
   expect(w.statuses.at(-1)).toBeUndefined();
 });

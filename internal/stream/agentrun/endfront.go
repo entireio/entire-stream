@@ -30,9 +30,13 @@ const (
 // A variable for tests.
 var endDeadline = 15 * time.Second
 
+// isEndWorker is read once, at the first ask: the worker unsets the marker
+// then (endWorkerStart), so the processes it starts don't carry it.
+var isEndWorker = sync.OnceValue(func() bool { return os.Getenv(endWorkerEnv) == "1" })
+
 // IsEndWorker reports whether this process is the worker of an
 // --end-on-stdin-eof front.
-func IsEndWorker() bool { return os.Getenv(endWorkerEnv) == "1" }
+func IsEndWorker() bool { return isEndWorker() }
 
 // The worker's two pipes, each wrapped once and kept: a wrapping file that
 // is collected closes its descriptor, which would read as the other side's

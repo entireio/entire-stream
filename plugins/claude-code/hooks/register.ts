@@ -28,11 +28,8 @@ import type { Child, EngineInterface, Register } from "claude-code";
 
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const START_TIMEOUT_MS = 10_000;
-// How long a stopped child may take to exit: off's SIGTERM is quick; a
-// session's close waits for the transcript to settle and the final flush
-// (at most 5 s each).
+// How long a stopped child may take to exit after off's SIGTERM.
 const STOP_WAIT_MS = 5_000;
-const END_WAIT_MS = 15_000;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 // The line `entire stream` prints once a session's stream has started.
 const LIVE_RE = /(^|\n)entire stream: live: /;
@@ -167,9 +164,10 @@ function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
 }
 
 // stopStream stops session id's stream. "off" (/entire stream off, the
-// tool's stop) sends SIGTERM: the stream stops and stays open, to resume.
-// "end" (the session ended) closes the child's stdin: it closes the stream
-// and exits. A child still there after the wait is ended.
+// tool's stop) sends SIGTERM: the stream stops and stays open, to resume;
+// a child still there after the wait is ended. "end" (the session ended)
+// closes the child's stdin and returns: attach closes the stream and exits
+// by itself (its close bounded at 15 s), out of Claude Code's way.
 async function stopStream($: EngineInterface, ctx: Ctx, id: string, how: "off" | "end"): Promise<boolean> {
   const entry = ctx.sessions.get(id);
   if (!entry) return false;
@@ -180,16 +178,16 @@ async function stopStream($: EngineInterface, ctx: Ctx, id: string, how: "off" |
   try {
     if (how === "end") {
       await $.process.end({ token });
-    } else {
-      await $.process.signal({ token, signal: "SIGTERM" });
+      return true;
     }
+    await $.process.signal({ token, signal: "SIGTERM" });
   } catch {
     // The child may have exited already.
   }
   const timer = new AbortController();
   const gone = await Promise.race([
     entry.exited.then(() => true),
-    $.clock.sleep(how === "end" ? END_WAIT_MS : STOP_WAIT_MS, { signal: timer.signal }).then(
+    $.clock.sleep(STOP_WAIT_MS, { signal: timer.signal }).then(
       () => false,
       () => false,
     ),
