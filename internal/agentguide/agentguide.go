@@ -73,7 +73,9 @@ user redaction rules applied), then run:
 
     entire stream attach --detach
 
-and give the user the live link and stop command it prints. Like
+and give the user the live link and stop command it prints (and, if it says
+it is still sending the session, that the link shows it once Entire has
+it). Like
 entire stream list, attach needs network and keychain access, so in a sandbox
 ask to run it outside the sandbox (proposing the prefix "entire stream attach").
 Under Droid (which sets no session-ID variable), pass droid:<session-id> from
@@ -118,7 +120,7 @@ const block = beginMarker + "\n" +
 	"(with built-in, repository, and user redaction rules applied), run `entire\n" +
 	"stream attach --detach` (outside any sandbox, proposing `entire stream attach`;\n" +
 	"under Droid pass `droid:<id>`), and give them the link and stop command it\n" +
-	"prints.\n" +
+	"prints (if it says still sending, the link shows it once Entire has it).\n" +
 	"The whole guide: " + GuideFile + "\n" +
 	"@" + GuideFile + "\n" +
 	endMarker + "\n"

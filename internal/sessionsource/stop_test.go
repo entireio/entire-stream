@@ -48,8 +48,8 @@ func TestResetToWaitStopsWithTheSession(t *testing.T) {
 	s.wait = time.Minute
 	done := resetInBackground(s)
 	s.abort()
-	if err := waitReturn(t, "aborted", done); !errors.Is(err, errStopped) {
-		t.Fatalf("ResetTo after abort: %v, want errStopped", err)
+	if err := waitReturn(t, "aborted", done); !errors.Is(err, errStopped) || !errors.Is(err, livestream.ErrStopped) {
+		t.Fatalf("ResetTo after abort: %v, want errStopped, a livestream.ErrStopped", err)
 	}
 
 	s = newTestSource(t, neverOpens(t))

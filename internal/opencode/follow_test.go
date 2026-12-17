@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -486,4 +487,104 @@ func testLogSize(cfg Config) int64 {
 		return 0
 	}
 	return info.Size()
+}
+
+// logAtStart is a fakeStarter that notes the root log's size as each
+// stream starts.
+type logAtStart struct {
+	fakeStarter
+
+	cfg   Config
+	mu    sync.Mutex
+	sizes []int64
+}
+
+func (s *logAtStart) Start(ctx context.Context, tr sessionsource.Transcript) (sessionsource.Session, error) {
+	s.mu.Lock()
+	s.sizes = append(s.sizes, testLogSize(s.cfg))
+	s.mu.Unlock()
+	return s.fakeStarter.Start(ctx, tr)
+}
+
+func (s *logAtStart) first() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.sizes) == 0 {
+		return -1
+	}
+	return s.sizes[0]
+}
+
+// A session the caller claimed (attach) is exported into its log before
+// its stream starts, so the stream's first content, and a Flush right
+// after Start (attach's "streaming"), is the conversation so far, not
+// session.open alone. That export is the one the first look takes: the
+// stream is woken, and the log holds the export once. Unclaimed, the
+// stream starts first, on an empty log.
+func TestFollowStartsAClaimedSessionWithItsLog(t *testing.T) {
+	t.Parallel()
+	for _, version := range openCodeVersions {
+		for _, claimed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/claimed=%v", version, claimed), func(t *testing.T) {
+				t.Parallel()
+				o := newFakeOpenCode(t, version)
+				o.cfg.Claimed = claimed
+				o.sessions(t, testID, o.cfg.Repo)
+				o.exports(t, "v1_2.json")
+				s, err := Locate(t.Context(), o.cfg, testID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				st := &logAtStart{cfg: o.cfg}
+				end, done := follow(t, o, s, st)
+				waitFor(t, "its stream", func() bool { return len(st.started()) == 1 })
+				switch size := st.first(); {
+				case claimed && size <= 0:
+					t.Fatalf("the log held %d bytes as the stream started, want the conversation", size)
+				case !claimed && size != 0:
+					t.Fatalf("the log held %d bytes as the stream started, want none (unclaimed)", size)
+				}
+				waitFor(t, "the stream woken", func() bool {
+					st.fakeStarter.mu.Lock()
+					defer st.fakeStarter.mu.Unlock()
+					sess := st.sessions[0]
+					sess.mu.Lock()
+					defer sess.mu.Unlock()
+					return sess.changed > 0
+				})
+				close(end)
+				finished(t, done)
+				if got, want := fold(t, readLog(t, o.cfg.Repo, testID)), wantFold(t, fixture(t, "v1_2.json")); !bytes.Equal(got, want) {
+					t.Fatalf("the log folds to\n%s\nwant\n%s", got, want)
+				}
+				if r := o.reports.String(); strings.Contains(r, "Cannot export") {
+					t.Fatalf("reports:\n%s", r)
+				}
+			})
+		}
+	}
+}
+
+// Claimed applies to a session given by ID only: one Follow discovers (a
+// launch's new session, not claimed until its stream opens) starts its
+// stream first, on an empty log, even with Claimed set.
+func TestFollowDoesNotPrefillADiscoveredSession(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "2.2.6")
+	o.cfg.Claimed = true
+	s, err := Expect(t.Context(), o.cfg, o.cfg.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &logAtStart{cfg: o.cfg}
+	end, done := follow(t, o, s, st)
+	o.exports(t, "v1_1.json")
+	o.sessions(t, testID, o.cfg.Repo)
+	o.touch(t)
+	waitFor(t, "the new session's stream", func() bool { return len(st.started()) == 1 })
+	if size := st.first(); size != 0 {
+		t.Fatalf("the log held %d bytes as the stream started, want none (discovered)", size)
+	}
+	close(end)
+	finished(t, done)
 }
