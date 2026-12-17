@@ -1147,3 +1147,22 @@ func TestDeletedTranscriptIsGone(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeFormatRequiresExactPreviousFormat(t *testing.T) {
+	tr := fileTranscript(fixtures[0])
+	tr.FormatTag = "current"
+	tr.PreviousFormatTag = "previous"
+	tr.NewPreviousAdapter = tr.NewAdapter
+	prev := newTestSource(t, fileTranscript(fixtures[0])).Format() + "+previous"
+	for _, saved := range []string{prev, "different-redaction+" + tr.PreviousFormatTag, prev + "-other"} {
+		s := newTestSource(t, tr)
+		want := s.Format()
+		if saved == prev {
+			want = prev
+		}
+		s.ResumeFormat(saved)
+		if s.Format() != want {
+			t.Fatalf("resume %q got %q want %q", saved, s.Format(), want)
+		}
+	}
+}

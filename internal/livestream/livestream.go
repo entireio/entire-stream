@@ -360,6 +360,13 @@ func (c *Client) open(sessionID, target string, src Source) (*Stream, error) {
 	if err := c.state.claim(sessionID, c.report); err != nil {
 		return nil, err
 	}
+	// Only the source can opt into reproducing a prior event sequence.
+	// Select its adapter under the session lock, before the first ResetTo.
+	if selectable, ok := src.(interface{ ResumeFormat(saved string) }); ok {
+		if saved, found := c.state.get(sessionID); found && !saved.Closed && saved.Target == target {
+			selectable.ResumeFormat(saved.Format)
+		}
+	}
 	format := src.Format()
 	st, err := c.begin(sessionID, format, target, src)
 	if err != nil {

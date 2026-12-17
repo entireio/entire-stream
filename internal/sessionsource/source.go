@@ -225,6 +225,16 @@ func newSource(t Transcript, opts Options) (*source, error) {
 	}, nil
 }
 
+// ResumeFormat pins replay and every subsequent reset to the same parser.
+func (s *source) ResumeFormat(saved string) {
+	if s.t.NewPreviousAdapter == nil || s.t.PreviousFormatTag == "" {
+		return
+	}
+	if saved == sourceFormat(s.t.PreviousFormatTag) {
+		s.t.FormatTag, s.t.NewAdapter = s.t.PreviousFormatTag, s.t.NewPreviousAdapter
+	}
+}
+
 // Changed signals Ready: the transcript may have grown.
 func (s *source) Changed() { s.signal() }
 
@@ -257,11 +267,15 @@ func (s *source) Ready() <-chan struct{} { return s.ready }
 // version (see streamFormat), and the active redaction config fingerprint,
 // plus "+<tag>" for a Transcript.FormatTag.
 func (s *source) Format() string {
+	return sourceFormat(s.t.FormatTag)
+}
+
+func sourceFormat(tag string) string {
 	f := streamFormat() + " redact@" + redact.ConfigFingerprint()
-	if s.t.FormatTag == "" {
+	if tag == "" {
 		return f
 	}
-	return f + "+" + s.t.FormatTag
+	return f + "+" + tag
 }
 
 // Position implements livestream.Positioner: the transcript's bytes read

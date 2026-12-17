@@ -56,6 +56,10 @@ type Transcript struct {
 	// tags its rollout's, so a stream an earlier build recorded from Codex's
 	// app-server starts again). Empty keeps the format.
 	FormatTag string
+	// Optional prior parser, only for an open stream with this exact old tag.
+	// The CLI library, source version and redaction fingerprint must still match.
+	PreviousFormatTag  string
+	NewPreviousAdapter func() Adapter
 	// NeverReplaced is set for an agent that writes its transcript only in
 	// place (appends, or truncates and rewrites it: Pi), never replacing it
 	// with another file (a rename over it, a delete and create). On Windows
