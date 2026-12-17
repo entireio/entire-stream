@@ -1587,9 +1587,13 @@ Edge cases, checks and tidying.
     not streaming: <why>` on foreground stdout and show it in the plugins.
     Why: the plugins now stay `● streaming (starting)` honestly, but say
     nothing about why until the child exits (`attach --detach` already
-    reports it: its worker exits on `LinkStarter.failed`). Where:
-    `stream/agentrun` (`Attach`, using `LinkStarter.failed` in the
-    foreground too), the three plugins.
+    reports a failed first send: its worker exits on
+    `LinkStarter.failed`). Also, in both: an attached session whose stream
+    cannot start at all (`Starter.Start` fails, e.g. the stream state
+    cannot be opened) is only logged ("cannot start its stream"), so
+    `--detach` still says "still sending". Where: `stream/agentrun`
+    (`Attach`, using `LinkStarter.failed` in the foreground too, and
+    calling it on a failed `Start` of `deliverID`), the three plugins.
 
 - **176. Foreground attach dies on SIGPIPE if its reader is gone.**
     _(Command shape)_ What: ignore SIGPIPE in foreground attach too, or

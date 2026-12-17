@@ -52,7 +52,9 @@ type AttachConfig struct {
 
 // Attach claims an existing session, prints its live link, and follows it in
 // the foreground until ctx ends, Follow returns, or the process receives
-// SIGINT, SIGTERM or SIGHUP (detached workers ignore SIGHUP). Stopping leaves
+// SIGINT, SIGTERM or SIGHUP (detached workers ignore SIGHUP), or, detached,
+// the attached session's stream ends for good before the server acked its
+// content so far (LinkStarter.failed), which it returns. Stopping leaves
 // the stream open on the server so attaching again (or resuming) picks up
 // from the last ack without closing a session the agent may still be using.
 func Attach(ctx context.Context, c AttachConfig) error {

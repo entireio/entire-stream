@@ -209,8 +209,9 @@ type LinkStarter struct {
 	deliverID string
 	delivered func()
 	// failed, if set, is called when that Flush finds the stream ended
-	// for good before its first ack (refused, unauthorized: not a stop by
-	// the run or the agent's restart, ErrStopped), with why.
+	// for good before the server acked its content so far (refused,
+	// unauthorized, the transcript unreadable), with why; never for a
+	// stop by the run or by the agent restarting its stream (ErrStopped).
 	failed   func(error)
 	reported atomic.Bool
 	mu       sync.Mutex

@@ -233,26 +233,27 @@ func TestBinaryDetachSaysStreamingOnceAcked(t *testing.T) {
 	}
 }
 
-// --detach whose server holds the session, and one whose server refuses
-// it: each says still sending after its 20 s and exits 0, the worker
+// --detach whose server holds the session, and one whose server keeps
+// failing it (503, retried): each says still sending after its 20 s and
+// exits 0, the worker
 // carrying on (the held one delivers once released). Run side by side,
 // each with its own ingest.
 func TestBinaryDetachSaysStillSendingUntilAcked(t *testing.T) {
 	e := newBinEnv(t, "")
-	const heldID, refusedID = "b3b3b3b3-b3b3-4b3b-8b3b-b3b3b3b3b3b3", "b4b4b4b4-b4b4-4b4b-8b4b-b4b4b4b4b4b4"
+	const heldID, failingID = "b3b3b3b3-b3b3-4b3b-8b3b-b3b3b3b3b3b3", "b4b4b4b4-b4b4-4b4b-8b4b-b4b4b4b4b4b4"
 	e.claudeSession(t, heldID)
-	e.claudeSession(t, refusedID)
+	e.claudeSession(t, failingID)
 	release := e.in.Hold()
 	t.Cleanup(release)
-	refusing, refusingAPI := streamtest.NewIngest(t)
-	refusing.FailNext(1_000_000, 503)
+	failing, failingAPI := streamtest.NewIngest(t)
+	failing.FailNext(1_000_000, 503)
 
 	type result struct {
 		out  string
 		err  error
 		took time.Duration
 	}
-	var held, refused result
+	var held, failed result
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -261,10 +262,10 @@ func TestBinaryDetachSaysStillSendingUntilAcked(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		refused.out, refused.took, refused.err = e.detach(t, []string{"ENTIRE_STREAM_API=" + refusingAPI}, "claude:"+refusedID)
+		failed.out, failed.took, failed.err = e.detach(t, []string{"ENTIRE_STREAM_API=" + failingAPI}, "claude:"+failingID)
 	}()
 	wg.Wait()
-	for name, r := range map[string]result{"held": held, "refused": refused} {
+	for name, r := range map[string]result{"held": held, "failing": failed} {
 		if r.err != nil {
 			t.Fatalf("%s: attach --detach: %v\n%s", name, r.err, r.out)
 		}
@@ -275,8 +276,8 @@ func TestBinaryDetachSaysStillSendingUntilAcked(t *testing.T) {
 			t.Fatalf("%s: returned after %v, before its ack timeout", name, r.took)
 		}
 	}
-	if refusing.Failed() == 0 {
-		t.Fatal("the refusing server was never asked")
+	if failing.Failed() == 0 {
+		t.Fatal("the failing server was never asked")
 	}
 	release()
 	streamtest.WaitFor(t, "the held session delivered once released", func() bool { return len(e.in.Events(heldID)) > 0 })
@@ -329,6 +330,9 @@ func TestBinaryDetachFailsWhenTheWorkerStops(t *testing.T) {
 		}
 		if took > 10*time.Second {
 			t.Fatalf("returned after %v: waited out the ack timeout", took)
+		}
+		if logs := streamtest.StatusLogs(t, e.repo); !strings.Contains(logs, "not streaming session "+forbiddenID+": server refused the events: 403") {
+			t.Fatalf("the worker's log doesn't say why it stopped:\n%s", logs)
 		}
 	})
 }

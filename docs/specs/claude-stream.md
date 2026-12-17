@@ -1563,8 +1563,8 @@ and cloud sessions, and long-running sessions).
   interrupt before the link kills it). A worker that exits first is an
   error (non-zero exit), with the `error <why>` line it wrote if any. The
   worker exits at once, writing why, when the attached session's stream
-  ends for good before its first ack (the server refused it, or
-  credentials failed): `LinkStarter`'s `failed`, a `Flush` error that is
+  ends for good before the server acked its content so far (the server
+  refused it, credentials failed, or the transcript could not be read): `LinkStarter`'s `failed`, a `Flush` error that is
   not a stop by the run or the agent's restart (`livestream.ErrStopped`).
   Temporary failures (5xx, 429, network) keep it retrying, so they end
   in "still sending".

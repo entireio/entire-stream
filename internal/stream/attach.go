@@ -41,7 +41,9 @@ With --detach, starts streaming in the background, prints the live link,
 then waits up to 20 seconds for Entire to confirm it has the session and
 prints the stop command; if Entire hasn't confirmed by then, it says the
 session is still being sent, and the background stream carries on. It
-returns either way (useful from inside an agent session). Otherwise runs in the foreground; press Ctrl-C to stop. Because
+returns either way (useful from inside an agent session). If Entire refuses
+the session, or the background stream stops before Entire has it, it says
+why and exits non-zero. Otherwise runs in the foreground; press Ctrl-C to stop. Because
 attach does not own the agent process, it does not auto-close the session
 when the agent exits (stop it with Ctrl-C or the printed stop command);
 attaching again resumes from the last acked event.
@@ -91,7 +93,7 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 	var detach bool
 	flags := agentrun.NewFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.Define(flags)
-	flags.BoolVar(&detach, "detach", false, "run in the background, print the live link, and return once Entire has the session (or after 20 s)")
+	flags.BoolVar(&detach, "detach", false, "run in the background, print the live link, and return once Entire has the session (or after 20 s, or with why it stopped)")
 	pos, err := parseInterleaved(flags, args)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil

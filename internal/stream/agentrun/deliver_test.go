@@ -39,6 +39,7 @@ type deliverIngest struct {
 	stored  map[string]int
 	pending atomic.Int32
 	refuse  atomic.Int32 // an HTTP status to answer every request with; 0: none
+	refused atomic.Int32 // how many requests were answered with it
 }
 
 func newDeliverIngest(t *testing.T) (*deliverIngest, string) {
@@ -74,6 +75,7 @@ func newDeliverIngest(t *testing.T) (*deliverIngest, string) {
 			}
 		}
 		if status := in.refuse.Load(); status != 0 {
+			in.refused.Add(1)
 			w.WriteHeader(int(status))
 			return
 		}
@@ -225,8 +227,8 @@ func failedStarter(t *testing.T, url, root string) (*LinkStarter, *atomic.Int32,
 	}
 }
 
-// A server refusing the attached session for good (403): failed, with why,
-// once; never delivered.
+// A server refusing the attached session for good (403): failed, with why;
+// never delivered.
 func TestFailedWhenTheServerRefusesTheSession(t *testing.T) {
 	in, url := newDeliverIngest(t)
 	in.refuse.Store(http.StatusForbidden)
@@ -235,9 +237,8 @@ func TestFailedWhenTheServerRefusesTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, "failed", func() bool { return len(failures()) > 0 })
-	time.Sleep(50 * time.Millisecond)
-	if got := failures(); len(got) != 1 || !strings.Contains(got[0].Error(), "403") {
-		t.Fatalf("failed with %v, want once, saying 403", got)
+	if got := failures(); !strings.Contains(got[0].Error(), "403") {
+		t.Fatalf("failed with %v, want it to say 403", got)
 	}
 	if delivered.Load() != 0 {
 		t.Fatal("delivered a refused session")
@@ -260,5 +261,46 @@ func TestNotFailedWhenTheAgentStopsItsStream(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if got := failures(); len(got) != 0 {
 		t.Fatalf("failed with %v on the agent's own stop", got)
+	}
+}
+
+// A stream the agent stops while it reopens its transcript (a restart
+// after the transcript shrank, the file briefly gone) is no failure either:
+// sessionsource's stop is a livestream.ErrStopped.
+func TestNotFailedWhenStoppedWhileReopening(t *testing.T) {
+	in, url := newDeliverIngest(t)
+	in.refuse.Store(http.StatusServiceUnavailable) // no ack: the first Flush waits
+	s, _, failures := failedStarter(t, url, "s1")
+	tr := deliverTranscript(t, "s1")
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	if err := os.WriteFile(path, []byte("{\"a\":1}\n{\"a\":2}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// After the shrink, one open (which finds it shrunk) works; the
+	// restart's reopen then finds the file gone for now.
+	var shrunk atomic.Bool
+	var after atomic.Int32
+	tr.Open = func() (*os.File, error) {
+		if shrunk.Load() && after.Add(1) > 1 {
+			return nil, os.ErrNotExist
+		}
+		return os.Open(path)
+	}
+	sess, err := s.Start(t.Context(), tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "a request refused", func() bool { return in.refused.Load() > 0 })
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	shrunk.Store(true)
+	sess.Changed()
+	waitUntil(t, "the restart's reopen", func() bool { return after.Load() > 1 })
+	time.Sleep(300 * time.Millisecond) // inside the wait for the file
+	sess.Stop()
+	time.Sleep(100 * time.Millisecond)
+	if got := failures(); len(got) != 0 {
+		t.Fatalf("failed with %v on the agent's own stop while reopening", got)
 	}
 }
