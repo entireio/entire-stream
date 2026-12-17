@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.13.8-nightly.202612110619.1cbf12a83",
+  "checkpoint_id": "01MA1A0C313BVMHCTTM65BH51V",
+  "strategy": "manual-commit",
+  "branch": "peyton/console-transcript-compat",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "internal/claude/claude.go",
+    "internal/claude/plugin_prompt.go",
+    "internal/claude/queued.go",
+    "internal/claude/queued_test.go",
+    "internal/livestream/livestream.go",
+    "internal/livestream/state_test.go",
+    "internal/sessionsource/sessionsource.go",
+    "internal/sessionsource/source.go",
+    "internal/sessionsource/source_test.go",
+    "internal/stream/attach_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 179533,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7470374,
+    "output_tokens": 12691,
+    "api_call_count": 48
+  },
+  "redaction": {
+    "replacements": 166,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 2,
+      "credential_key": 0,
+      "credential_value": 54,
+      "credentialed_uri": 29,
+      "entropy": 81,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
