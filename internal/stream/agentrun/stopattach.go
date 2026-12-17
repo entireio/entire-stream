@@ -38,7 +38,7 @@ func StopAttach(repo, agent, id string, closing bool, wait time.Duration) (h liv
 		return livestream.Holder{}, false, err
 	}
 	defer root.Close()
-	h, held := settledHolder(root, id)
+	h, held := livestream.HeldBy(root, id)
 	switch {
 	case !held:
 		return h, false, fmt.Errorf("session %s:%s is not being streamed in this checkout", agent, id)
@@ -48,9 +48,9 @@ func StopAttach(repo, agent, id string, closing bool, wait time.Duration) (h liv
 	if err := signalAttach(h.PID, closing); err != nil {
 		return h, false, err
 	}
-	// Done once attach has let the session go: the lock free (a process
-	// that exited lets go even before it is reaped). A claim meanwhile
-	// waits out the probe (livestream.claimLock).
+	// Done once attach has let the session go: its record cleared on
+	// release (read, not probed, so a client claiming the session meanwhile
+	// isn't refused), or its process gone.
 	for deadline := time.Now().Add(wait); stillHolding(root, id, h.PID); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			return h, false, fmt.Errorf("the attach streaming session %s:%s (pid %d) is still running after %v", agent, id, h.PID, wait)
@@ -81,34 +81,11 @@ func closeOutcome(saved map[string]livestream.Saved, agent, id string, pid int) 
 	return true, nil
 }
 
-// stillHolding is whether process pid still holds session id's lock.
+// stillHolding is whether process pid still holds session id: its record
+// is still in the lock file and the process runs.
 func stillHolding(root *os.Root, id string, pid int) bool {
-	h, held := livestream.HeldBy(root, id)
-	return held && h.PID == pid
-}
-
-// holderSettle is how long a holder's record must hold still before stop
-// signals it: a new holder writes its own within an instant of taking the
-// lock, until which the record a crashed one left is still there.
-const holderSettle = 100 * time.Millisecond
-
-// settledHolder is session id's holder (livestream.HeldBy) once its record
-// has held still for holderSettle while the lock is held, so that a stale
-// record a new holder is about to replace names no one to signal.
-func settledHolder(root *os.Root, id string) (livestream.Holder, bool) {
-	h, held := livestream.HeldBy(root, id)
-	for range 5 {
-		if !held {
-			return h, false
-		}
-		time.Sleep(holderSettle)
-		again, still := livestream.HeldBy(root, id)
-		if still && again == h {
-			return h, true
-		}
-		h, held = again, still
-	}
-	return h, false
+	h, ok := livestream.ReadHolder(root, id)
+	return ok && h.PID == pid && processRunning(pid)
 }
 
 // sessionAgent is the agent whose log for session id is in repo's logs

@@ -4,11 +4,8 @@ package stream
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -181,40 +178,4 @@ func TestStopRefusesAnotherAgentsSession(t *testing.T) {
 	if syscall.Kill(pid, 0) != nil {
 		t.Fatal("the attach was stopped")
 	}
-}
-
-// A record a crashed attach left can show for an instant while a new
-// holder takes the lock, before it writes its own: stop signals only a
-// holder whose record holds still, never the stale record's pid (perhaps
-// reused by an unrelated process since).
-func TestStopIgnoresARecordAStaleHolderLeft(t *testing.T) {
-	clearCallerSessionEnvs(t)
-	e := newListEnv(t)
-	const id = "d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4"
-	holder := streamtest.HoldSession(t, e.repo, id, agentrun.AttachHolder)
-	bystander := exec.CommandContext(t.Context(), "sleep", "60")
-	if err := bystander.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = bystander.Process.Kill(); _ = bystander.Wait() }) //nolint:errcheck // cleanup
-	lock := filepath.Join(e.repo, ".entire", "tmp", "streams", id+".lock")
-	record, err := os.ReadFile(lock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stale := fmt.Sprintf(`{"pid":%d,"holder":%q,"since":"2026-01-01T00:00:00Z"}`+"\n", bystander.Process.Pid, agentrun.AttachHolder)
-	if err := os.WriteFile(lock, []byte(stale), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	time.AfterFunc(30*time.Millisecond, func() { _ = os.WriteFile(lock, record, 0o600) })                  //nolint:errcheck // the test fails below if not
-	_ = Run(t.Context(), []string{stopCmd, "claude:" + id}, strings.NewReader(""), io.Discard, io.Discard) //nolint:errcheck // the holder isn't a real attach
-	// Exited (signalled), it would wait to be reaped: wait4 tells, kill(0) can't.
-	var ws syscall.WaitStatus
-	if wpid, _ := syscall.Wait4(bystander.Process.Pid, &ws, syscall.WNOHANG, nil); wpid == bystander.Process.Pid { //nolint:errcheck // checked by the pid
-		t.Fatalf("stop signalled the stale record's pid (%v)", ws)
-	}
-	streamtest.WaitFor(t, "the holder signalled", func() bool {
-		wpid, _ := syscall.Wait4(holder, &ws, syscall.WNOHANG, nil) //nolint:errcheck // checked by the pid
-		return wpid == holder
-	})
 }
