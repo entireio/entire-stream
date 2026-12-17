@@ -1,0 +1,234 @@
+{
+  "info": {
+    "id": "ses_d7e8f25a1ffenTcpj7pqNJVddW",
+    "slug": "stellar-sailor",
+    "projectID": "cd594953c1ba54673365965add90460763d129da",
+    "directory": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+    "path": "",
+    "title": "New session - 2026-12-17T00:39:46.527Z",
+    "agent": "build",
+    "model": {
+      "id": "gemini-3-flash-preview",
+      "providerID": "google",
+      "variant": "default"
+    },
+    "version": "1.19.6",
+    "summary": {
+      "additions": 0,
+      "deletions": 0,
+      "files": 0
+    },
+    "cost": 0.00604225,
+    "tokens": {
+      "input": 8900,
+      "output": 72,
+      "reasoning": 51,
+      "cache": {
+        "read": 24465,
+        "write": 0
+      }
+    },
+    "time": {
+      "created": 1797467986527,
+      "updated": 1797467994268
+    }
+  },
+  "messages": [
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797467986535
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "google",
+          "modelID": "gemini-3-flash-preview"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_28170da67001QvBh7SGFWg2y6j",
+        "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "Reply with the single word hi.",
+          "id": "prt_28170da68001Xt9lq33TZmxqlD",
+          "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW",
+          "messageID": "msg_28170da67001QvBh7SGFWg2y6j"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_28170da67001QvBh7SGFWg2y6j",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups"
+        },
+        "cost": 0.00296825,
+        "tokens": {
+          "total": 16688,
+          "input": 4401,
+          "output": 1,
+          "reasoning": 51,
+          "cache": {
+            "write": 0,
+            "read": 12235
+          }
+        },
+        "modelID": "gemini-3-flash-preview",
+        "providerID": "google",
+        "time": {
+          "created": 1797467986680,
+          "completed": 1797467991237
+        },
+        "finish": "stop",
+        "id": "msg_28170daf80019gW77BaD2Iy4Tt",
+        "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW"
+      },
+      "parts": [
+        {
+          "snapshot": "576159ea4e51a6421900e1f1ff15cd51ad9d187d",
+          "type": "step-start",
+          "id": "prt_28170ec74001A7C1fyaxVMXa27",
+          "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW",
+          "messageID": "msg_28170daf80019gW77BaD2Iy4Tt"
+        },
+        {
+          "type": "text",
+          "text": "hi",
+          "time": {
+            "start": 1797467991157,
+            "end": 1797467991160
+          },
+          "id": "prt_28170ec75001S534TV4ts61R1s",
+          "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW",
+          "messageID": "msg_28170daf80019gW77BaD2Iy4Tt"
+        },
+        {
+          "reason": "stop",
+          "snapshot": "576159ea4e51a6421900e1f1ff15cd51ad9d187d",
+          "type": "step-finish",
+          "tokens": {
+            "total": 16688,
+            "input": 4401,
+            "output": 1,
+            "reasoning": 51,
+            "cache": {
+              "write": 0,
+              "read": 12235
+            }
+          },
+          "cost": 0.00296825,
+          "id": "prt_28170ec9c001HmcVFDD56IHd4l",
+          "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW",
+          "messageID": "msg_28170daf80019gW77BaD2Iy4Tt"
+        }
+      ]
+    },
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797467993981
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "google",
+          "modelID": "gemini-3-flash-preview"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_28170f77d001F1fvH8p07eADV0",
+        "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "Reply to the user with this exact message and nothing else (do not run any tools):\n\nStreaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): https://entire.com/gh/entireio/entire-stream/live/ses_d7e8f25a1ffenTcpj7pqNJVddW. Run /entire stream off to stop.",
+          "id": "prt_28170f77d0029id84P2qGeFcpz",
+          "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW",
+          "messageID": "msg_28170f77d001F1fvH8p07eADV0"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_28170f77d001F1fvH8p07eADV0",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups"
+        },
+        "cost": 0.003074,
+        "tokens": {
+          "total": 16800,
+          "input": 4499,
+          "output": 71,
+          "reasoning": 0,
+          "cache": {
+            "write": 0,
+            "read": 12230
+          }
+        },
+        "modelID": "gemini-3-flash-preview",
+        "providerID": "google",
+        "time": {
+          "created": 1797467994228,
+          "completed": 1797468003704
+        },
+        "finish": "stop",
+        "id": "msg_28170f874001QhcxawAkj0rPO9",
+        "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW"
+      },
+      "parts": [
+        {
+          "snapshot": "576159ea4e51a6421900e1f1ff15cd51ad9d187d",
+          "type": "step-start",
+          "id": "prt_281711b38001SggoEksIGAqJgu",
+          "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW",
+          "messageID": "msg_28170f874001QhcxawAkj0rPO9"
+        },
+        {
+          "type": "text",
+          "text": "Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): https://entire.com/gh/entireio/entire-stream/live/ses_d7e8f25a1ffenTcpj7pqNJVddW. Run /entire stream off to stop.",
+          "time": {
+            "start": 1797468003135,
+            "end": 1797468003442
+          },
+          "id": "prt_281711b3f001CMJggNQt7WxYja",
+          "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW",
+          "messageID": "msg_28170f874001QhcxawAkj0rPO9"
+        },
+        {
+          "reason": "stop",
+          "snapshot": "576159ea4e51a6421900e1f1ff15cd51ad9d187d",
+          "type": "step-finish",
+          "tokens": {
+            "total": 16800,
+            "input": 4499,
+            "output": 71,
+            "reasoning": 0,
+            "cache": {
+              "write": 0,
+              "read": 12230
+            }
+          },
+          "cost": 0.003074,
+          "id": "prt_281711ce2001aIllK49gg28C5N",
+          "sessionID": "ses_d7e8f25a1ffenTcpj7pqNJVddW",
+          "messageID": "msg_28170f874001QhcxawAkj0rPO9"
+        }
+      ]
+    }
+  ]
+}
