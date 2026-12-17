@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -58,7 +59,7 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if err := c.Status.toLog(logPath); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
-	if c.Out != nil {
+	if c.Out != nil && c.Options.OnAttachStart == nil {
 		if detached {
 			fmt.Fprintf(c.Out, "ok %s (%s)\n", s.Link(c.SessionID), c.Agent)
 		} else {
@@ -78,22 +79,71 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	}
 	defer signal.Stop(signals)
 
+	var end chan struct{}
+	if c.Options.OnAttachStart != nil {
+		end = make(chan struct{})
+	}
 	observed := make(chan error, 1)
-	go func() { observed <- c.Follow(followCtx, s, nil) }()
+	go func() { observed <- c.Follow(followCtx, s, end) }()
 
+	var onStart chan error
+	if c.Options.OnAttachStart != nil {
+		onStart = make(chan error, 1)
+		go func() {
+			onStart <- c.Options.OnAttachStart(followCtx, s, c.SessionID, c.Agent, c.Project.Repo, c.Status.Line, sync.OnceFunc(func() { close(end) }))
+		}()
+	}
+
+	err = waitForAttach(ctx, cancel, signals, observed, onStart, end, c.Status)
+	s.Client.Close()
+	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
+	return err
+}
+
+// waitForAttach joins both goroutines before their shared client is closed.
+// A bridge that signalled End gives Follow time to settle the transcript.
+func waitForAttach(ctx context.Context, cancel context.CancelFunc, signals <-chan os.Signal, observed, onStart <-chan error, end <-chan struct{}, status *Status) error {
 	var followErr error
+	var startErr error
 	select {
 	case followErr = <-observed:
+		cancel()
+		if onStart != nil {
+			startErr = <-onStart
+		}
+	case startErr = <-onStart:
+		select {
+		case <-end:
+			select {
+			case followErr = <-observed:
+			case <-signals:
+				cancel()
+				followErr = <-observed
+			case <-ctx.Done():
+				cancel()
+				followErr = <-observed
+			}
+		default:
+			cancel()
+			followErr = <-observed
+		}
 	case sig := <-signals:
-		c.Status.Printf("%v: stopping the stream without closing it; attach again to resume", sig)
+		status.Printf("%v: stopping the stream without closing it; attach again to resume", sig)
 		cancel()
 		followErr = <-observed
+		if onStart != nil {
+			startErr = <-onStart
+		}
 	case <-ctx.Done():
 		cancel()
 		followErr = <-observed
+		if onStart != nil {
+			startErr = <-onStart
+		}
 	}
-	s.Client.Close()
-	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
+	if startErr != nil {
+		return startErr
+	}
 	return followErr
 }
 

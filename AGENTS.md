@@ -8,8 +8,10 @@ streams.
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream codex`, `entire stream opencode`, `entire stream
   <agent>:<id>` (a shortcut for the agent's resume), `entire stream attach
-  [--detach] [<agent>:<id>]` (follow an already-running session in this
-  checkout without launching the agent), `entire stream list [--live]`, `entire stream
+  [--detach | --console] [<agent>:<id>]` (follow an already-running session
+  in this checkout without launching the agent, and with `--console` bridge
+  `entire-api`'s `/api/v1` console host routes over stdin/stdout NDJSON for
+  an external agent plugin), `entire stream list [--live]`, `entire stream
   agent-help`, `entire stream agent-guide`, `entire stream init-agents
   [--pi]`). It installs no hooks; the one agent extension, Pi's, is written
   only on `init-agents --pi`.
