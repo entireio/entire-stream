@@ -1,0 +1,1 @@
+"Reply with just the word ready. This is a test of entire stream attach."
