@@ -1,0 +1,53 @@
+built step 2 as its own change - why is it its own change, i thought it went on 119?
+
+---
+
+yes
+
+---
+
+yes
+
+---
+
+did you test 119
+
+---
+
+do all 3
+
+---
+
+yes
+
+---
+
+why is the confidence so low
+
+---
+
+why is the confidence so low?? maybe you can verify with whats left
+
+---
+
+so then lets redo the design
+
+---
+
+yes
+
+---
+
+dismss with note then
+
+---
+
+ia it ready for human reviw?
+
+---
+
+yes
+
+---
+
+yes, fix all and stop orphaned test workers
