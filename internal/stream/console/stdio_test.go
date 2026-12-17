@@ -50,6 +50,7 @@ type fakeConsoleAPI struct {
 	failRegisterUntil int
 	registerCalls     int
 	registeredAgent   *livestream.HostAgent
+	reportedAgent     *livestream.HostAgent
 	phases            []string
 	lastControl       *livestream.HostControl
 	events            []livestream.HostEvent
@@ -114,6 +115,7 @@ func newFakeConsoleAPI(t *testing.T) (*fakeConsoleAPI, *httptest.Server) {
 		f.mu.Lock()
 		f.phases = append(f.phases, body.Phase)
 		f.lastControl = body.Control
+		f.reportedAgent = body.Agent
 		f.mu.Unlock()
 		writeTestJSON(t, w, map[string]any{"ok": true})
 	})
@@ -341,7 +343,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected ready: %+v", ready)
 	}
 
-	api.checkRegistration(t)
+	api.checkCapabilities(t, false)
 
 	badSeq := api.queuePrompt("/clear")
 	wantSeq := `"seq":` + strconv.FormatInt(badSeq, 10)
@@ -376,6 +378,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	api.waitFor(t, "active phase", func() bool {
 		return len(api.phases) > 0 && api.phases[len(api.phases)-1] == "active"
 	})
+	api.checkCapabilities(t, true)
 
 	const testReqID = "req-1"
 	sendIn(stdioInMsg{Kind: permissionAsk, RequestID: testReqID, Tool: "Shell", Summary: "echo hi", SummaryTruncated: true})
@@ -963,16 +966,19 @@ func TestMalformedPermissionDecisionsReported(t *testing.T) {
 	}
 }
 
-func (f *fakeConsoleAPI) checkRegistration(t *testing.T) {
+func (f *fakeConsoleAPI) checkCapabilities(t *testing.T, report bool) {
 	t.Helper()
 	f.mu.Lock()
 	agent := f.registeredAgent
+	if report {
+		agent = f.reportedAgent
+	}
 	f.mu.Unlock()
 	if agent == nil || agent.Capabilities == nil {
-		t.Fatal("missing capabilities at registration")
+		t.Fatal("missing Console capabilities")
 	}
 	caps := agent.Capabilities
 	if !caps.Prompt || !caps.Stop || !caps.Decision || !caps.End || !slices.Equal(caps.Commands, []string{"/compact", "/cost", testModelCmd}) {
-		t.Fatalf("unexpected registration: %+v", caps)
+		t.Fatalf("unexpected capabilities: %+v", caps)
 	}
 }

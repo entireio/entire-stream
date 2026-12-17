@@ -180,10 +180,10 @@ type HostCapabilities struct {
 
 // HostAgent is the agent a host runs.
 type HostAgent struct {
-	Capabilities *HostCapabilities `json:"capabilities,omitempty"`
 	Name         string            `json:"name"`
 	Version      string            `json:"version,omitempty"`
 	Model        string            `json:"model,omitempty"`
+	Capabilities *HostCapabilities `json:"capabilities,omitempty"`
 }
 
 // HostRegister is host/register's body.
