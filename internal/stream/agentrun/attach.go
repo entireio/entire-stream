@@ -72,6 +72,20 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if err := c.Status.toLog(logPath); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
+	// The signals first: once the link is out, a stop (or a plugin's off)
+	// may come at once, and SIGUSR1's default would end attach unclosed.
+	signals := make(chan os.Signal, 4)
+	if detached {
+		ignoreDetachedSignals()
+		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	} else {
+		signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	}
+	if closeRequest != nil {
+		signal.Notify(signals, closeRequest)
+	}
+	defer signal.Stop(signals)
+
 	var say func(string) // the detached worker's stdout is the startup pipe, gone after the link
 	if c.Out != nil {
 		if detached {
@@ -84,18 +98,6 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	}
 	followCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	signals := make(chan os.Signal, 4)
-	if detached {
-		ignoreDetachedSignals()
-		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	} else {
-		signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	}
-	if closeRequest != nil {
-		signal.Notify(signals, closeRequest)
-	}
-	defer signal.Stop(signals)
 
 	var ended <-chan struct{} // nil, never closed, without --host-pid
 	if c.Options.HostPID > 0 {
