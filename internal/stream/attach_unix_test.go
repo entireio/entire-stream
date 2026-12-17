@@ -175,20 +175,7 @@ func TestAttachCodexCtrlCMidTurnClosesAtOnce(t *testing.T) {
 	clearCallerSessionEnvs(t)
 	e := newListEnv(t)
 	const id = "019d0000-0000-7000-8000-0000000000c1"
-	codexHome := filepath.Join(t.TempDir(), "codex-home")
-	t.Setenv("CODEX_HOME", codexHome)
-	rollout := streamtest.WriteCodexRollout(t, codexHome, id, e.repo)
-	meta := `{"timestamp":"2030-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":"` + id + `","cwd":"` + strings.ReplaceAll(e.repo, `\`, `\\`) + `","source":"cli"}}`
-	turn := strings.Join([]string{
-		meta,
-		`{"timestamp":"2030-01-02T03:04:06.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
-		`{"timestamp":"2030-01-02T03:04:06.000Z","type":"turn_context","payload":{"turn_id":"t1","model":"model-1"}}`,
-		`{"timestamp":"2030-01-02T03:04:07.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"still working"}]}}`,
-		`{"timestamp":"2030-01-02T03:04:07.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"still working"}]}}}`,
-	}, "\n") + "\n"
-	if err := os.WriteFile(rollout, []byte(turn), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	codexRollout(t, e, id, true)
 	took, _, errout := attachThenCtrlC(t, e.in, "codex:"+id, id)
 	if took > 15*time.Second {
 		t.Fatalf("attach took %v after Ctrl-C, want the running turn not waited for", took)
@@ -201,6 +188,83 @@ func TestAttachCodexCtrlCMidTurnClosesAtOnce(t *testing.T) {
 	if !strings.Contains(errout, "'entire stream attach codex:"+id+"'") || strings.Contains(errout, "-- resume") {
 		t.Fatalf("stderr = %q, want attach's own command to stream it again", errout)
 	}
+	if stored := e.in.Stored(id); len(stored) == 0 || stored[len(stored)-1] != streamtest.KindClose {
+		t.Fatalf("stored kinds = %v, want the session closed", stored)
+	}
+}
+
+// codexRollout writes a Codex session's rollout in this checkout: a turn
+// that has finished, or (running) one still going.
+func codexRollout(t *testing.T, e *listEnv, id string, running bool) {
+	t.Helper()
+	codexHome := filepath.Join(t.TempDir(), "codex-home")
+	t.Setenv("CODEX_HOME", codexHome)
+	rollout := streamtest.WriteCodexRollout(t, codexHome, id, e.repo)
+	lines := []string{
+		`{"timestamp":"2030-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":"` + id + `","cwd":"` + strings.ReplaceAll(e.repo, `\`, `\\`) + `","source":"cli"}}`,
+		`{"timestamp":"2030-01-02T03:04:06.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}`,
+		`{"timestamp":"2030-01-02T03:04:06.000Z","type":"turn_context","payload":{"turn_id":"t1","model":"model-1"}}`,
+		`{"timestamp":"2030-01-02T03:04:07.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"still working"}]}}`,
+		`{"timestamp":"2030-01-02T03:04:07.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"still working"}]}}}`,
+	}
+	if !running {
+		lines = append(lines, `{"timestamp":"2030-01-02T03:04:08.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}`)
+	}
+	if err := os.WriteFile(rollout, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A Ctrl-C on an attached Codex session between turns closes it promptly,
+// and says nothing of a cut turn.
+func TestAttachCodexCtrlCIdleCloses(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "019d0000-0000-7000-8000-0000000000c2"
+	codexRollout(t, e, id, false)
+	took, _, errout := attachThenCtrlC(t, e.in, "codex:"+id, id)
+	if took > 15*time.Second {
+		t.Fatalf("attach took %v after Ctrl-C", took)
+	}
+	if strings.Contains(errout, "without the rest of") {
+		t.Fatalf("stderr = %q, want no cut turn", errout)
+	}
+	if stored := e.in.Stored(id); len(stored) == 0 || stored[len(stored)-1] != streamtest.KindClose {
+		t.Fatalf("stored kinds = %v, want the session closed", stored)
+	}
+}
+
+// stop --close on a detached Codex attach whose turn still runs closes it
+// at once, as a Ctrl-C does: the close request ends the turn's drain too.
+func TestStopCloseCodexMidTurn(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "019d0000-0000-7000-8000-0000000000c3"
+	codexRollout(t, e, id, true)
+	var out bytes.Buffer
+	if err := agentrun.DetachAttach(t.Context(), agentrun.DetachAttachConfig{
+		Bin:  os.Args[0],
+		Args: []string{detachHelperRun, "--", attachCmd, hostPIDFlag, strconv.Itoa(os.Getpid()), "codex:" + id},
+		Ref:  "codex:" + id,
+		Out:  &out,
+	}); err != nil {
+		t.Fatalf("DetachAttach: %v", err)
+	}
+	m := regexp.MustCompile(`pid ([0-9]+)`).FindStringSubmatch(out.String())
+	if m == nil {
+		t.Fatalf("stdout = %q, want pid", out.String())
+	}
+	pid, _ := strconv.Atoi(m[1]) //nolint:errcheck // digits by the pattern
+	streamtest.WaitFor(t, "history delivered", func() bool { return len(e.in.Events(id)) >= 1 })
+	start := time.Now()
+	var stopOut bytes.Buffer
+	if err := Run(t.Context(), []string{stopCmd, closeFlag, "codex:" + id}, strings.NewReader(""), &stopOut, &stopOut); err != nil {
+		t.Fatalf("stop --close: %v (%s)", err, stopOut.String())
+	}
+	if took := time.Since(start); took > 15*time.Second {
+		t.Fatalf("stop --close took %v, want the running turn not waited for", took)
+	}
+	reaped(t, pid)
 	if stored := e.in.Stored(id); len(stored) == 0 || stored[len(stored)-1] != streamtest.KindClose {
 		t.Fatalf("stored kinds = %v, want the session closed", stored)
 	}
