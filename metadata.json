@@ -1,0 +1,69 @@
+{
+  "cli_version": "0.13.8-nightly.202612110619.1cbf12a83",
+  "checkpoint_id": "01MA1BBPDJER61QE2C4VRXMY0E",
+  "strategy": "manual-commit",
+  "branch": "peyton/attach-end-on-eof",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/specs/stream-command.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/agentguide/pi-extension.ts",
+    "internal/agentguide/piext_test.go",
+    "internal/livestream/state.go",
+    "internal/stream/agentrun/attach.go",
+    "internal/stream/agentrun/detach_other.go",
+    "internal/stream/agentrun/detach_unix.go",
+    "internal/stream/agentrun/detach_windows.go",
+    "internal/stream/agentrun/endfront.go",
+    "internal/stream/agentrun/endfront_other.go",
+    "internal/stream/agentrun/endfront_unix.go",
+    "internal/stream/agentrun/endfront_unix_test.go",
+    "internal/stream/agentrun/flags.go",
+    "internal/stream/agentrun/launch.go",
+    "internal/stream/agentrun/winddown_test.go",
+    "internal/stream/attach.go",
+    "internal/stream/attach_unix_test.go",
+    "internal/stream/stream.go",
+    "internal/stream/stream_test.go",
+    "plugins/claude-code/README.md",
+    "plugins/claude-code/hooks/register.test.ts",
+    "plugins/claude-code/hooks/register.ts",
+    "plugins/opencode/README.md",
+    "plugins/opencode/entire-stream.test.mjs",
+    "plugins/opencode/entire-stream.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 8705,
+    "cache_read_tokens": 0,
+    "output_tokens": 220,
+    "api_call_count": 1
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
