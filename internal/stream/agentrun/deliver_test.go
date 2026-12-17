@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,6 +38,7 @@ type deliverIngest struct {
 	held    map[string]chan struct{}
 	stored  map[string]int
 	pending atomic.Int32
+	refuse  atomic.Int32 // an HTTP status to answer every request with; 0: none
 }
 
 func newDeliverIngest(t *testing.T) (*deliverIngest, string) {
@@ -70,6 +72,10 @@ func newDeliverIngest(t *testing.T) (*deliverIngest, string) {
 			if r.Context().Err() != nil {
 				return
 			}
+		}
+		if status := in.refuse.Load(); status != 0 {
+			w.WriteHeader(int(status))
+			return
 		}
 		in.mu.Lock()
 		defer in.mu.Unlock()
@@ -199,4 +205,60 @@ func TestDeliveredAfterARestartBeforeTheFirstAck(t *testing.T) {
 	}
 	defer second.Stop()
 	waitUntil(t, "the restarted stream reported", func() bool { return delivered.Load() == 1 })
+}
+
+// failedStarter is deliverStarter noting what failed is called with.
+func failedStarter(t *testing.T, url, root string) (*LinkStarter, *atomic.Int32, func() []error) {
+	t.Helper()
+	s, delivered := deliverStarter(t, url, root)
+	var mu sync.Mutex
+	var errs []error
+	s.failed = func(err error) {
+		mu.Lock()
+		errs = append(errs, err)
+		mu.Unlock()
+	}
+	return s, delivered, func() []error {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(errs)
+	}
+}
+
+// A server refusing the attached session for good (403): failed, with why,
+// once; never delivered.
+func TestFailedWhenTheServerRefusesTheSession(t *testing.T) {
+	in, url := newDeliverIngest(t)
+	in.refuse.Store(http.StatusForbidden)
+	s, delivered, failures := failedStarter(t, url, "s1")
+	if _, err := s.Start(t.Context(), deliverTranscript(t, "s1")); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "failed", func() bool { return len(failures()) > 0 })
+	time.Sleep(50 * time.Millisecond)
+	if got := failures(); len(got) != 1 || !strings.Contains(got[0].Error(), "403") {
+		t.Fatalf("failed with %v, want once, saying 403", got)
+	}
+	if delivered.Load() != 0 {
+		t.Fatal("delivered a refused session")
+	}
+}
+
+// A stream the agent stops (a restart) before its first ack is no failure:
+// the next Start tries again.
+func TestNotFailedWhenTheAgentStopsItsStream(t *testing.T) {
+	in, url := newDeliverIngest(t)
+	release := in.hold("s1")
+	t.Cleanup(release)
+	s, _, failures := failedStarter(t, url, "s1")
+	sess, err := s.Start(t.Context(), deliverTranscript(t, "s1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "a request held", func() bool { return in.pending.Load() > 0 })
+	sess.Stop()
+	time.Sleep(100 * time.Millisecond)
+	if got := failures(); len(got) != 0 {
+		t.Fatalf("failed with %v on the agent's own stop", got)
+	}
 }

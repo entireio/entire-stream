@@ -944,7 +944,9 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   `detachAckTimeout`) for its `streaming` line, the server's ack of the
   attached session's content so far, and
   prints the PID with "streaming" or "still sending", and returns without
-  waiting for the worker.
+  waiting for the worker. A worker whose attached stream ended for good
+  before its first ack (`LinkStarter.failed`) exits with an `error <why>`
+  line, which `DetachAttach` returns as an error.
   With no reference given, reads the caller's session-ID environment
   variable (`claude.SessionEnv`, `codex.SessionEnv`, `opencode.SessionEnv`,
   `pi.SessionEnv`, or `cursor.SessionEnv`) when unambiguous.

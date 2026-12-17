@@ -208,9 +208,13 @@ type LinkStarter struct {
 	// reported without a request.
 	deliverID string
 	delivered func()
-	reported  atomic.Bool
-	mu        sync.Mutex
-	ids       []string
+	// failed, if set, is called when that Flush finds the stream ended
+	// for good before its first ack (refused, unauthorized: not a stop by
+	// the run or the agent's restart, ErrStopped), with why.
+	failed   func(error)
+	reported atomic.Bool
+	mu       sync.Mutex
+	ids      []string
 }
 
 // Started returns the IDs of the sessions Started so far.
@@ -237,8 +241,17 @@ func (s *LinkStarter) Start(ctx context.Context, t sessionsource.Transcript) (se
 	}
 	if s.delivered != nil && t.SessionID == s.deliverID && !s.reported.Load() {
 		go func() {
-			if sess.Flush(ctx) == nil && s.reported.CompareAndSwap(false, true) {
-				s.delivered()
+			err := sess.Flush(ctx)
+			switch {
+			case err == nil:
+				if s.reported.CompareAndSwap(false, true) {
+					s.delivered()
+				}
+			case ctx.Err() != nil, errors.Is(err, livestream.ErrStopped):
+				// Stopped: by the run, or by the agent restarting its
+				// stream (the next Start tries again).
+			case s.failed != nil && !s.reported.Load():
+				s.failed(err)
 			}
 		}()
 	}

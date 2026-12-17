@@ -102,6 +102,18 @@ func Attach(ctx context.Context, c AttachConfig) error {
 			fmt.Fprintln(c.Out, StreamingLine)
 		}
 	}
+	// A detached worker whose session's stream ended for good before any
+	// ack stops, saying why: its parent (DetachAttach) reports that instead
+	// of "still sending". Foreground attach goes on (follow-up 175).
+	failed := make(chan error, 1)
+	if detached {
+		s.Starter.failed = func(err error) {
+			select {
+			case failed <- err:
+			default:
+			}
+		}
+	}
 	followCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -127,6 +139,16 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	case <-ctx.Done():
 		cancel()
 		followErr = <-observed
+	case err := <-failed:
+		if inner := errors.Unwrap(err); inner != nil {
+			err = inner // without sessionsource's "flushing session" prefix
+		}
+		c.Status.Printf("not streaming session %s: %v", c.SessionID, err)
+		cancel()
+		if ferr := <-observed; ferr != nil && !errors.Is(ferr, context.Canceled) {
+			c.Status.Printf("follow: %v", ferr)
+		}
+		followErr = err // the parent says whose and where
 	}
 	outMu.Lock()
 	stopped = true

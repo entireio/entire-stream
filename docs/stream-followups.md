@@ -1586,10 +1586,10 @@ Edge cases, checks and tidying.
     good (a refusal, a stream stopped by an error), print `entire stream:
     not streaming: <why>` on foreground stdout and show it in the plugins.
     Why: the plugins now stay `● streaming (starting)` honestly, but say
-    nothing about why until the child exits, and `attach --detach` says
-    "still sending" after 20 s for a send that will never succeed. Where:
-    `stream/agentrun` (`LinkStarter`, `Attach`, `DetachAttach`), the three
-    plugins.
+    nothing about why until the child exits (`attach --detach` already
+    reports it: its worker exits on `LinkStarter.failed`). Where:
+    `stream/agentrun` (`Attach`, using `LinkStarter.failed` in the
+    foreground too), the three plugins.
 
 - **176. Foreground attach dies on SIGPIPE if its reader is gone.**
     _(Command shape)_ What: ignore SIGPIPE in foreground attach too, or

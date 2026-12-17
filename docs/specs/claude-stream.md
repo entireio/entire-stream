@@ -1561,7 +1561,13 @@ and cloud sessions, and long-running sessions).
   prints `started in the background (pid …), still sending the session to
   Entire` with the stop hint instead and leaves the worker running (an
   interrupt before the link kills it). A worker that exits first is an
-  error (non-zero exit), with the `error <why>` line it wrote if any.
+  error (non-zero exit), with the `error <why>` line it wrote if any. The
+  worker exits at once, writing why, when the attached session's stream
+  ends for good before its first ack (the server refused it, or
+  credentials failed): `LinkStarter`'s `failed`, a `Flush` error that is
+  not a stop by the run or the agent's restart (`livestream.ErrStopped`).
+  Temporary failures (5xx, 429, network) keep it retrying, so they end
+  in "still sending".
   Otherwise, streaming or still sending, it exits 0 without waiting for the
   worker, so an agent asked in chat ("stream this to Entire") can return
   the link and continue the session (the plugins run foreground attach).

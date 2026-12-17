@@ -283,10 +283,9 @@ func TestBinaryDetachSaysStillSendingUntilAcked(t *testing.T) {
 }
 
 // --detach whose worker ends before the server acked anything: an error,
-// exit 1, not success. And one the server refuses for good (403): today
-// the worker's stream stops (its log says why) but the worker stays, so
-// --detach says still sending, which follow-up 175 is to fix; this pins
-// it until then.
+// exit 1, not success. Stopped by a signal, the worker gives no reason;
+// refused for good (403), it stops at once and says why, well before the
+// 20 s ack timeout.
 func TestBinaryDetachFailsWhenTheWorkerStops(t *testing.T) {
 	e := newBinEnv(t, "")
 	const stoppedID, forbiddenID = "b5b5b5b5-b5b5-4b5b-8b5b-b5b5b5b5b5b5", "b6b6b6b6-b6b6-4b6b-8b6b-b6b6b6b6b6b6"
@@ -321,15 +320,15 @@ func TestBinaryDetachFailsWhenTheWorkerStops(t *testing.T) {
 		}
 	})
 
-	t.Run("refused for good (follow-up 175)", func(t *testing.T) {
+	t.Run("refused for good", func(t *testing.T) {
 		forbidding, api := streamtest.NewIngest(t)
 		forbidding.FailNext(1_000_000, 403)
-		out, _, err := e.detach(t, []string{"ENTIRE_STREAM_API=" + api}, "claude:"+forbiddenID)
-		if err != nil || !strings.Contains(out, "still sending the session to Entire") {
-			t.Fatalf("exit %d, output = %q: follow-up 175 changed this; update the test", exitCode(err), out)
+		out, took, err := e.detach(t, []string{"ENTIRE_STREAM_API=" + api}, "claude:"+forbiddenID)
+		if exitCode(err) != 1 || !strings.Contains(out, "stopped before Entire had the session") || !strings.Contains(out, "403") {
+			t.Fatalf("exit %d, output = %q, want exit 1 and why (403)", exitCode(err), out)
 		}
-		if logs := streamtest.StatusLogs(t, e.repo); !strings.Contains(logs, "live stream "+forbiddenID+" stopped: server refused the events: 403") {
-			t.Fatalf("the worker's log doesn't say why it stopped:\n%s", logs)
+		if took > 10*time.Second {
+			t.Fatalf("returned after %v: waited out the ack timeout", took)
 		}
 	})
 }
