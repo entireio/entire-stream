@@ -1,0 +1,393 @@
+{
+  "info": {
+    "id": "ses_d7d0a488bffe1GtdsW3x89hzI0",
+    "slug": "witty-wizard",
+    "projectID": "cd594953c1ba54673365965add90460763d129da",
+    "directory": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+    "path": "",
+    "title": "New session - 2026-12-17T07:44:31.092Z",
+    "agent": "build",
+    "model": {
+      "id": "gemini-3-flash-preview",
+      "providerID": "google",
+      "variant": "default"
+    },
+    "version": "1.19.6",
+    "summary": {
+      "additions": 0,
+      "deletions": 0,
+      "files": 0
+    },
+    "cost": 0.012822,
+    "tokens": {
+      "input": 16890,
+      "output": 1,
+      "reasoning": 1458,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    },
+    "time": {
+      "created": 1797493471092,
+      "updated": 1797493713291
+    }
+  },
+  "messages": [
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797493471100
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "google",
+          "modelID": "gemini-3-flash-preview"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_282f5b77c001hnDBz5HArs5Hch",
+        "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "Reply with the single word hi.",
+          "id": "prt_282f5b77e001WWFsCw0og9ujGl",
+          "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0",
+          "messageID": "msg_282f5b77c001hnDBz5HArs5Hch"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_282f5b77c001hnDBz5HArs5Hch",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups"
+        },
+        "cost": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        },
+        "modelID": "gemini-3-flash-preview",
+        "providerID": "google",
+        "time": {
+          "created": 1797493471542,
+          "completed": 1797493544256
+        },
+        "error": {
+          "name": "APIError",
+          "data": {
+            "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3-flash, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in 14m16.576858028s.",
+            "statusCode": 429,
+            "isRetryable": true,
+            "responseHeaders": {
+              "alt-svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000",
+              "content-length": "1636",
+              "content-type": "text/event-stream",
+              "date": "Thu, 17 Dec 2026 07:45:43 GMT",
+              "server": "scaffolding on HTTPServer2",
+              "server-timing": "gfet4t7; dur=126",
+              "vary": "Origin, X-Origin, Referer",
+              "x-content-type-options": "nosniff",
+              "x-frame-options": "SAMEORIGIN",
+              "x-xss-protection": "0"
+            },
+            "responseBody": "{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3-flash, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 14m16.576858028s.\",\n    \"status\": \"RESOURCE_EXHAUSTED\",\n    \"details\": [\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.Help\",\n        \"links\": [\n          {\n            \"description\": \"Learn more about Gemini API quotas\",\n            \"url\": \"https://aistudio.google.com/docs/rate-limits\"\n          }\n        ]\n      },\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\",\n        \"violations\": [\n          {\n            \"description\": \"Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\",\n            \"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\",\n            \"quotaId\": \"GenerateRequestsPerDayPerProjectPerModel-FreeTier\",\n            \"quotaDimensions\": {\n              \"model\": \"gemini-3-flash\",\n              \"location\": \"global\"\n            },\n            \"quotaValue\": \"20\"\n          }\n        ]\n      },\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.RetryInfo\",\n        \"retryDelay\": \"856s\"\n      }\n    ]\n  }\n}\n",
+            "metadata": {
+              "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:streamGenerateContent?alt=sse"
+            }
+          }
+        },
+        "id": "msg_282f5b936001z1UegDCmgZ5vG0",
+        "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0"
+      },
+      "parts": []
+    },
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797493546919
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "google",
+          "modelID": "gemini-3-flash-preview"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_282f6dfa7001fwQZMpGfeDXNHu",
+        "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "Reply to the user with this exact message and nothing else (do not run any tools):\n\nStreaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): https://entire.com/gh/entireio/entire-stream/live/ses_d7d0a488bffe1GtdsW3x89hzI0. Run /entire stream off to stop.",
+          "id": "prt_282f6dfa7002LIjrWyP9b23vUu",
+          "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0",
+          "messageID": "msg_282f6dfa7001fwQZMpGfeDXNHu"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_282f6dfa7001fwQZMpGfeDXNHu",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups"
+        },
+        "cost": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        },
+        "modelID": "gemini-3-flash-preview",
+        "providerID": "google",
+        "time": {
+          "created": 1797493547184,
+          "completed": 1797493616942
+        },
+        "error": {
+          "name": "APIError",
+          "data": {
+            "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3-flash, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in 13m3.892419284s.",
+            "statusCode": 429,
+            "isRetryable": true,
+            "responseHeaders": {
+              "alt-svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000",
+              "content-length": "1635",
+              "content-type": "text/event-stream",
+              "date": "Thu, 17 Dec 2026 07:46:56 GMT",
+              "server": "scaffolding on HTTPServer2",
+              "server-timing": "gfet4t7; dur=122",
+              "vary": "Origin, X-Origin, Referer",
+              "x-content-type-options": "nosniff",
+              "x-frame-options": "SAMEORIGIN",
+              "x-xss-protection": "0"
+            },
+            "responseBody": "{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3-flash, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 13m3.892419284s.\",\n    \"status\": \"RESOURCE_EXHAUSTED\",\n    \"details\": [\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.Help\",\n        \"links\": [\n          {\n            \"description\": \"Learn more about Gemini API quotas\",\n            \"url\": \"https://aistudio.google.com/docs/rate-limits\"\n          }\n        ]\n      },\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\",\n        \"violations\": [\n          {\n            \"description\": \"Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\",\n            \"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\",\n            \"quotaId\": \"GenerateRequestsPerDayPerProjectPerModel-FreeTier\",\n            \"quotaDimensions\": {\n              \"model\": \"gemini-3-flash\",\n              \"location\": \"global\"\n            },\n            \"quotaValue\": \"20\"\n          }\n        ]\n      },\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.RetryInfo\",\n        \"retryDelay\": \"783s\"\n      }\n    ]\n  }\n}\n",
+            "metadata": {
+              "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:streamGenerateContent?alt=sse"
+            }
+          }
+        },
+        "id": "msg_282f6e0b0001YaFa57qRH4jXvA",
+        "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0"
+      },
+      "parts": []
+    },
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797493628382
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "google",
+          "modelID": "gemini-3-flash-preview"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_282f81dde001uTnCvAAxm00ZEr",
+        "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "Reply to the user with this exact message and nothing else (do not run any tools):\n\nStopped streaming this session to Entire (the session remains resumable).",
+          "id": "prt_282f81dde002bzVRBf2kEKdsju",
+          "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0",
+          "messageID": "msg_282f81dde001uTnCvAAxm00ZEr"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_282f81dde001uTnCvAAxm00ZEr",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups"
+        },
+        "cost": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        },
+        "modelID": "gemini-3-flash-preview",
+        "providerID": "google",
+        "time": {
+          "created": 1797493628642,
+          "completed": 1797493699943
+        },
+        "error": {
+          "name": "APIError",
+          "data": {
+            "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3-flash, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\nPlease retry in 11m40.959383269s.",
+            "statusCode": 429,
+            "isRetryable": true,
+            "responseHeaders": {
+              "alt-svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000",
+              "content-length": "1636",
+              "content-type": "text/event-stream",
+              "date": "Thu, 17 Dec 2026 07:48:19 GMT",
+              "server": "scaffolding on HTTPServer2",
+              "server-timing": "gfet4t7; dur=126",
+              "vary": "Origin, X-Origin, Referer",
+              "x-content-type-options": "nosniff",
+              "x-frame-options": "SAMEORIGIN",
+              "x-xss-protection": "0"
+            },
+            "responseBody": "{\n  \"error\": {\n    \"code\": 429,\n    \"message\": \"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3-flash, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 11m40.959383269s.\",\n    \"status\": \"RESOURCE_EXHAUSTED\",\n    \"details\": [\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.Help\",\n        \"links\": [\n          {\n            \"description\": \"Learn more about Gemini API quotas\",\n            \"url\": \"https://aistudio.google.com/docs/rate-limits\"\n          }\n        ]\n      },\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.QuotaFailure\",\n        \"violations\": [\n          {\n            \"description\": \"Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\",\n            \"quotaMetric\": \"generativelanguage.googleapis.com/generate_content_free_tier_requests\",\n            \"quotaId\": \"GenerateRequestsPerDayPerProjectPerModel-FreeTier\",\n            \"quotaDimensions\": {\n              \"location\": \"global\",\n              \"model\": \"gemini-3-flash\"\n            },\n            \"quotaValue\": \"20\"\n          }\n        ]\n      },\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.RetryInfo\",\n        \"retryDelay\": \"700s\"\n      }\n    ]\n  }\n}\n",
+            "metadata": {
+              "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:streamGenerateContent?alt=sse"
+            }
+          }
+        },
+        "id": "msg_282f81ee2001OYSlqkkzVxyXrl",
+        "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0"
+      },
+      "parts": []
+    },
+    {
+      "info": {
+        "role": "user",
+        "time": {
+          "created": 1797493713085
+        },
+        "agent": "build",
+        "model": {
+          "providerID": "google",
+          "modelID": "gemini-3-flash-preview"
+        },
+        "summary": {
+          "diffs": []
+        },
+        "id": "msg_282f968bd001wJAfY71HY0XFA8",
+        "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "text": "Reply to the user with this exact message and nothing else (do not run any tools):\n\nStreaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): https://entire.com/gh/entireio/entire-stream/live/ses_d7d0a488bffe1GtdsW3x89hzI0. Run /entire stream off to stop.",
+          "id": "prt_282f968bd002jErLkScG1DjUVK",
+          "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0",
+          "messageID": "msg_282f968bd001wJAfY71HY0XFA8"
+        }
+      ]
+    },
+    {
+      "info": {
+        "parentID": "msg_282f968bd001wJAfY71HY0XFA8",
+        "role": "assistant",
+        "mode": "build",
+        "agent": "build",
+        "path": {
+          "cwd": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups",
+          "root": "/Users/peytonmontei/dev/entire/devenv/entireio/entire-stream/peyton/followups"
+        },
+        "cost": 0.012822,
+        "tokens": {
+          "total": 18349,
+          "input": 16890,
+          "output": 1,
+          "reasoning": 1458,
+          "cache": {
+            "write": 0,
+            "read": 0
+          }
+        },
+        "modelID": "gemini-3-flash-preview",
+        "providerID": "google",
+        "time": {
+          "created": 1797493713248,
+          "completed": 1797493723593
+        },
+        "finish": "stop",
+        "id": "msg_282f96960001uLBixolTw4Dgps",
+        "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0"
+      },
+      "parts": [
+        {
+          "snapshot": "8018550c4e611529e552df52f823ee89089acce3",
+          "type": "step-start",
+          "id": "prt_282f9831d001Bb2MTZgIlqPu4i",
+          "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0",
+          "messageID": "msg_282f96960001uLBixolTw4Dgps"
+        },
+        {
+          "type": "reasoning",
+          "text": "**Parsing conflicting user instructions**\n\nEvaluating the prompt's contradictory commands, I see a direct conflict between outputting just \"hi\" versus three specific messages. I need to determine how to prioritize these instructions while respecting the constraint to avoid running any tools, ensuring my final response remains accurate and aligned with the user's explicit parameters.\n\n**Weighing precedence of conflicting directives**\n\nI am analyzing the sequence of mutually exclusive demands, from the single-word greeting to the plugin status messages. I must decide whether to follow the initial command or the later specific template strings while adhering strictly to the constraint against executing tools.\n\n",
+          "time": {
+            "start": 1797493719841,
+            "end": 1797493723429
+          },
+          "id": "prt_282f98321001WEigGEKQOXQbB0",
+          "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0",
+          "messageID": "msg_282f96960001uLBixolTw4Dgps"
+        },
+        {
+          "type": "text",
+          "text": "hi",
+          "time": {
+            "start": 1797493723432,
+            "end": 1797493723471
+          },
+          "id": "prt_282f99128001kuhD64GUYB9DtY",
+          "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0",
+          "messageID": "msg_282f96960001uLBixolTw4Dgps"
+        },
+        {
+          "reason": "stop",
+          "snapshot": "8018550c4e611529e552df52f823ee89089acce3",
+          "type": "step-finish",
+          "tokens": {
+            "total": 18349,
+            "input": 16890,
+            "output": 1,
+            "reasoning": 1458,
+            "cache": {
+              "write": 0,
+              "read": 0
+            }
+          },
+          "cost": 0.012822,
+          "id": "prt_282f991990013qL5bY3b0FIMYH",
+          "sessionID": "ses_d7d0a488bffe1GtdsW3x89hzI0",
+          "messageID": "msg_282f96960001uLBixolTw4Dgps"
+        }
+      ]
+    }
+  ]
+}

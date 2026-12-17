@@ -3,7 +3,7 @@
   "checkpoint_id": "01MA1FM5H76PW8ZK908TGKYNVJ",
   "strategy": "manual-commit",
   "branch": "peyton/attach-end-on-eof",
-  "checkpoints_count": 10,
+  "checkpoints_count": 17,
   "files_touched": [
     "README.md",
     "docs/specs/claude-stream.md",
@@ -63,14 +63,21 @@
       "compact_transcript": "/3/transcript.jsonl",
       "content_hash": "/3/content_hash.txt",
       "prompt": "/3/prompt.txt"
+    },
+    {
+      "metadata": "/4/metadata.json",
+      "transcript": "/4/full.jsonl",
+      "compact_transcript": "/4/transcript.jsonl",
+      "content_hash": "/4/content_hash.txt",
+      "prompt": "/4/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 112,
+    "input_tokens": 17002,
     "cache_creation_tokens": 231955,
     "cache_read_tokens": 32655502,
-    "output_tokens": 58250,
-    "api_call_count": 55,
+    "output_tokens": 59709,
+    "api_call_count": 59,
     "subagent_tokens": {
       "input_tokens": 216,
       "cache_creation_tokens": 591335,
