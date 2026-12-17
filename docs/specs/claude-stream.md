@@ -1564,10 +1564,13 @@ and cloud sessions, and long-running sessions).
   error (non-zero exit), with the `error <why>` line it wrote if any. The
   worker exits at once, writing why, when the attached session's stream
   ends for good before the server acked its content so far (the server
-  refused it, credentials failed, or the transcript could not be read): `LinkStarter`'s `failed`, a `Flush` error that is
-  not a stop by the run or the agent's restart (`livestream.ErrStopped`).
-  Temporary failures (5xx, 429, network) keep it retrying, so they end
-  in "still sending".
+  refused it, credentials failed, or the transcript could not be read):
+  `LinkStarter`'s `failed`, a `Flush` error that is not a stop by the run
+  or the agent's restart (`livestream.ErrStopped`). Temporary failures
+  (5xx, 429, network) keep it retrying, so they end in "still sending",
+  which says the worker keeps trying and that its log says when Entire has
+  the session or why it stopped: a refusal after the 20 s (5xx, then 403)
+  still stops the worker, its `error` line unread, the reason in its log.
   Otherwise, streaming or still sending, it exits 0 without waiting for the
   worker, so an agent asked in chat ("stream this to Entire") can return
   the link and continue the session (the plugins run foreground attach).

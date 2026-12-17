@@ -40,7 +40,8 @@ droid:<session-id> explicitly).
 With --detach, starts streaming in the background, prints the live link,
 then waits up to 20 seconds for Entire to confirm it has the session and
 prints the stop command; if Entire hasn't confirmed by then, it says the
-session is still being sent, and the background stream carries on. It
+session is still being sent, and the background stream keeps trying (its
+log says when Entire has it, or why it stopped). It
 returns either way (useful from inside an agent session). If Entire refuses
 the session, or the background stream stops before Entire has it, it says
 why and exits non-zero. Otherwise runs in the foreground; press Ctrl-C to stop. Because

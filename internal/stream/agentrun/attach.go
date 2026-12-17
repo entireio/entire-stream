@@ -313,7 +313,7 @@ func DetachAttach(ctx context.Context, c DetachAttachConfig) error {
 		case <-ctx.Done():
 		}
 		if c.Out != nil {
-			fmt.Fprintf(c.Out, "entire stream: started in the background (pid %d), still sending the session to Entire (it carries on; its log in %s says when Entire has it); to stop: %s\n", pid, LogsDir, stopHint(pid))
+			fmt.Fprintf(c.Out, "entire stream: started in the background (pid %d), still sending the session to Entire (it keeps trying; its log in %s says when Entire has it, or why it stopped); to stop: %s\n", pid, LogsDir, stopHint(pid))
 		}
 		return nil
 	}

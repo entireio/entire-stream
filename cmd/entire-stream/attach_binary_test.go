@@ -235,7 +235,8 @@ func TestBinaryDetachSaysStreamingOnceAcked(t *testing.T) {
 
 // --detach whose server holds the session, and one whose server keeps
 // failing it (503, retried): each says still sending after its 20 s and
-// exits 0, the worker
+// exits 0. The failing one is then refused for good (403): its worker
+// stops, its log saying why, as "still sending" said it would, the worker
 // carrying on (the held one delivers once released). Run side by side,
 // each with its own ingest.
 func TestBinaryDetachSaysStillSendingUntilAcked(t *testing.T) {
@@ -278,6 +279,19 @@ func TestBinaryDetachSaysStillSendingUntilAcked(t *testing.T) {
 	}
 	if failing.Failed() == 0 {
 		t.Fatal("the failing server was never asked")
+	}
+	m := regexp.MustCompile(`pid ([0-9]+)`).FindStringSubmatch(failed.out)
+	if m == nil {
+		t.Fatalf("no pid in %q", failed.out)
+	}
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing.FailNext(1_000_000, 403)
+	streamtest.WaitFor(t, "the refused worker stopped", func() bool { return syscall.Kill(pid, 0) != nil })
+	if logs := streamtest.StatusLogs(t, e.repo); !strings.Contains(logs, "not streaming session "+failingID+": server refused the events: 403") {
+		t.Fatalf("the worker's log doesn't say why it stopped:\n%s", logs)
 	}
 	release()
 	streamtest.WaitFor(t, "the held session delivered once released", func() bool { return len(e.in.Events(heldID)) > 0 })
