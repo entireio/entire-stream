@@ -1589,7 +1589,8 @@ checks commands against the current host, turn and permission requests.
   and a fail-closed per-agent slash-command allowlist (Claude: `/compact`,
   `/cost`, `/usage`, `/model`; never `/exit`). A page `End` or plugin `session.end`
   gives the follower time to read final lines and send `session.close`.
-  End stays available in watch-only mode. The host reports its own phase
+  A registered host can receive End even while its permission mode disables
+  other controls. The host reports its own phase
   as ended on exit to free the host slot independently of `session.close`.
   Losing stdin or host ownership stops following without closing the transcript,
   so the next attach can resume. A stalled stdout pipe has a bounded queue and drain time.
@@ -1625,15 +1626,24 @@ An optional Claude Code plugin module registers `/entire` with `/entire stream`,
   closes the child if the user stopped it during startup. To upgrade from
   watch-only, it first releases that session lock. If startup fails before
   ready, it restores the watch unless the user cancelled it.
-  A `console.unavailable` notice leaves the child streaming without controls.
-  The terminal shows watch-only status and handles all permission prompts.
-  A busy session holds a web prompt until idle or its bridge deadline.
+  The plugin checks the session ID on both startup responses. A missing or
+  mismatched ID stops startup. Commands cannot run before `ready`.
+- With `console.unavailable`, the child only streams the transcript. No host
+  polls for commands, including End. Claude handles every permission locally.
+- With `ready`, Claude applies its own tool rules first. The plugin can send
+  a remaining `classic.PermissionRequest` to the owner's page only with a
+  host ID, fewer than 256 pending requests and a matching permission mode
+  (`default`, `auto`, `acceptEdits` or `plan`). Otherwise Claude handles it
+  locally. Each forwarded request ID includes the host ID. Go redacts the
+  preview and caps it at 16 KiB before upload. The page receives a flag if
+  the plugin or bridge shortened the preview.
+- The plugin applies a matching web Allow or Deny to that request. A failed
+  write, a 30-second timeout, turn completion or disconnect returns control
+  to Claude's native handler.
+- A busy session holds a web prompt until idle or its bridge deadline.
   Off and End cancel this wait before handing the prompt to Claude.
 - The plugin uses stdin/stdout NDJSON. It closes the bridge on a line over
   1,048,576 UTF-16 code units and discards late commands after shutdown.
-  The plugin forwards human decisions requested by `classic.PermissionRequest`.
-  Claude handles unsupported modes, failed writes, timeouts (30 seconds),
-  turn completion and disconnects locally.
 - At most 32 page prompts can await matching turns. A successful submission
   and its matching turn share one `prompt.sent` acknowledgement. The plugin
   reports `prompt.read` only when Claude stamps a main user row with this
@@ -1643,7 +1653,6 @@ An optional Claude Code plugin module registers `/entire` with `/entire stream`,
   Independently, the plugin tracks an accepted prompt for up to five minutes
   so a later turn can still report it read. Losing this association releases
   the queue slot without claiming cancellation or extending Stop.
-- Permission request IDs include the bridge host ID. Without it, or with 256 decisions pending, Claude handles the request locally. The plugin marks shortened JSON previews so the page can warn before approval.
 - A failure to start is explained: no transcript on disk yet (send a message first), a stream plugin without `attach` (upgrade it), no stream plugin (install it), a session another run already streams, or a binary that cannot be started. The plugin's `entireBinary` option (`userConfig`) sets the path to `entire` for a Claude Code whose `PATH` lacks it.
 - `/clear` and `/resume` (`session.end` with `reason` `clear` or `resume`) stop streaming and console mode and say so: each ends the session the person opted in for, and the next one starts only after `/entire stream` or `/entire console`. A child that exits on its own clears the status line, releases any pending permission prompts, and says so.
 
