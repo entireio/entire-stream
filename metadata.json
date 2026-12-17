@@ -3,7 +3,7 @@
   "checkpoint_id": "01MA1FM5H76PW8ZK908TGKYNVJ",
   "strategy": "manual-commit",
   "branch": "peyton/attach-end-on-eof",
-  "checkpoints_count": 3,
+  "checkpoints_count": 10,
   "files_touched": [
     "README.md",
     "docs/specs/claude-stream.md",
@@ -19,9 +19,11 @@
     "internal/stream/agentrun/launch.go",
     "internal/stream/agentrun/process_other.go",
     "internal/stream/agentrun/process_unix.go",
+    "internal/stream/agentrun/process_windows.go",
     "internal/stream/agentrun/status.go",
     "internal/stream/agentrun/stopattach.go",
     "internal/stream/agentrun/stopattach_unix.go",
+    "internal/stream/agentrun/winddown_unix_test.go",
     "internal/stream/attach.go",
     "internal/stream/attach_unix_test.go",
     "internal/stream/stop.go",
@@ -54,24 +56,38 @@
       "compact_transcript": "/2/transcript.jsonl",
       "content_hash": "/2/content_hash.txt",
       "prompt": "/2/prompt.txt"
+    },
+    {
+      "metadata": "/3/metadata.json",
+      "transcript": "/3/full.jsonl",
+      "compact_transcript": "/3/transcript.jsonl",
+      "content_hash": "/3/content_hash.txt",
+      "prompt": "/3/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 14,
-    "cache_creation_tokens": 134121,
-    "cache_read_tokens": 49339,
-    "output_tokens": 102,
-    "api_call_count": 3
+    "input_tokens": 112,
+    "cache_creation_tokens": 231955,
+    "cache_read_tokens": 32655502,
+    "output_tokens": 58250,
+    "api_call_count": 55,
+    "subagent_tokens": {
+      "input_tokens": 216,
+      "cache_creation_tokens": 591335,
+      "cache_read_tokens": 10209613,
+      "output_tokens": 110597,
+      "api_call_count": 107
+    }
   },
   "redaction": {
-    "replacements": 0,
+    "replacements": 10,
     "layers": {
-      "betterleaks": 0,
+      "betterleaks": 6,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 0,
+      "entropy": 4,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0

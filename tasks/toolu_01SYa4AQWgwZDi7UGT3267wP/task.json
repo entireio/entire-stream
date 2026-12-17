@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01SYa4AQWgwZDi7UGT3267wP",
+  "agent_id": "a8c0bef514048f123",
+  "subagent_type": "general-purpose",
+  "task_description": "Hands-on QA of 119",
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 141176,
+    "cache_read_tokens": 2958568,
+    "output_tokens": 28384,
+    "api_call_count": 32
+  },
+  "started_at": "2026-12-16T21:10:40.325486-10:00",
+  "completed_at": "2026-12-16T21:19:25.830912-10:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EShasQA8t5LZqN4R4TDXuU",
+  "agent_id": "a394c6355494deafa",
+  "subagent_type": "general-purpose",
+  "task_description": "Redundancy review of 119",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 174370,
+    "cache_read_tokens": 4427552,
+    "output_tokens": 25704,
+    "api_call_count": 35
+  },
+  "started_at": "2026-12-16T21:10:40.387793-10:00",
+  "completed_at": "2026-12-16T21:15:37.61745-10:00"
+}

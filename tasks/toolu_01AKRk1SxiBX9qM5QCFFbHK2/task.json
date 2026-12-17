@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01AKRk1SxiBX9qM5QCFFbHK2",
+  "agent_id": "a54f1c601dbdeb95f",
+  "subagent_type": "general-purpose",
+  "task_description": "OpenCode plugin review fixes",
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 71649,
+    "cache_read_tokens": 416325,
+    "output_tokens": 15328,
+    "api_call_count": 8
+  },
+  "started_at": "2026-12-16T21:24:45.784261-10:00",
+  "completed_at": "2026-12-16T21:27:47.749152-10:00"
+}

@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "toolu_01KBjwi3msx3BmA4mGEC5e8G",
+  "agent_id": "a172cb6a6dae86b72",
+  "subagent_type": "general-purpose",
+  "task_description": "Pi extension review fixes",
+  "files": [
+    "internal/agentguide/piext_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 91847,
+    "cache_read_tokens": 1033025,
+    "output_tokens": 20778,
+    "api_call_count": 14
+  },
+  "started_at": "2026-12-16T21:24:45.862271-10:00",
+  "completed_at": "2026-12-16T21:29:23.909743-10:00"
+}
