@@ -21,3 +21,7 @@ An explicit End signals the follower to finish. Losing input detaches without cl
 ## Verification
 
 Run `go test -race ./internal/stream/console ./internal/archtest`. Tests cover HTTP refusals and retry budgets, command expiry, permission correlation, concurrent Stop, queue limits and stalled pipes. The API routes, command integration and native plugin have separate tests.
+
+## Page capabilities
+
+The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Only Claude supports this complete protocol. Other agents use ordinary watch-only attach until their own adapters can safely deliver and cancel commands.

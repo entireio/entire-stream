@@ -169,11 +169,21 @@ func (c *Client) RetryDelay(n int, after time.Duration) time.Duration { return c
 // console host's host_id and its turns' IDs.
 func NewID() (string, error) { return ulids.next(time.Now()) }
 
+// HostCapabilities limits the actions the page can request, independently of the current mode.
+type HostCapabilities struct {
+	Prompt   bool     `json:"prompt,omitempty"`
+	Stop     bool     `json:"stop,omitempty"`
+	Decision bool     `json:"decision,omitempty"`
+	End      bool     `json:"end,omitempty"`
+	Commands []string `json:"commands,omitempty"`
+}
+
 // HostAgent is the agent a host runs.
 type HostAgent struct {
-	Name    string `json:"name"`
-	Version string `json:"version,omitempty"`
-	Model   string `json:"model,omitempty"`
+	Capabilities *HostCapabilities `json:"capabilities,omitempty"`
+	Name         string            `json:"name"`
+	Version      string            `json:"version,omitempty"`
+	Model        string            `json:"model,omitempty"`
 }
 
 // HostRegister is host/register's body.

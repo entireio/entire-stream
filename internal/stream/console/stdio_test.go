@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,6 +49,7 @@ type fakeConsoleAPI struct {
 	registered        bool
 	failRegisterUntil int
 	registerCalls     int
+	registeredAgent   *livestream.HostAgent
 	phases            []string
 	lastControl       *livestream.HostControl
 	events            []livestream.HostEvent
@@ -98,6 +100,7 @@ func newFakeConsoleAPI(t *testing.T) (*fakeConsoleAPI, *httptest.Server) {
 			writeTestJSON(t, w, map[string]any{"code": livestream.CodeNoLiveSession, "detail": "not yet"})
 			return
 		}
+		f.registeredAgent = reg.Agent
 		f.registered = true
 		f.mu.Unlock()
 		writeTestJSON(t, w, map[string]any{"web": reg.Control != nil && reg.Control.On})
@@ -337,6 +340,8 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	if ready.Kind != "ready" || ready.SessionID != "sess-stdio-1" || !ready.Web {
 		t.Fatalf("unexpected ready: %+v", ready)
 	}
+
+	api.checkRegistration(t)
 
 	badSeq := api.queuePrompt("/clear")
 	wantSeq := `"seq":` + strconv.FormatInt(badSeq, 10)
@@ -955,5 +960,19 @@ func TestMalformedPermissionDecisionsReported(t *testing.T) {
 	}
 	if len(reports) != 3 || strings.Contains(strings.Join(reports, " "), "private") {
 		t.Fatalf("expected one diagnostic per rejection without command contents, got %q", reports)
+	}
+}
+
+func (f *fakeConsoleAPI) checkRegistration(t *testing.T) {
+	t.Helper()
+	f.mu.Lock()
+	agent := f.registeredAgent
+	f.mu.Unlock()
+	if agent == nil || agent.Capabilities == nil {
+		t.Fatal("missing capabilities at registration")
+	}
+	caps := agent.Capabilities
+	if !caps.Prompt || !caps.Stop || !caps.Decision || !caps.End || !slices.Equal(caps.Commands, []string{"/compact", "/cost", testModelCmd}) {
+		t.Fatalf("unexpected registration: %+v", caps)
 	}
 }
