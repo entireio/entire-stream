@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0157iQzLcuUBtjWfFPqbZf3j",
+  "agent_id": "af6a9bbdf26693985",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix entire-api review findings across repos",
+  "token_usage": {
+    "input_tokens": 394,
+    "cache_creation_tokens": 3570192,
+    "cache_read_tokens": 39802184,
+    "output_tokens": 106600,
+    "api_call_count": 193
+  },
+  "started_at": "2026-12-15T16:50:38.716248-10:00",
+  "completed_at": "2026-12-15T17:16:21.618385-10:00"
+}
