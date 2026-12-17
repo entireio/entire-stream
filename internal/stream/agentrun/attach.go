@@ -60,6 +60,16 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if pid := c.Options.HostPID; pid != 0 && !processRunning(pid) {
 		return fmt.Errorf("--host-pid %d: no such process", pid)
 	}
+	// A close request first: the session's lock names this process as soon
+	// as it is claimed, so `entire stream stop --close` may come before the
+	// follow starts, and SIGUSR1's default would end attach unclosed. Held
+	// here, it closes the session once the follow runs. A Ctrl-C still ends
+	// a slow start as before.
+	signals := make(chan os.Signal, 4)
+	if closeRequest != nil {
+		signal.Notify(signals, closeRequest)
+	}
+	defer signal.Stop(signals)
 	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, AttachHolder)
 	if err != nil {
 		return err
@@ -72,19 +82,14 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if err := c.Status.toLog(logPath); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
-	// The signals first: once the link is out, a stop (or a plugin's off)
-	// may come at once, and SIGUSR1's default would end attach unclosed.
-	signals := make(chan os.Signal, 4)
+	// The other signals before the link is out: a stop (or a plugin's off)
+	// may come at once.
 	if detached {
 		ignoreDetachedSignals()
 		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	} else {
 		signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	}
-	if closeRequest != nil {
-		signal.Notify(signals, closeRequest)
-	}
-	defer signal.Stop(signals)
 
 	var say func(string) // the detached worker's stdout is the startup pipe, gone after the link
 	if c.Out != nil {
