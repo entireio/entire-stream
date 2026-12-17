@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
@@ -59,6 +60,16 @@ func TestStopAttachStopsTheHolder(t *testing.T) {
 	if err != nil || !opened || h.PID == 0 {
 		t.Fatalf("stop: holder %+v, opened %v, err %v", h, opened, err)
 	}
+	// Windows lets go of a dead process's locks a moment after it exits.
+	streams, err := agentrun.OpenStreams(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer streams.Close()
+	streamtest.WaitFor(t, "the session's lock free", func() bool {
+		_, held := livestream.HeldBy(streams, id)
+		return !held
+	})
 	if _, _, err := agentrun.StopAttach(repo, "claude", id, false, time.Second); err == nil || !strings.Contains(err.Error(), "not being streamed") {
 		t.Fatalf("stop again: err = %v, want the session no longer streamed", err)
 	}

@@ -1597,7 +1597,7 @@ and cloud sessions, and long-running sessions).
   never "stop at once", so a second `stop --close`, or one while a Ctrl-C
   or the host's exit already closes it, leaves the close running (not on
   Windows, which has no signal to send another process: there it refuses,
-  and the host-pid close still works). It waits, reading the lock's record
+  and the host-pid close still works). On Windows a dead process's file locks are let go a moment after it exits, so attaching the session right after a stop can be refused as already streamed for that moment. It waits, reading the lock's record
   (never trying the lock), for attach to let the session go (10 s, or 20 s
   for a close), then reads the session's saved stream: a close the server
   didn't acknowledge is an error saying the stream is still open. `attach
