@@ -3,7 +3,7 @@
   "checkpoint_id": "01MA2W4X1CQZ7BYMNZ7SPNNPXK",
   "strategy": "manual-commit",
   "branch": "peyton/detach-wait-for-ack",
-  "checkpoints_count": 2,
+  "checkpoints_count": 3,
   "files_touched": [
     "docs/specs/claude-stream.md",
     "docs/stream-architecture.md",
@@ -22,24 +22,31 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 0,
-    "cache_creation_tokens": 0,
-    "cache_read_tokens": 0,
-    "output_tokens": 0,
-    "api_call_count": 1
+    "input_tokens": 94,
+    "cache_creation_tokens": 64319,
+    "cache_read_tokens": 10616858,
+    "output_tokens": 29548,
+    "api_call_count": 48
   },
   "redaction": {
-    "replacements": 4,
+    "replacements": 18,
     "layers": {
-      "betterleaks": 0,
+      "betterleaks": 2,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 4,
+      "entropy": 16,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
