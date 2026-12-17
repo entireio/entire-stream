@@ -1,0 +1,143 @@
+package console
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/stream/claude"
+)
+
+const testModelCmd = "/model"
+
+// Run the shipped plugin hooks against the real stdio bridge. Only the
+// engine and HTTP endpoints are fakes. No Claude installation is needed.
+func TestPluginRoundTrip(t *testing.T) { //nolint:paralleltest // changes process-wide redaction rules
+	configureTestRedaction(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	const flag = "--experimental-strip-types"
+	if err := exec.CommandContext(ctx, "node", flag, "-e", "").Run(); err != nil {
+		t.Skip("requires Node with TypeScript stripping")
+	}
+	api, srv := newFakeConsoleAPI(t)
+	client := livestream.NewClient(livestream.Config{Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken}, StateDir: t.TempDir()})
+	t.Cleanup(client.Close)
+	plugin := exec.CommandContext(ctx, "node", flag, "testdata/plugin.mjs")
+	plugin.Stderr = os.Stderr
+	in, err := plugin.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := plugin.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = plugin.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if t.Failed() {
+			cancel()
+		}
+		if err := plugin.Wait(); err != nil {
+			t.Errorf("plugin: %v", err)
+		}
+	}()
+	done := make(chan error, 1)
+	go func() {
+		done <- RunStdio(ctx, StdioConfig{Client: client, SessionID: "session-plugin", AgentName: testAgentName, Machine: testMachine, AllowedSlashCommands: claude.ConsoleCommands(), FilterCommandResult: claude.ConsoleResult}, in, out)
+		_ = out.Close()
+	}()
+	api.waitFor(t, "plugin enables control", func() bool { return api.lastControl != nil && api.lastControl.On })
+	seq := api.queuePrompt("show status")
+	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: seq})
+	var requestID string
+	api.waitFor(t, "plugin forwards permission", func() bool {
+		for id, summary := range api.permissions {
+			if strings.Contains(summary, acmeSecret) || !strings.HasPrefix(summary, "docs/") ||
+				!api.shortened || len(summary) != maxSummaryBytes {
+				t.Errorf("permission preview received by API: secret present=%t, shortened=%t, bytes=%d",
+					strings.Contains(summary, acmeSecret), api.shortened, len(summary))
+			}
+			requestID = id
+			return true
+		}
+		return false
+	})
+	api.queueCommand(t, livestream.CommandDecision, map[string]string{"request_id": requestID, "decision": decisionAllow})
+	api.waitFor(t, "plugin reports permission and turn completion", func() bool {
+		return api.resolved[requestID] == decisionAllow && len(api.events) >= 6
+	})
+	modelSeq := api.queuePrompt(testModelCmd)
+	api.waitFor(t, "confirmed model reaches API", func() bool { return len(api.events) >= 8 })
+	api.queueCommand(t, livestream.CommandEnd, struct{}{})
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal(ctx.Err())
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	want := []string{testTurnStart, testTurnEnd, livestream.EventPromptSent, testTurnStart, livestream.EventPromptRead, testTurnEnd, livestream.EventPromptSent, livestream.EventPromptRead}
+	if len(api.events) != len(want) {
+		t.Fatalf("unexpected events: %+v", api.events)
+	}
+	var read struct {
+		Seq    int64             `json:"seq"`
+		Result map[string]string `json:"command_result"`
+	}
+	if err := json.Unmarshal(api.events[7].Body, &read); err != nil || read.Seq != modelSeq || len(read.Result) != 2 || read.Result["kind"] != "model" || read.Result["model"] != "claude-sonnet-5-5" {
+		t.Fatalf("unexpected model acknowledgement: %s", api.events[7].Body)
+	}
+	// The API accepts completed/interrupted/failed, not Claude's reason names.
+	for index, reason := range map[int]string{1: "completed", 5: "interrupted"} {
+		var body struct {
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(api.events[index].Body, &body); err != nil || body.Reason != reason {
+			t.Errorf("turn outcome %d: %s, want %s", index, api.events[index].Body, reason)
+		}
+	}
+	for i, kind := range want {
+		if api.events[i].Kind != kind {
+			t.Errorf("event %d = %s, want %s", i, api.events[i].Kind, kind)
+		}
+	}
+}
+
+func TestCommandResultDropsUntrustedText(t *testing.T) {
+	t.Parallel()
+	b := stdioBridge{}
+	msg := stdioInMsg{CommandResult: json.RawMessage(`{"kind":"usage","model":"private output","tokens":1,"raw":"secret"}`)}
+	if b.commandResult(msg) != nil {
+		t.Fatal("accepted result without agent policy")
+	}
+	b.cfg.FilterCommandResult = claude.ConsoleResult
+	if got := string(b.commandResult(msg)); got != `{"kind":"usage","tokens":1}` {
+		t.Fatalf("unexpected result %s", got)
+	}
+	msg.TurnID = "turn"
+	if b.commandResult(msg) != nil {
+		t.Fatal("accepted result on model turn")
+	}
+	for _, raw := range []string{`{"kind":"model","model":"private output"}`, `{"kind":"private output"}`, `{"kind":"usage","tokens":"bad"}`} {
+		if claude.ConsoleResult(json.RawMessage(raw)) != nil {
+			t.Fatal("accepted invalid result")
+		}
+	}
+}
+
+func TestMalformedCommandResultKeepsReceipt(t *testing.T) {
+	t.Parallel()
+	var msg stdioInMsg
+	if err := json.Unmarshal([]byte(`{"kind":"prompt.read","seq":8,"command_result":{"kind":"usage","tokens":"bad"}}`), &msg); err != nil || msg.Seq != 8 {
+		t.Fatalf("lost receipt for invalid measurement: %v", err)
+	}
+}

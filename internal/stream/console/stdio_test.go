@@ -19,6 +19,8 @@ import (
 )
 
 const (
+	testTurnStart   = "turn.start"
+	testTurnEnd     = "turn.end"
 	testDefaultMode = "default"
 	testGroupULID   = "01JTESTGR00000000000000000"
 	testMachine     = "testbox"
@@ -248,7 +250,7 @@ func (f *fakeConsoleAPI) waitFor(t *testing.T, desc string, pred func() bool) {
 
 func TestIsAllowedPageText(t *testing.T) {
 	t.Parallel()
-	allowed := map[string]bool{testSlashCmd: true, testCostCmd: true, "/model": true}
+	allowed := map[string]bool{testSlashCmd: true, testCostCmd: true, testModelCmd: true}
 	cases := []struct {
 		text string
 		want bool
@@ -300,7 +302,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 			AgentName:            testAgentName,
 			AgentVersion:         "2.1.345",
 			Machine:              testMachine,
-			AllowedSlashCommands: []string{"/compact", "/cost", "/model"},
+			AllowedSlashCommands: []string{"/compact", "/cost", testModelCmd},
 		}, inR, outW)
 		_ = outW.Close()
 	}()
@@ -365,7 +367,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 		}
 	}
 
-	sendIn(stdioInMsg{Kind: "turn.start", TurnID: "t1", PermissionMode: testDefaultMode})
+	sendIn(stdioInMsg{Kind: testTurnStart, TurnID: "t1", PermissionMode: testDefaultMode})
 	api.waitFor(t, "active phase", func() bool {
 		return len(api.phases) > 0 && api.phases[len(api.phases)-1] == "active"
 	})
@@ -399,7 +401,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	const dangling = "req-at-turn-end"
 	ask := stdioInMsg{Kind: permissionAsk, RequestID: dangling, Tool: "Read", Summary: "README.md"}
 	sendIn(ask)
-	sendIn(stdioInMsg{Kind: "turn.end", TurnID: "t1", Reason: "completed"})
+	sendIn(stdioInMsg{Kind: testTurnEnd, TurnID: "t1", Reason: "completed"})
 	api.waitFor(t, "turn end expires pending permission", func() bool { return api.resolved[dangling] == expiredTurnEnd })
 	sendIn(stdioInMsg{Kind: permissionResolved, RequestID: dangling, Expired: expiredTurnEnd})
 	api.waitFor(t, "idle phase", func() bool {
@@ -552,7 +554,7 @@ func TestRunStdioCommandExpiryAndStop(t *testing.T) {
 		t.Fatalf("expected cmd.prompt, got %+v", p2)
 	}
 	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: p2.Seq})
-	sendIn(stdioInMsg{Kind: "turn.start", TurnID: "t2"})
+	sendIn(stdioInMsg{Kind: testTurnStart, TurnID: "t2"})
 	sendIn(stdioInMsg{Kind: "prompt.read", Seq: p2.Seq, TurnID: "t2"})
 	api.waitFor(t, "prompt.read recorded", func() bool {
 		for _, ev := range api.events {

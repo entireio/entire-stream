@@ -36,9 +36,14 @@ func TestRedactTextWhenScannersDegraded(t *testing.T) { //nolint:paralleltest //
 	}
 }
 
-func TestPermissionFields(t *testing.T) {
+func configureTestRedaction(t *testing.T) {
+	t.Helper()
 	resetRedaction(t)
 	redact.ConfigureCustomRules(redact.CustomRulesConfig{User: []redact.LabeledPattern{{Label: "acme", Pattern: "ACME-[0-9]{6}"}}})
+}
+
+func TestPermissionFields(t *testing.T) {
+	configureTestRedaction(t)
 	tool := permissionText(acmeSecret+strings.Repeat("x", 300), 256)
 	result, ok := normalizePermissionResolve(stdioInMsg{Decision: "deny", Reason: acmeSecret + strings.Repeat("x", 4200)})
 	if !ok || strings.Contains(tool, acmeSecret) || strings.Contains(result.Reason, acmeSecret) || len(tool) > 256 || len(result.Reason) > 4096 {
@@ -47,8 +52,7 @@ func TestPermissionFields(t *testing.T) {
 }
 
 func TestPermissionMultilineText(t *testing.T) {
-	resetRedaction(t)
-	redact.ConfigureCustomRules(redact.CustomRulesConfig{User: []redact.LabeledPattern{{Label: "acme", Pattern: "ACME-[0-9]{6}"}}})
+	configureTestRedaction(t)
 	text := "read \"a\"\n" + acmeSecret + "\nend"
 	got, changed := redactText(text)
 	if !changed || strings.Contains(got, acmeSecret) || !strings.HasPrefix(got, "read \"a\"\n") || !strings.HasSuffix(got, "\nend") {

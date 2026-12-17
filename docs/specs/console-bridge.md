@@ -8,6 +8,10 @@ The service authenticates the owner and binds the active host to a session. The 
 
 Registration uses the same host ID across temporary failures and a 15-second budget. A missing route or a retry beyond that budget yields `console.unavailable`. The caller can keep streaming while controls remain local. An ownership refusal fails startup. A permanent command poll refusal ends the bridge. Host supersession stops reporting for the old host.
 
+## Page prompts
+
+A plugin must treat each `cmd.prompt` as one message. Only the beginning of the whole message can select a supported built-in command. For ordinary prompts the Claude plugin calls `$.prompt.submit({ text })` once with the original text, including newlines. A later line beginning with `/` or `!` is literal content. Never split prompts into commands, simulate keystrokes, or paste into a terminal.
+
 ## Ordering and shutdown
 
 The bridge keeps the current state, permission requests and events in an ordered queue. It retains up to 1,000 waiting events and reports dropped events after recovery. The 2,048-call limit bounds the whole queue. Overflow disconnects the bridge. The plugin must resolve local permissions when the pipe disappears.

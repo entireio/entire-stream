@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
+	"github.com/entireio/entire-stream/internal/stream/console"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
@@ -292,6 +294,19 @@ func TestAttachAllOtherAgents(t *testing.T) {
 		fc.TouchDB(t)
 		verifyAttach(t, e.in, "opencode:"+id, id, "OpenCode")
 	})
+}
+
+func TestConsoleSlashCommands(t *testing.T) {
+	var cfg console.StdioConfig
+	configureConsoleCommands(claude.Name, &cfg)
+	if got := cfg.AllowedSlashCommands; !slices.Equal(got, []string{"/compact", "/cost", "/model", "/usage"}) {
+		t.Fatalf("unexpected Claude console commands: %v", got)
+	}
+	var other console.StdioConfig
+	configureConsoleCommands(codex.Name, &other)
+	if got := other.AllowedSlashCommands; len(got) != 0 || other.FilterCommandResult != nil {
+		t.Fatalf("unexpected commands for another agent: %v", got)
+	}
 }
 
 func TestAttachConsoleRejectsDetach(t *testing.T) {
