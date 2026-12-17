@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MA1FV3NQ0TGHSM9AVSJMMMSM",
+  "strategy": "manual-commit",
+  "branch": "peyton/console-host-client",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "internal/livestream/host.go",
+    "internal/livestream/host_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 78706,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 11690822,
+    "output_tokens": 20558,
+    "api_call_count": 79
+  },
+  "redaction": {
+    "replacements": 182,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 2,
+      "credential_key": 0,
+      "credential_value": 60,
+      "credentialed_uri": 39,
+      "entropy": 81,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
