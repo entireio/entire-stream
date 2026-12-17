@@ -117,7 +117,7 @@ func deliverStarter(t *testing.T, url, root string) (*LinkStarter, *atomic.Int32
 
 func deliverTranscript(t *testing.T, id string) sessionsource.Transcript {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), id+".jsonl")
+	path := filepath.Join(t.TempDir(), strings.ReplaceAll(id, ":", "_")+".jsonl")
 	if err := os.WriteFile(path, []byte("{\"a\":1}\n{\"a\":2}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
