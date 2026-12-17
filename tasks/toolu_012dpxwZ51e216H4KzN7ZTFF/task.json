@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_012dpxwZ51e216H4KzN7ZTFF",
+  "agent_id": "a2e8dbafa44367203",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "Review: correctness and concurrency",
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 123566,
+    "cache_read_tokens": 2145122,
+    "output_tokens": 13986,
+    "api_call_count": 22
+  },
+  "started_at": "2026-12-16T20:56:40.359437-10:00",
+  "completed_at": "2026-12-16T20:59:46.761026-10:00"
+}

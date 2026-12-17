@@ -3,7 +3,7 @@
   "checkpoint_id": "01MA1DPBNDP85NWXQ68GW8Z2S1",
   "strategy": "manual-commit",
   "branch": "peyton/attach-streaming-after-ack",
-  "checkpoints_count": 1,
+  "checkpoints_count": 10,
   "files_touched": [
     "docs/specs/claude-stream.md",
     "docs/stream-architecture.md",
@@ -11,6 +11,7 @@
     "internal/agentguide/pi-extension.ts",
     "internal/agentguide/piext_test.go",
     "internal/stream/agentrun/attach.go",
+    "internal/stream/agentrun/deliver_test.go",
     "internal/stream/agentrun/stream.go",
     "internal/stream/attach_test.go",
     "internal/stream/streamtest/streamtest.go",
@@ -28,24 +29,38 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 2,
-    "cache_creation_tokens": 62441,
-    "cache_read_tokens": 12572,
-    "output_tokens": 4,
-    "api_call_count": 1
+    "input_tokens": 154,
+    "cache_creation_tokens": 169474,
+    "cache_read_tokens": 21077987,
+    "output_tokens": 57325,
+    "api_call_count": 77,
+    "subagent_tokens": {
+      "input_tokens": 218,
+      "cache_creation_tokens": 554784,
+      "cache_read_tokens": 12251274,
+      "output_tokens": 76258,
+      "api_call_count": 109
+    }
   },
   "redaction": {
-    "replacements": 0,
+    "replacements": 12,
     "layers": {
-      "betterleaks": 0,
+      "betterleaks": 2,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 0,
+      "entropy": 10,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0

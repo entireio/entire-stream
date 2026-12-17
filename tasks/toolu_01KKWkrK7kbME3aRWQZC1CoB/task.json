@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KKWkrK7kbME3aRWQZC1CoB",
+  "agent_id": "a330964538a20cdb5",
+  "subagent_type": "general-purpose",
+  "task_description": "Review: architecture and docs",
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 136051,
+    "cache_read_tokens": 2776380,
+    "output_tokens": 16120,
+    "api_call_count": 25
+  },
+  "started_at": "2026-12-16T20:56:40.368121-10:00",
+  "completed_at": "2026-12-16T21:00:35.985259-10:00"
+}

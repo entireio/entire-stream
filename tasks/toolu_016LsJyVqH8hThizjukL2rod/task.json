@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016LsJyVqH8hThizjukL2rod",
+  "agent_id": "ab3bbf43f8662fb65",
+  "subagent_type": "pr-review-toolkit:pr-test-analyzer",
+  "task_description": "Review: tests and plugin UX",
+  "token_usage": {
+    "input_tokens": 48,
+    "cache_creation_tokens": 128055,
+    "cache_read_tokens": 2486406,
+    "output_tokens": 16515,
+    "api_call_count": 24
+  },
+  "started_at": "2026-12-16T20:56:40.366368-10:00",
+  "completed_at": "2026-12-16T21:01:44.693245-10:00"
+}

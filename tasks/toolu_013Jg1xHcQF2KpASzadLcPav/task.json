@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013Jg1xHcQF2KpASzadLcPav",
+  "agent_id": "a8acf61d662ddf401",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review of the fix",
+  "token_usage": {
+    "input_tokens": 76,
+    "cache_creation_tokens": 167112,
+    "cache_read_tokens": 4843366,
+    "output_tokens": 29637,
+    "api_call_count": 38
+  },
+  "started_at": "2026-12-16T20:56:40.520233-10:00",
+  "completed_at": "2026-12-16T21:02:47.729912-10:00"
+}
