@@ -5,7 +5,6 @@ package agentrun
 import (
 	"os"
 	"os/exec"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -52,26 +51,5 @@ func TestProcessRunningSeesAnExitedProcess(t *testing.T) {
 	}
 	if processRunning(0) || processRunning(-1) {
 		t.Fatal("pid 0 or -1 reads as running")
-	}
-}
-
-// On Windows stop ends an attach (the stream left open) and refuses to
-// close one: there is no signal for that.
-func TestSignalAttachOnWindows(t *testing.T) {
-	cmd := sleeper(t)
-	pid := cmd.Process.Pid
-	err := signalAttach(pid, true)
-	if err == nil || !strings.Contains(err.Error(), "isn't supported on Windows") {
-		t.Fatalf("close: err = %v, want it refused", err)
-	}
-	if !processRunning(pid) {
-		t.Fatal("a refused close ended the attach")
-	}
-	if err := signalAttach(pid, false); err != nil {
-		t.Fatalf("stop: %v", err)
-	}
-	_ = cmd.Wait() //nolint:errcheck // killed
-	if processRunning(pid) {
-		t.Fatal("stop left the attach running")
 	}
 }

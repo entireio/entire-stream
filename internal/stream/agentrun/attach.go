@@ -61,16 +61,6 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if pid := c.Options.HostPID; pid != 0 && !processRunning(pid) {
 		return fmt.Errorf("--host-pid %d: no such process", pid)
 	}
-	// A close request first: the session's lock names this process as soon
-	// as it is claimed, so `entire stream stop --close` may come before the
-	// follow starts, and SIGUSR1's default would end attach unclosed. Held
-	// here, it closes the session once the follow runs. A Ctrl-C still ends
-	// a slow start as before.
-	signals := make(chan os.Signal, 4)
-	if closeRequest != nil {
-		signal.Notify(signals, closeRequest)
-	}
-	defer signal.Stop(signals)
 	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, AttachHolder)
 	if err != nil {
 		return err
@@ -83,8 +73,12 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if err := c.Status.toLog(logPath); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
-	// The other signals before the link is out: a stop (or a plugin's off)
-	// may come at once.
+	// The signals before the link is out: a Ctrl-C may come at once. And a
+	// request (`entire stream stop`) left for an earlier attach of this
+	// session is cleared, so it doesn't stop this one.
+	clearRequest(c.Project.Repo, c.SessionID)
+	signals := make(chan os.Signal, 4)
+	defer signal.Stop(signals)
 	if detached {
 		ignoreDetachedSignals()
 		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -128,11 +122,38 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	followCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	var ended <-chan struct{} // nil, never closed, without --host-pid
+	// ended closes at the first of: the host gone (--host-pid) or a close
+	// request; either winds the session up as a first Ctrl-C does. A stop
+	// request stops at once, the stream left open.
+	ended := make(chan struct{})
+	closing, stopping := watchRequests(followCtx, c.Project.Repo, c.SessionID, requestPoll)
+	var hostGone <-chan struct{} // nil, never closed, without --host-pid
 	if c.Options.HostPID > 0 {
-		ended = watchHost(followCtx, c.Options.HostPID, hostPoll)
-		go endBound(followCtx, ended, cancel)
+		hostGone = watchHost(followCtx, c.Options.HostPID, hostPoll)
 	}
+	go func() {
+		var why string
+		select {
+		case <-followCtx.Done():
+			return
+		case <-hostGone:
+			why = "its host exited"
+		case <-closing:
+			why = "entire stream stop --close"
+		case <-stopping:
+			c.Status.Line("entire stream stop: stopping the stream without closing it")
+			cancel()
+			return
+		}
+		c.Status.Line(why + ":")
+		close(ended)
+		select {
+		case <-followCtx.Done():
+		case <-stopping:
+			cancel()
+		}
+	}()
+	go endBound(followCtx, ended, cancel)
 	end := make(chan struct{})
 	observed := make(chan error, 1)
 	go func() { observed <- c.Follow(followCtx, s, end) }()

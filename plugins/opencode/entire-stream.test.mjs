@@ -342,27 +342,6 @@ test("a start waits for a close still in progress on the same session", async (t
   assert.deepEqual(env.readArgs(), [ATTACH("ses_1"), "stream stop --close opencode:ses_1", "stopped", ATTACH("ses_1")]);
 });
 
-test("a close refused on Windows is not toasted", async (t) => {
-  const env = withFakeEntire(t, {
-    stop: failWith(
-      "entire stream: closing an attach's stream from another process isn't supported on Windows: the stream closes when OpenCode exits",
-    ),
-  });
-  const { toasts, client } = recordToasts();
-  const hooks = await EntireStreamPlugin({ directory: env.dir, client });
-
-  await run(hooks, "ses_1", "stream");
-  await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_1" } } } });
-  await run(hooks, "ses_2", "stream");
-  await hooks.dispose();
-  await waitFor(() => env.readArgs().filter((a) => a.startsWith("stream stop --close")).length === 2);
-  await new Promise((r) => setTimeout(r, 200));
-  assert.deepEqual(
-    toasts.filter((x) => x.variant === "error"),
-    [],
-  );
-});
-
 function alive(pid) {
   try {
     process.kill(pid, 0);

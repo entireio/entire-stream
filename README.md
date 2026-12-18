@@ -235,7 +235,7 @@ stop it with `entire stream stop`. Each does nothing until you run one of its
 commands or confirm its tool. `/entire stream off` stops the stream and
 leaves it open, to pick up again; the session's end (`/clear`, `/resume`, a
 deleted or switched session) closes it, and so does the agent quitting,
-crashing or being killed (on Windows, only the agent's exit).
+crashing or being killed.
 
 - **Claude Code**: install the plugin with
   `claude plugin marketplace add entireio/entire-stream` and

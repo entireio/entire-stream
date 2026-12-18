@@ -19,10 +19,6 @@ func processRunning(pid int) bool {
 	return true
 }
 
-// closeRequest is nil here: there is no signal for `entire stream stop
-// --close` to send (signalAttach refuses it).
-var closeRequest os.Signal
-
 // forwardSignal does nothing here: Windows sends a process only os.Kill, and
 // the SIGTERM this process sees (its console closed, a logoff or a shutdown)
 // is a console event Windows sends to every process on the console, the

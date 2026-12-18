@@ -943,19 +943,19 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   <agent>:<id>`, and returns at once. With `--host-pid`, `agentrun.Attach`
   watches that process (`hostwatch.go`, every 0.5 s) and winds the session
   up as a first Ctrl-C does once it is gone (a close past 15 s stops, left
-  open); a close request (SIGUSR1, from `stop --close`) does the same and is
-  never "stop at once".
+  open); a close request from `stop --close` does the same and is never
+  "stop at once".
   With no reference given, reads the caller's session-ID environment
   variable (`claude.SessionEnv`, `codex.SessionEnv`, `opencode.SessionEnv`,
   `pi.SessionEnv`, or `cursor.SessionEnv`) when unambiguous.
 - `entire stream stop [--close] <agent>:<id>` (`stop.go`):
-  `agentrun.StopAttach` finds the attach holding the session's lock now
-  (`livestream.HeldBy`, which tries the lock; a record a crashed run left
-  names no one), refuses another agent's session (by its log's name) and a
-  launched run's, and sends SIGTERM (stop, left open) or the close request
-  (Windows: no close; follow-up 172). It waits, reading the lock's record,
-  for the attach to let the session go, and reports a close the server
-  didn't acknowledge as the stream still open.
+  `agentrun.StopAttach` reads the session lock's record for its streamer
+  (a running attach, for the agent named; another agent's session and a
+  launched run's are refused) and leaves a request file next to the
+  session's stream state (`requests.go`); the attach reads it within
+  0.5 s and stops (left open) or closes. No process is signalled. stop
+  waits for the attach to let the session go, and reports a close the
+  server didn't acknowledge as the stream still open.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
   `cursor.List`, `codex.List` and `opencode.List` merged newest first,
   keeping those the stream state has or a run is streaming, as

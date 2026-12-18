@@ -173,13 +173,6 @@ function stopError(res: RunResult): string | null {
 	return lastLine(res.stderr) || lastLine(res.stdout) || `exited with code ${res.code ?? "unknown"}`;
 }
 
-// closeUnsupported reports a `stream stop --close` refused because closing
-// another process's stream isn't supported on Windows: an accepted limit, as
-// the stream still closes when OpenCode exits (--host-pid).
-function closeUnsupported(res: RunResult): boolean {
-	return /isn't supported on Windows/.test(res.stderr);
-}
-
 type PluginOptions = {
 	startTimeoutMs?: number;
 	// Overrides both run timeouts (attach's and stop's); for tests.
@@ -214,12 +207,10 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 			stopRunTimeoutMs,
 		);
 
-	// StopOutcome is a stop's error, if any, and whether it was a close
-	// refused on Windows (not worth reporting: see closeUnsupported).
-	type StopOutcome = { error: string | null; unsupported: boolean };
+	// StopOutcome is a stop's error, if any.
+	type StopOutcome = { error: string | null };
 	const stopOutcome = (res: RunResult | null): StopOutcome => ({
 		error: res ? stopError(res) : null,
-		unsupported: res ? closeUnsupported(res) : false,
 	});
 
 	// stopSession stops the session's stream: "off" leaves it open, to resume;
@@ -247,11 +238,11 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 
 	// closeSession starts closing the session's stream and returns without
 	// waiting for it (OpenCode's exit closes it anyway, through --host-pid); a
-	// failure is toasted when it comes, except a close refused on Windows. A
+	// failure is toasted when it comes. A
 	// start on the session waits for the close (stopping).
 	const closeSession = (sessionId: string) => {
 		void stopSession(sessionId, "close")?.then((res) => {
-			if (res.error && !res.unsupported) return toast(`Could not close the stream: ${res.error}`, "error");
+			if (res.error) return toast(`Could not close the stream: ${res.error}`, "error");
 		});
 	};
 

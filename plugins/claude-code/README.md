@@ -46,7 +46,7 @@ The plugin also registers a passive, watch-only `stream` tool (`mcp__entire-stre
 - `/entire stream` runs `entire stream attach --detach --host-pid <Claude Code's pid> claude:<session-id>`: it starts the stream in the background, prints its live link and returns.
 - `/entire stream off` (or the tool's `stop`) runs `entire stream stop claude:<session-id>`: the stream stops and stays open, and `/entire stream` picks it up from the last acknowledged event.
 - The session's end runs `entire stream stop --close claude:<session-id>`, without waiting for it: the session's stream is closed. `/clear` and `/resume` end the session you opted in for: run `/entire stream` again to stream the new one.
-- Claude Code quitting, crashing or being killed closes the stream too: the background attach watches Claude Code's process and closes the session's stream once it is gone (it stops, left open, if the close takes over 15 s). On Windows, `/clear` and `/resume` leave the stream open (there is no way to send a Ctrl-C to another process); Claude Code's exit still closes it.
+- Claude Code quitting, crashing or being killed closes the stream too: the background attach watches Claude Code's process and closes the session's stream once it is gone (it stops, left open, if the close takes over 15 s).
 - The plugin doesn't hear when a background stream stops by itself: `entire stream list` shows its streamer.
 - This needs an `entire-stream` newer than v0.3.0 (for `--host-pid` and `entire stream stop`); with an older one, `/entire stream` says to run `entire plugin upgrade stream`.
 

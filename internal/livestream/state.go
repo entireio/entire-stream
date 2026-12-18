@@ -113,27 +113,6 @@ func ReadHolder(dir *os.Root, sessionID string) (Holder, bool) {
 	return readHolder(f)
 }
 
-// HeldBy is who holds session sessionID's stream state lock in dir now: ok
-// only while the lock is held, unlike ReadHolder, so a record a crashed
-// holder left (its pid perhaps reused since) names no one. It checks by
-// trying the lock without waiting; got, it lets it go at once. Where this
-// package has no file lock, nothing is ever held.
-func HeldBy(dir *os.Root, sessionID string) (Holder, bool) {
-	name := stateFileName(sessionID) + ".lock"
-	if _, err := dir.Lstat(name); err != nil {
-		return Holder{}, false // no lock file: never taken, and not to be made here
-	}
-	f, err := lockFile(dir, name)
-	var locked *LockedError
-	switch {
-	case errors.As(err, &locked):
-		return locked.Holder, locked.Holder.PID > 0
-	case err == nil:
-		_ = f.Close() // free: no one holds it
-	}
-	return Holder{}, false
-}
-
 // lockedBy is the *LockedError for the lock file f at path, which another
 // client holds, with what that client wrote in it.
 func lockedBy(f *os.File, path string) *LockedError {
@@ -255,15 +234,11 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 	if err != nil {
 		return err
 	}
-	// The record first: a lock held names its holder, never the one a
-	// crashed run left (HeldBy).
-	writeHolder(lock, st.holder)
 	path := filepath.Join(st.dir.Name(), name+".json")
 	e, err := readEntry(st.dir, name+".json")
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case errors.Is(err, errNotRegular):
-		_ = lock.Truncate(0) //nolint:errcheck // best effort, as on release
 		_ = lock.Close()
 		return fmt.Errorf("the stream state %s: %w", path, err)
 	case err != nil:
@@ -273,6 +248,9 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 	default:
 		st.entries[id] = e
 	}
+	// Only a lock kept names its holder: a claim that fails above leaves no
+	// record (close clears it on release).
+	writeHolder(lock, st.holder)
 	st.locks[id] = lock
 	return nil
 }

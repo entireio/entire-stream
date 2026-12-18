@@ -22,7 +22,7 @@ const stopAbout = `Stops the 'entire stream attach' that streams a session in th
 
 Without --close, the stream stops and stays open: attaching again resumes
 it from the last acked event. With --close, the session's stream is closed,
-as a Ctrl-C on attach does (not on Windows). A session a launched run
+as a Ctrl-C on attach does. A session a launched run
 streams ('entire stream claude', ...) is left alone: Ctrl-C there.
 
 Examples:

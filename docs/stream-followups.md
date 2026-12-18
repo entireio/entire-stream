@@ -311,16 +311,6 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 
 Missing features, gaps for less common options, and robustness.
 
-- **172. `entire stream stop --close` on Windows.** _(Command shape)_
-   What: let `stop --close` close an attach's stream on Windows. Why: it
-   sends the attach a SIGINT (a first Ctrl-C), and Windows has no Ctrl-C
-   to send a process on another console, so it refuses there; the plugins'
-   `/clear`, `/resume`, deleted or switched session then leave the stream
-   open (their host's exit still closes it, through `--host-pid`). Where:
-   `internal/stream/agentrun` (`signalAttach` in `stopattach_other.go`): a
-   close request the attach watches for (a file next to its stream state,
-   or a named event), read as that first Ctrl-C.
-
 - **22. Subagents of subagents.** _(Subagents)_ What: link a Claude subagent's own launches
     (`subagent.spawned` on the child's stream). Why: for Claude only root
     sessions get `Transcript.Subagents` (OpenCode's and Codex's subagents
