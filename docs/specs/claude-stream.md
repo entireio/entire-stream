@@ -1605,9 +1605,12 @@ and cloud sessions, and long-running sessions).
   request file next to the session's stream state (`<id>.request`, written
   aside and renamed into place; `agentrun.sendRequest`). No process is
   signalled, so no pid has to be trusted, and it works the same on every
-  system. The attach looks for it every 0.5 s (`agentrun.watchRequests`)
-  and removes it once read; it clears any request an earlier attach left
-  before it starts watching. `stop` (SIGTERM's meaning) stops at once,
+  system. A request names the attach it is for, by the run ID in the
+  session lock's record; the attach looks for it every 0.5 s
+  (`agentrun.watchRequests`), removes it once read, and acts only on one
+  for its own run: a request left for an earlier attach of the session is
+  dropped, and a stop sent right after the claim, before the attach looks,
+  is still seen. `stop` (SIGTERM's meaning) stops at once,
   the stream left open; `close` winds the session up as a first Ctrl-C
   does (`windDown`'s `ended`, shared with the host's exit), so a second
   `stop --close`, or one while a Ctrl-C or the host's exit already closes

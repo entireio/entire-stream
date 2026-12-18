@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/entireio/entire-stream/internal/livestream"
 	"io"
 	"os"
 	"os/exec"
@@ -73,10 +74,7 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if err := c.Status.toLog(logPath); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
-	// The signals before the link is out: a Ctrl-C may come at once. And a
-	// request (`entire stream stop`) left for an earlier attach of this
-	// session is cleared, so it doesn't stop this one.
-	clearRequest(c.Project.Repo, c.SessionID)
+	// The signals before the link is out: a Ctrl-C may come at once.
 	signals := make(chan os.Signal, 4)
 	defer signal.Stop(signals)
 	if detached {
@@ -126,7 +124,7 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	// request; either winds the session up as a first Ctrl-C does. A stop
 	// request stops at once, the stream left open.
 	ended := make(chan struct{})
-	closing, stopping := watchRequests(followCtx, c.Project.Repo, c.SessionID, requestPoll)
+	closing, stopping := watchRequests(followCtx, c.Project.Repo, c.SessionID, livestream.RunID(), requestPoll)
 	var hostGone <-chan struct{} // nil, never closed, without --host-pid
 	if c.Options.HostPID > 0 {
 		hostGone = watchHost(followCtx, c.Options.HostPID, hostPoll)

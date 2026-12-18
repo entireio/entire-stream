@@ -1,6 +1,7 @@
 package agentrun
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -31,11 +32,11 @@ func stateRepo(t *testing.T) string {
 func TestRequests(t *testing.T) {
 	repo := stateRepo(t)
 	const id = "f6f6f6f6-f6f6-4f6f-8f6f-f6f6f6f6f6f6"
-	closing, stopping := watchRequests(t.Context(), repo, id, 10*time.Millisecond)
+	closing, stopping := watchRequests(t.Context(), repo, id, "run-1", 10*time.Millisecond)
 	if fired(closing, 50*time.Millisecond) || fired(stopping, 0) {
 		t.Fatal("fired with no request")
 	}
-	if err := sendRequest(repo, id, requestClose); err != nil {
+	if err := sendRequest(repo, id, "run-1", requestClose); err != nil {
 		t.Fatal(err)
 	}
 	if !fired(closing, 2*time.Second) {
@@ -57,7 +58,7 @@ func TestRequests(t *testing.T) {
 		}
 	}
 	waitGone()
-	if err := sendRequest(repo, id, requestStop); err != nil {
+	if err := sendRequest(repo, id, "run-1", requestStop); err != nil {
 		t.Fatal(err)
 	}
 	if !fired(stopping, 2*time.Second) {
@@ -66,25 +67,47 @@ func TestRequests(t *testing.T) {
 	waitGone()
 }
 
-// A request left by an earlier attach (one that exited before reading it)
-// is cleared before a new attach watches, so it can't stop it at once.
-func TestStaleRequestCleared(t *testing.T) {
+// A request names the run of the attach it is for (from the session lock's
+// record): one for an earlier attach of the session is ignored and removed,
+// never acted on, and one for this run counts even if it was written before
+// this attach began to look (a stop right after the attach claimed the
+// session, before it watched).
+func TestRequestsForThisRunOnly(t *testing.T) {
 	repo := stateRepo(t)
 	const id = "a7a7a7a7-a7a7-4a7a-8a7a-a7a7a7a7a7a7"
-	if err := sendRequest(repo, id, requestStop); err != nil {
+	if err := sendRequest(repo, id, "run-old", requestStop); err != nil {
 		t.Fatal(err)
 	}
-	clearRequest(repo, id)
-	_, stopping := watchRequests(t.Context(), repo, id, 10*time.Millisecond)
+	// One attach watches a session at a time: this one's watch ends before
+	// the next attach's below.
+	ctx, cancel := context.WithCancel(t.Context())
+	_, stopping := watchRequests(ctx, repo, id, "run-new", 10*time.Millisecond)
 	if fired(stopping, 100*time.Millisecond) {
-		t.Fatal("a stale request stopped the new attach")
+		t.Fatal("an earlier attach's request stopped this one")
 	}
+	if path, _ := requestPath(repo, id); fileExists(path) { //nolint:errcheck // the ID is fine
+		t.Fatal("an earlier attach's request was left")
+	}
+	cancel()
+	time.Sleep(50 * time.Millisecond) // its watch has seen ctx end
+	if err := sendRequest(repo, id, "run-early", requestClose); err != nil {
+		t.Fatal(err)
+	}
+	closing, _ := watchRequests(t.Context(), repo, id, "run-early", 10*time.Millisecond)
+	if !fired(closing, 2*time.Second) {
+		t.Fatal("a request written before the attach looked was lost")
+	}
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // An ID that can't be a file name is refused, never written as a path.
 func TestRequestRefusesABadID(t *testing.T) {
 	repo := stateRepo(t)
-	if err := sendRequest(repo, "../x", requestStop); err == nil {
+	if err := sendRequest(repo, "../x", "run-1", requestStop); err == nil {
 		t.Fatal("a bad ID was taken")
 	}
 	if matches, _ := filepath.Glob(filepath.Join(repo, StreamsDir, "*")); len(matches) != 0 { //nolint:errcheck // pattern is fine

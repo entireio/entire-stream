@@ -10,10 +10,13 @@ import (
 
 // A request is what `entire stream stop` asks the attach streaming a
 // session to do, as the file `<session ID>.request` in the checkout's
-// stream state (StreamsDir): the attach looks for it every requestPoll and
-// removes it once read. No process is signalled: the attach acts on its
-// own session's file, so no pid has to be found, and it works the same on
-// every system.
+// stream state (StreamsDir): "<run> <request>", run the attach's RunID from
+// the session lock's record. The attach looks for it every requestPoll,
+// removes it once read, and acts on it only if it names its own run: one
+// left for an earlier attach of the session is dropped, so nothing has to
+// be cleared at start (where a stop right after the claim would be lost).
+// No process is signalled, so no pid has to be found, and it works the same
+// on every system.
 type request string
 
 const (
@@ -39,9 +42,9 @@ func requestPath(repo, id string) (string, error) {
 	return filepath.Join(repo, StreamsDir, name), err
 }
 
-// sendRequest writes request r for session id's attach: whole (written
-// aside, then renamed), never through a link (OpenStreams).
-func sendRequest(repo, id string, r request) error {
+// sendRequest writes request r for the attach of run streaming session id:
+// whole (written aside, then renamed), never through a link (OpenStreams).
+func sendRequest(repo, id, run string, r request) error {
 	name, err := requestName(id)
 	if err != nil {
 		return err
@@ -52,7 +55,7 @@ func sendRequest(repo, id string, r request) error {
 	}
 	defer root.Close()
 	tmp := name + ".tmp"
-	if err := root.WriteFile(tmp, []byte(r), 0o600); err != nil {
+	if err := root.WriteFile(tmp, []byte(run+" "+string(r)+"\n"), 0o600); err != nil {
 		return fmt.Errorf("write the stop request: %w", err)
 	}
 	if err := root.Rename(tmp, name); err != nil {
@@ -62,8 +65,8 @@ func sendRequest(repo, id string, r request) error {
 	return nil
 }
 
-// clearRequest removes a request left for session id (by a stop whose
-// attach exited before reading it), so it doesn't stop the next one.
+// clearRequest removes the request left for session id by a stop that gave
+// up waiting.
 func clearRequest(repo, id string) {
 	name, err := requestName(id)
 	if err != nil {
@@ -78,10 +81,10 @@ func clearRequest(repo, id string) {
 }
 
 // watchRequests looks for session id's request every `every` until ctx
-// ends: closing closes at the first close request, stopping at the first
-// stop request (after which it stops looking). Each request read is
-// removed.
-func watchRequests(ctx context.Context, repo, id string, every time.Duration) (closing, stopping <-chan struct{}) {
+// ends: closing closes at the first close request for run, stopping at the
+// first stop request for run (after which it stops looking). Each request
+// read is removed; one for another run is ignored.
+func watchRequests(ctx context.Context, repo, id, run string, every time.Duration) (closing, stopping <-chan struct{}) {
 	closeC, stopC := make(chan struct{}), make(chan struct{})
 	name, err := requestName(id)
 	if err != nil {
@@ -97,7 +100,7 @@ func watchRequests(ctx context.Context, repo, id string, every time.Duration) (c
 				return
 			case <-tick.C:
 			}
-			r, ok := readRequest(repo, name)
+			r, ok := readRequest(repo, name, run)
 			switch {
 			case !ok:
 			case r == requestClose && !closed:
@@ -112,8 +115,9 @@ func watchRequests(ctx context.Context, repo, id string, every time.Duration) (c
 	return closeC, stopC
 }
 
-// readRequest reads and removes the request file name, if any.
-func readRequest(repo, name string) (request, bool) {
+// readRequest reads and removes the request file name, if any: ok only
+// for a request for run.
+func readRequest(repo, name, run string) (request, bool) {
 	root, err := OpenStreams(repo)
 	if err != nil {
 		return "", false
@@ -124,5 +128,9 @@ func readRequest(repo, name string) (request, bool) {
 		return "", false
 	}
 	_ = root.Remove(name) //nolint:errcheck // read: a second read of it does the same
-	return request(strings.TrimSpace(string(b))), true
+	target, verb, found := strings.Cut(strings.TrimSpace(string(b)), " ")
+	if !found || target != run {
+		return "", false
+	}
+	return request(verb), true
 }

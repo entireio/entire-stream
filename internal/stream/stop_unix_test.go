@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -177,5 +178,35 @@ func TestStopRefusesAnotherAgentsSession(t *testing.T) {
 	}
 	if syscall.Kill(pid, 0) != nil {
 		t.Fatal("the attach was stopped")
+	}
+}
+
+// Every way to end an attached session at once (stop --close, the host's
+// exit and a Ctrl-C) closes it once, and the attach exits cleanly.
+func TestAttachTriggersTogether(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "f8f8f8f8-f8f8-4f8f-8f8f-f8f8f8f8f8f8"
+	host := exec.CommandContext(t.Context(), "sleep", "60")
+	if err := host.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = host.Wait() }() //nolint:errcheck // killed below
+	pid := detachAttach(t, e, id, hostPIDFlag, strconv.Itoa(host.Process.Pid))
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- Run(t.Context(), []string{stopCmd, closeFlag, "claude:" + id}, strings.NewReader(""), io.Discard, io.Discard)
+	}()
+	_ = host.Process.Kill()               //nolint:errcheck // the host's death is one trigger
+	_ = syscall.Kill(pid, syscall.SIGINT) //nolint:errcheck // a Ctrl-C another
+	if err := <-stopped; err != nil && !strings.Contains(err.Error(), "not being streamed") {
+		t.Fatalf("stop --close: %v", err)
+	}
+	if !reaped(t, pid) {
+		t.Fatal("the attach didn't exit cleanly")
+	}
+	stored := e.in.Stored(id)
+	if n := streamtest.Count(stored, streamtest.KindClose); n != 1 || stored[len(stored)-1] != streamtest.KindClose {
+		t.Fatalf("stored kinds = %v, want closed once", stored)
 	}
 }

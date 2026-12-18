@@ -42,14 +42,14 @@ func StopAttach(repo, agent, id string, closing bool, wait time.Duration) (h liv
 	switch {
 	case !ok || !processRunning(h.PID):
 		return h, false, fmt.Errorf("session %s:%s is not being streamed in this checkout", agent, id)
-	case h.Command != AttachHolder:
+	case h.Command != AttachHolder || h.Run == "":
 		return h, false, fmt.Errorf("session %s:%s is streamed by `%s` (pid %d), not by attach: stop it there (Ctrl-C there closes its stream)", agent, id, h.Command, h.PID)
 	}
 	r := requestStop
 	if closing {
 		r = requestClose
 	}
-	if err := sendRequest(repo, id, r); err != nil {
+	if err := sendRequest(repo, id, h.Run, r); err != nil {
 		return h, false, err
 	}
 	// Done once attach has let the session go: its record cleared on

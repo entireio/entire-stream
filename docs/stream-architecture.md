@@ -952,8 +952,9 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   `agentrun.StopAttach` reads the session lock's record for its streamer
   (a running attach, for the agent named; another agent's session and a
   launched run's are refused) and leaves a request file next to the
-  session's stream state (`requests.go`); the attach reads it within
-  0.5 s and stops (left open) or closes. No process is signalled. stop
+  session's stream state (`requests.go`), naming the attach's run (from
+  the lock's record); that attach reads it within 0.5 s and stops (left
+  open) or closes, and drops one for another run. No process is signalled. stop
   waits for the attach to let the session go, and reports a close the
   server didn't acknowledge as the stream still open.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
