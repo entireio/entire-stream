@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MA5GAXP3ZB3TJ5ZNCDA4WF1G",
+  "strategy": "manual-commit",
+  "branch": "peyton/pi-console",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "docs/stream-followups.md",
+    "internal/agentguide/pi-console.ts",
+    "internal/agentguide/pi-extension.ts",
+    "internal/agentguide/testdata/pi-console.mjs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 17667,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5489833,
+    "output_tokens": 5021,
+    "api_call_count": 30
+  },
+  "redaction": {
+    "replacements": 315,
+    "layers": {
+      "betterleaks": 45,
+      "connection_string": 4,
+      "credential_key": 0,
+      "credential_value": 91,
+      "credentialed_uri": 64,
+      "entropy": 115,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
