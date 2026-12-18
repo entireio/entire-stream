@@ -221,8 +221,12 @@ if (bridge) {
 	busy = true;
 	events.agent_start({}, ctx);
 	prompt(10, "withdraw me");
+	// Withdraw after agent_end schedules the follow-up, before Pi takes it.
+	end();
 	frame({ kind: "cmd.withdraw", seq: 10, expires_at_ms: Date.now() + 5000 });
 	assert.deepEqual(writes.at(-1), { kind: "prompt.cancelled", seq: 10, why: "stopped" });
+	busy = true;
+	events.agent_start({}, ctx);
 	prompt(11, "next");
 	prompt(11, "next");
 	assert.equal(submitted.length, 1);

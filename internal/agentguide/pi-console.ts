@@ -1,12 +1,16 @@
 // Embedded after pi-extension.ts so init-agents still installs one self-contained file.
-type Delivery = { state: StreamState; seq: number };
+type Delivery = {
+	state: StreamState;
+	seq: number;
+	timer?: ReturnType<typeof setTimeout>;
+	held?: { turn: PiTurn; submit: () => void };
+};
 type PiTurn = {
 	state: StreamState;
 	id: string;
 	delivery?: Delivery;
 	confirmed: boolean;
 	interrupted: boolean;
-	after?: (success: boolean) => void;
 };
 
 function piConsole(
@@ -20,7 +24,6 @@ function piConsole(
 	const unresolved = new Set<string>();
 	let turn: PiTurn | undefined;
 	let pending: Delivery | undefined;
-	let timeout: ReturnType<typeof setTimeout> | undefined;
 	// A repeated poll or a reattach in the same session must never submit twice.
 	const seen = new Map<string, number>();
 
@@ -35,7 +38,8 @@ function piConsole(
 
 	function finish(d: Delivery) {
 		if (pending !== d) return;
-		clearTimeout(timeout);
+		clearTimeout(d.timer);
+		delete d.timer;
 		pending = undefined;
 	}
 
@@ -74,7 +78,11 @@ function piConsole(
 						? "completed"
 						: "failed";
 			write(ended.state, { kind: "turn.end", turn_id: ended.id, reason: outcome });
-			ended.after?.(outcome === "completed");
+			if (pending?.held?.turn === ended) {
+				// Pi clears its busy flag after agent_end returns.
+				if (outcome === "completed") setImmediate(pending.held.submit);
+				else cancel(pending);
+			}
 		}
 	});
 
@@ -84,7 +92,7 @@ function piConsole(
 		const delivery = requestTurn?.delivery;
 		const source = origin.getStore();
 		if (source && source !== delivery) return deny;
-		if (!delivery && pending) return deny;
+		if (!delivery && pending && !pending.held) return deny;
 		const session = ctx.sessionManager.getSessionId();
 		// After a timeout Pi can still resume an input hook. Require local
 		// approval even without async context until this session is reloaded.
@@ -106,6 +114,11 @@ function piConsole(
 		return deny;
 	}
 
+	function cancel(d: Delivery, why: "refused" | "stopped" = "refused") {
+		finish(d);
+		write(d.state, { kind: "prompt.cancelled", seq: d.seq, why });
+	}
+
 	function unconfirmed(d: Delivery) {
 		unresolved.add(d.state.sessionId);
 		finish(d);
@@ -114,19 +127,16 @@ function piConsole(
 	function connect(state: StreamState, ctx: ExtensionContext, ready: () => void) {
 		const { child, sessionId } = state;
 		const prior = seen.get(sessionId) ?? 0;
-		let waiting: { seq: number; timer: ReturnType<typeof setTimeout> } | undefined;
-		function release() {
-			clearTimeout(waiting?.timer);
-			waiting = undefined;
-		}
 		const disconnect = () => {
 			if (current() === state) void stop(ctx);
 		};
 		child.stdin?.on("error", disconnect);
 		child.stdout?.on("error", disconnect);
 		child.once("close", () => {
-			release();
-			if (pending?.state === state) unconfirmed(pending);
+			if (pending?.state === state) {
+				if (pending.held) finish(pending);
+				else unconfirmed(pending);
+			}
 			if (turn?.state === state && !turn.delivery) turn = undefined;
 		});
 
@@ -167,7 +177,7 @@ function piConsole(
 			if (frame.kind === "cmd.finish" || frame.kind === "cmd.end") {
 				// The bridge owns flushing the transcript on End. Leave Pi open.
 				state.stopped = true;
-				release();
+				if (pending?.state === state && pending.held) finish(pending);
 				if (frame.kind === "cmd.finish") interruptTurn(frame.turn_id);
 				ctx.ui.notify("Console ended. Pi is still running locally.", "info");
 				child.stdin?.end();
@@ -175,13 +185,12 @@ function piConsole(
 			}
 			if (frame.kind === "cmd.withdraw") {
 				if (
-					waiting &&
-					waiting.seq === frame.seq &&
+					pending?.state === state && pending.held &&
+					pending.seq === frame.seq &&
 					Number.isSafeInteger(frame.expires_at_ms) &&
 					frame.expires_at_ms > Date.now()
 				) {
-					release();
-					write(state, { kind: "prompt.cancelled", seq: frame.seq, why: "stopped" });
+					cancel(pending, "stopped");
 				}
 				return;
 			}
@@ -197,7 +206,7 @@ function piConsole(
 			if (seq <= prior) return write(state, { kind: "prompt.forgotten", seq });
 			if (seq <= (seen.get(sessionId) ?? 0)) return;
 			seen.set(sessionId, seq);
-			const cancel = () => write(state, { kind: "prompt.cancelled", seq, why: "refused" });
+			const d: Delivery = { state, seq };
 			if (
 				!Number.isSafeInteger(expires) ||
 				expires <= Date.now() ||
@@ -206,7 +215,7 @@ function piConsole(
 				text.trimStart().startsWith("!") ||
 				Buffer.byteLength(text) > 16384
 			)
-				return cancel();
+				return cancel(d);
 			if (text.trim().toLowerCase() === "/model") {
 				// Pi's setModel persists a default. The web can only inspect it.
 				const model = ctx.model?.id;
@@ -217,61 +226,35 @@ function piConsole(
 				write(state, { kind: "prompt.read", seq, command_result: result });
 				return;
 			}
-			if (text.trimStart().startsWith("/") || pending || waiting || ctx.hasPendingMessages()) return cancel();
+			if (text.trimStart().startsWith("/") || pending || ctx.hasPendingMessages()) return cancel(d);
+			if (turn && (turn.state !== state || turn.interrupted)) return cancel(d);
 
-			// Hold one follow-up outside Pi so Stop and disconnect can still withdraw it.
-			if (turn && turn.state === state && !turn.interrupted) {
-				waiting = {
-					seq,
-					timer: setTimeout(
-						() => {
-							release();
-							cancel();
-						},
-						Math.min(30000, expires - Date.now()),
-					),
-				};
-				turn.after = (success) => {
-					if (waiting?.seq !== seq) return;
-					if (!success) {
-						release();
-						cancel();
-						return;
-					}
-					// Pi clears its busy flag after the agent_end handlers return.
-					setImmediate(() => {
-						if (waiting?.seq !== seq) return;
-						release();
-						if (attached(state, ctx)) submit(seq, text, expires);
-					});
-				};
-				return;
-			}
-			submit(seq, text, expires);
-		}
-
-		function submit(seq: number, text: string, expires: number) {
-			const cancel = () => write(state, { kind: "prompt.cancelled", seq, why: "refused" });
-			if (expires <= Date.now() || pending || turn || !ctx.isIdle() || ctx.hasPendingMessages()) return cancel();
-			const d = { state, seq };
+			// One deadline spans both waiting for the current turn and entering Pi.
 			pending = d;
-			timeout = setTimeout(
-				() => {
-					if (pending !== d) return;
-					unconfirmed(d);
-					if (attached(state, ctx)) {
-						ctx.ui.notify("Console delivery unconfirmed. Check the transcript before retrying.", "warning");
-						disconnect();
-					}
-				},
-				Math.min(expires - Date.now(), 30000),
-			);
-			try {
-				origin.run(d, () => pi.sendUserMessage(text));
-			} catch {
-				finish(d);
-				cancel();
+			d.timer = setTimeout(() => {
+				if (pending !== d) return;
+				if (d.held) return cancel(d);
+				unconfirmed(d);
+				if (attached(state, ctx)) {
+					ctx.ui.notify("Console delivery unconfirmed. Check the transcript before retrying.", "warning");
+					disconnect();
+				}
+			}, Math.min(expires - Date.now(), 30000));
+
+			function submit() {
+				// A withdrawal or disconnect can win between agent_end and setImmediate.
+				if (pending !== d) return;
+				delete d.held;
+				if (!attached(state, ctx)) return finish(d);
+				if (expires <= Date.now() || turn || !ctx.isIdle() || ctx.hasPendingMessages()) return cancel(d);
+				try {
+					origin.run(d, () => pi.sendUserMessage(text));
+				} catch {
+					cancel(d);
+				}
 			}
+			if (turn) d.held = { turn, submit };
+			else submit();
 		}
 		let buffer = "";
 		child.stdout?.setEncoding("utf8");
