@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/entireio/entire-stream/internal/livestream"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
 )
 
 // detachedEnv marks a child process started by DetachAttach so it reports
