@@ -525,8 +525,8 @@ func driveConsoleShutdown(t *testing.T, shutdown, expected, transcript, repo, id
 			var reply struct {
 				Kind string `json:"kind"`
 			}
-			if err := json.NewDecoder(reader).Decode(&reply); err != nil || reply.Kind != "cmd.end" {
-				t.Fatalf("expected cmd.end, got %v (%v)", reply, err)
+			if err := json.NewDecoder(reader).Decode(&reply); err != nil || reply.Kind != "cmd.finish" {
+				t.Fatalf("expected cmd.finish, got %v (%v)", reply, err)
 			}
 		}
 	}

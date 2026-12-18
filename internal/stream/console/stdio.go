@@ -127,7 +127,7 @@ type stdioBridge struct {
 	eventSeq       int64
 	sentPrompt     map[int64]bool
 	pendingPrompts map[int64]submission
-	promptTurn     map[int64]string
+	webPrompt      int64 // nonzero only after a pending web prompt was read by this turn
 	waitingStops   map[int64]pendingStop
 	openPerms      map[string]bool
 }
@@ -302,7 +302,6 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 		phase:          "idle",
 		permMode:       initMode,
 		pendingPrompts: make(map[int64]submission),
-		promptTurn:     make(map[int64]string),
 		waitingStops:   make(map[int64]pendingStop),
 		openPerms:      make(map[string]bool),
 	}
@@ -378,7 +377,7 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 		return errors.New("console outbound queue full; disconnecting because delivery cannot be confirmed")
 	default:
 	}
-	// Give cmd.end a chance to reach a responsive plugin.
+	// Give cmd.finish a chance to reach a responsive plugin.
 	select {
 	case err := <-flushed:
 		if err != nil {
@@ -650,8 +649,12 @@ func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand) bool {
 			b.handleStopCommand(cmd)
 		case livestream.CommandEnd:
 			// Finish can let the follower cancel this context immediately.
-			// Queue End first. The independent writer drains after pollLoop joins.
-			b.writeOut(stdioOutMsg{Kind: "cmd.end"})
+			// Older plugins abort arbitrary local turns on cmd.end. They safely
+			// ignore cmd.finish and disconnect on EOF instead.
+			b.stateMu.Lock()
+			target := b.webTurn()
+			b.stateMu.Unlock()
+			b.writeOut(stdioOutMsg{Kind: "cmd.finish", TurnID: target})
 			b.finish()
 			return true
 		}
@@ -715,6 +718,14 @@ func (b *stdioBridge) finishStops(prompt int64, turn string, withdrawn bool) boo
 	return apply
 }
 
+// Called under stateMu. An active turn alone does not establish origin.
+func (b *stdioBridge) webTurn() string {
+	if b.webPrompt > 0 && b.turnID != nil {
+		return *b.turnID
+	}
+	return ""
+}
+
 const stopMessage = "cmd.stop"
 
 func (b *stdioBridge) handleStopCommand(cmd livestream.HostCommand) {
@@ -726,10 +737,7 @@ func (b *stdioBridge) handleStopCommand(cmd livestream.HostCommand) {
 	}
 	b.stateMu.Lock()
 	ctrlOn := controlForMode(b.permMode).On
-	var activeTurn string
-	if b.turnID != nil {
-		activeTurn = *b.turnID
-	}
+	activeTurn := b.webTurn()
 	if !ctrlOn {
 		b.stateMu.Unlock()
 		b.expireCommand(cmd.Seq)
@@ -745,10 +753,10 @@ func (b *stdioBridge) handleStopCommand(cmd livestream.HostCommand) {
 			}
 			return
 		}
-		targetTurn := b.promptTurn[body.PromptSeq]
+		matches := body.PromptSeq == b.webPrompt
 		b.stateMu.Unlock()
-		if targetTurn != "" && targetTurn == activeTurn {
-			b.writeOut(stdioOutMsg{Kind: stopMessage, TurnID: targetTurn})
+		if matches && activeTurn != "" {
+			b.writeOut(stdioOutMsg{Kind: stopMessage, TurnID: activeTurn})
 		} else {
 			b.expireCommand(cmd.Seq)
 		}
@@ -844,6 +852,8 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 		tid := msg.TurnID
 		b.stateMu.Lock()
 		b.phase = "active"
+		b.webPrompt = 0
+		b.turnID = nil
 		if tid != "" {
 			b.turnID = &tid
 		}
@@ -861,7 +871,7 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 		b.stateMu.Lock()
 		b.phase = "idle"
 		b.turnID = nil
-		clear(b.promptTurn)
+		b.webPrompt = 0
 		unresolved := b.openPerms
 		b.openPerms = make(map[string]bool)
 		b.stateMu.Unlock()
@@ -948,11 +958,13 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 			b.stateMu.Unlock()
 			return
 		}
-		stop := b.finishStops(msg.Seq, msg.TurnID, false)
 		delete(b.pendingPrompts, msg.Seq)
-		if msg.TurnID != "" {
-			b.promptTurn[msg.Seq] = msg.TurnID
+		var target string
+		if cmd.command == "" && msg.TurnID != "" && b.turnID != nil && *b.turnID == msg.TurnID {
+			b.webPrompt = msg.Seq
+			target = b.webTurn()
 		}
+		stop := b.finishStops(msg.Seq, target, false)
 		b.stateMu.Unlock()
 		b.enqueueEvent(fmt.Sprintf("p%d.read", msg.Seq), livestream.EventPromptRead, struct {
 			Seq    int64           `json:"seq"`

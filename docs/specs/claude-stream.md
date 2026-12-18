@@ -1654,7 +1654,9 @@ An optional Claude Code plugin module registers `/entire` with `/entire stream`,
   reports `prompt.read` only when Claude stamps a main user row with this
   plugin's origin and the next main turn matches the submitted text or the
   exact attributed row Claude appended for that submission.
-- A Stop expires after 30 seconds and must name the current turn to abort it.
+- A Stop expires after 30 seconds. Stop and End may interrupt only the current
+  turn matched to a stamped web submission. End still closes the attachment
+  when the active turn is local or its origin is unknown.
   Independently, the plugin tracks an accepted prompt for up to five minutes
   so a later turn can still report it read. Losing this association releases
   the queue slot without claiming cancellation or extending Stop.

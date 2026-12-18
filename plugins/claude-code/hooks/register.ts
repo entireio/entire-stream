@@ -93,6 +93,7 @@ type ConsoleEntry = {
   shutdown: AbortController;
   submissions: Map<number, "waiting" | "committed" | "withdrawn">;
   currentTurnId: string;
+  webTurnId?: string;
   hostId?: string;
   appended?: { prompt: PendingPrompt; text: string };
   pendingPrompts: PendingPrompt[];
@@ -528,17 +529,26 @@ async function handleBridgeMsg(
     }
     return false;
   }
-  if (msg.kind === "cmd.stop") {
-    if (!msg.turn_id || msg.turn_id !== entry.currentTurnId) return false;
-    const tid = entry.currentTurnId;
-    if (tid) {
+  // A turn ID from the bridge must also match Claude's stamped web input.
+  // Legacy End has no safe target, so it only closes the attachment.
+  if (msg.kind === "cmd.stop" || msg.kind === "cmd.finish" || msg.kind === "cmd.end") {
+    const closing = msg.kind !== "cmd.stop";
+    if (closing) cancelConsoleWork(entry);
+    if (msg.kind !== "cmd.end" && msg.turn_id && msg.turn_id === entry.webTurnId && msg.turn_id === entry.currentTurnId) {
+      delete entry.webTurnId;
       try {
-        await $.turn.abort({ turnId: tid });
+        await $.turn.abort({ turnId: msg.turn_id });
       } catch {
-        // turn may already have ended
+        // The targeted turn may already have ended.
       }
     }
-    return false;
+    if (!closing) return false;
+    if (ctx.sessions.get(id) !== entry) return true;
+    await stopSession($, ctx, id);
+    if (ctx.sessions.has(id)) return true;
+    $.ui.status(undefined);
+    $.ui.log("Entire: console ended from entire.com.");
+    return true;
   }
   if (msg.kind === "cmd.decision" && typeof msg.request_id === "string") {
     if (msg.decision !== "allow" && msg.decision !== "deny") return false;
@@ -553,22 +563,6 @@ async function handleBridgeMsg(
       );
     }
     return false;
-  }
-  if (msg.kind === "cmd.end") {
-    cancelConsoleWork(entry);
-    if (entry.currentTurnId) {
-      try {
-        await $.turn.abort({ turnId: entry.currentTurnId });
-      } catch {
-        // ignore
-      }
-    }
-    if (ctx.sessions.get(id) !== entry) return true;
-    await stopSession($, ctx, id);
-    if (ctx.sessions.has(id)) return true;
-    $.ui.status(undefined);
-    $.ui.log("Entire: console ended from entire.com.");
-    return true;
   }
   return false;
 }
@@ -942,6 +936,7 @@ export const register: Register = (on, options) => {
       const entry = isValidSessionId(id) ? ctx.sessions.get(id) : undefined;
       if (entry?.kind === "console") {
         entry.currentTurnId = e.turnId;
+        delete entry.webTurnId;
         const candidate = entry.appended;
         delete entry.appended;
         const index = candidate && (candidate.text === e.text || candidate.prompt.text === e.text)
@@ -949,7 +944,10 @@ export const register: Register = (on, options) => {
           : -1;
         const pending = index < 0 ? undefined : entry.pendingPrompts.splice(index, 1)[0];
         pending?.expiry?.abort();
-        if (pending) await acknowledgePrompt($, entry, pending);
+        if (pending) {
+          entry.webTurnId = e.turnId;
+          await acknowledgePrompt($, entry, pending);
+        }
         const mode = ctx.permModes.get(id);
         await sendBridge($, entry, {
           kind: "turn.start",
@@ -972,6 +970,7 @@ export const register: Register = (on, options) => {
         if (entry.currentTurnId && e.turnId && e.turnId !== entry.currentTurnId) return next(e);
         const tid = e.turnId || entry.currentTurnId;
         entry.currentTurnId = "";
+        delete entry.webTurnId;
         delete entry.appended;
         releasePendingPerms(entry, "turn_end");
         await sendBridge($, entry, {

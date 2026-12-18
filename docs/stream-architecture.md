@@ -108,7 +108,10 @@ The plugin uses the engine-stamped origin on a single-block main user row to dis
 page prompts from identical local input. A matching turn shares the submission
 acknowledgement, sent before the read event. Before hand-off a Stop can withdraw a prompt
 waiting for idle by sequence. After hand-off the bridge waits for the stamped
-turn and expires the Stop if it cannot identify the target in time. The plugin checks the active turn ID before aborting.
+turn and expires the Stop if it cannot identify the target in time. The bridge binds the current
+turn to a pending prompt on its read receipt and clears that binding on
+every turn boundary. Stop and End can interrupt only that web turn. The
+plugin independently verifies the active ID and native origin before aborting.
 Only human permission requests in supported modes go to the page. A failed
 write, disconnect, mode revocation, turn end or 30 s deadline returns the
 decision to Claude. The Go bridge checks the mode and request ID before

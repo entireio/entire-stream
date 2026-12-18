@@ -575,14 +575,14 @@ test("console mode starts, submits prompts, stops turns, and ends cleanly", asyn
   await $.turn.start({ text: "then run tests", turnId: "t-2" });
   expect(c.sent.some((m) => m.kind === "prompt.read")).toBe(false);
 
-  // Web stop -> $.turn.abort.
+  // Even an exact ID cannot authorize interrupting an unstamped turn.
   c.pushStdout({ kind: "cmd.stop", turn_id: "t-2" });
   await clock.settle();
-  expect(c.aborted).toEqual(["t-2"]);
+  expect(c.aborted).toEqual([]);
 
-  // Web end -> aborts active turn, closes bridge, clears status, logs notice.
-  c.pushStdout({ kind: "cmd.end" });
+  c.pushStdout({ kind: "cmd.finish", turn_id: "t-2" });
   await clock.settle();
+  expect(c.aborted).toEqual([]);
   expect(c.closed).toBe(true);
   expect(w.statuses.at(-1)).toBeUndefined();
   expect(w.logs.some((l) => l.includes("console ended from entire.com"))).toBe(true);
@@ -1309,4 +1309,23 @@ test("ignores a page command before the bridge is ready", async ($, on) => {
   await clock.settle();
   expect(c.submitted).toEqual([]);
   await entire($, "off");
+});
+
+test("End interrupts only the plugin-stamped web turn", async ($, on) => {
+  const w = world(on, [], SID);
+  const c = consoleWorld(on, w, [{ kind: "ready", session_id: SID, host_id: "h" }]);
+  const clock = mock.clock(on);
+  mock.session(on);
+  await entire($, "console");
+  c.pushStdout({ kind: "cmd.prompt", seq: 1, text: "from web" });
+  await clock.settle();
+  await $.session.append({
+    uuid: SID, door: "prompt", origin: { kind: "plugin", name: "entire-stream" },
+    message: { type: "user", content: [{ type: "text", text: "from web" }] },
+  });
+  await $.turn.start({ text: "from web", turnId: "web" });
+  c.pushStdout({ kind: "cmd.finish", turn_id: "web" });
+  await clock.settle();
+  expect(c.aborted).toEqual(["web"]);
+  expect(c.closed).toBe(true);
 });

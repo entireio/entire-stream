@@ -16,6 +16,13 @@ A plugin must treat each `cmd.prompt` as one message. Only the beginning of the 
 
 The bridge keeps the current state, permission requests and events in an ordered queue. It retains up to 1,000 waiting events and reports dropped events after recovery. The 2,048-call limit bounds the whole queue. Overflow disconnects the bridge. The plugin must resolve local permissions when the pipe disappears.
 
+Stop and End can interrupt only a turn tied to a pending web submission by
+a matching `prompt.read`. The bridge clears that association on every turn
+boundary. The plugin independently checks the turn ID and native origin.
+End sends `cmd.finish` with a target only for a confirmed web turn. Older
+plugins ignore this frame and disconnect on EOF. A legacy `cmd.end` closes
+a new plugin’s attachment without aborting a turn.
+
 An explicit End signals the follower to finish. Losing input detaches without closing the transcript. The bridge allows up to three seconds for pending API reports and up to a second for output to drain. A caller must let both the follower and the bridge return before closing their shared client.
 
 ## Verification
