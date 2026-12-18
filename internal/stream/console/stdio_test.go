@@ -59,6 +59,7 @@ type fakeConsoleAPI struct {
 	resolved          map[string]string
 	claimed           []livestream.HostPrompt
 	commands          []livestream.HostCommand
+	acknowledged      int64
 	nextSeq           int64
 }
 
@@ -182,6 +183,7 @@ func newFakeConsoleAPI(t *testing.T) (*fakeConsoleAPI, *httptest.Server) {
 		deadline := time.Now().Add(200 * time.Millisecond)
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.acknowledged = body.After
 		for {
 			var cmds []livestream.HostCommand
 			cursor := body.After
@@ -253,9 +255,9 @@ func (f *fakeConsoleAPI) waitFor(t *testing.T, desc string, pred func() bool) {
 	t.Fatalf("timed out waiting for %s", desc)
 }
 
-func TestIsAllowedPageText(t *testing.T) {
+func TestPageCommand(t *testing.T) {
 	t.Parallel()
-	allowed := map[string]bool{testSlashCmd: true, testCostCmd: true, testModelCmd: true}
+	allowed := []string{testSlashCmd, testCostCmd, testModelCmd}
 	cases := []struct {
 		text string
 		want bool
@@ -274,11 +276,11 @@ func TestIsAllowedPageText(t *testing.T) {
 		{"  /resume abc", false},
 	}
 	for _, tc := range cases {
-		if got := isAllowedPageText(tc.text, allowed); got != tc.want {
-			t.Errorf("isAllowedPageText(%q) = %v, want %v", tc.text, got, tc.want)
+		if _, got := pageCommand(tc.text, allowed); got != tc.want {
+			t.Errorf("pageCommand(%q) = %v, want %v", tc.text, got, tc.want)
 		}
 	}
-	if isAllowedPageText(testSlashCmd, nil) {
+	if _, ok := pageCommand(testSlashCmd, nil); ok {
 		t.Errorf("nil allowlist must refuse slash commands")
 	}
 }
@@ -301,13 +303,13 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- RunStdio(t.Context(), StdioConfig{
-			Client:               client,
-			SessionID:            "sess-stdio-1",
-			PermissionMode:       "auto",
-			AgentName:            testAgentName,
-			AgentVersion:         "2.1.345",
-			Machine:              testMachine,
-			AllowedSlashCommands: []string{"/compact", "/cost", testModelCmd},
+			Client:         client,
+			SessionID:      "sess-stdio-1",
+			PermissionMode: "auto",
+			AgentName:      testAgentName,
+			AgentVersion:   "2.1.345",
+			Machine:        testMachine,
+			Controls:       Controls{RemoteDecisions: true, AllowedSlashCommands: []string{testSlashCmd, testCostCmd, testModelCmd}},
 		}, inR, outW)
 		_ = outW.Close()
 	}()
@@ -423,7 +425,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	api.queueCommand(t, livestream.CommandEnd, map[string]any{})
 	gotEnd := nextOut(t)
 	if gotEnd.Kind != testEndMessage {
-		t.Fatalf("expected cmd.end, got %+v", gotEnd)
+		t.Fatalf("expected cmd.finish, got %+v", gotEnd)
 	}
 	// Do not close inW yet: RunStdio must exit promptly on End without blocking in stdin.
 	t.Cleanup(func() { _ = inW.Close() })
@@ -434,7 +436,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 			t.Fatalf("RunStdio returned error: %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("RunStdio did not exit after cmd.end")
+		t.Fatal("RunStdio did not exit after cmd.finish")
 	}
 
 	api.mu.Lock()
@@ -532,6 +534,9 @@ func TestRunStdioCommandExpiryAndStop(t *testing.T) {
 		t.Fatalf("expected prompt: %+v", p1)
 	}
 	api.queueCommandWithAge(t, livestream.CommandStop, livestream.StopBody{PromptSeq: p1.Seq}, maxCommandAgeMS-50)
+	if msg := nextOut(t); msg.Kind != testWithdraw || msg.Seq != p1.Seq {
+		t.Fatalf("withdrawal: %+v", msg)
+	}
 	api.waitFor(t, "unmatched Stop expired", func() bool {
 		n := 0
 		for _, ev := range api.events {
@@ -562,8 +567,11 @@ func TestRunStdioCommandExpiryAndStop(t *testing.T) {
 		t.Fatalf("expected cmd.prompt, got %+v", p2)
 	}
 	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: p2.Seq})
+	if msg := nextOut(t); msg.Kind != testWithdraw || msg.Seq != p2.Seq {
+		t.Fatalf("withdrawal: %+v", msg)
+	}
 	sendIn(stdioInMsg{Kind: testTurnStart, TurnID: "t2"})
-	sendIn(stdioInMsg{Kind: "prompt.read", Seq: p2.Seq, TurnID: "t2"})
+	sendIn(stdioInMsg{Kind: livestream.EventPromptRead, Seq: p2.Seq, TurnID: "t2"})
 	api.waitFor(t, "prompt.read recorded", func() bool {
 		for _, ev := range api.events {
 			if ev.Kind == livestream.EventPromptRead {
@@ -584,8 +592,8 @@ func TestRunStdioCommandExpiryAndStop(t *testing.T) {
 	}
 
 	api.queueCommand(t, livestream.CommandEnd, map[string]any{})
-	if gotEnd := nextOut(t); gotEnd.Kind != testEndMessage {
-		t.Fatalf("expected cmd.end, got %+v", gotEnd)
+	if gotEnd := nextOut(t); gotEnd.Kind != testEndMessage || gotEnd.TurnID != "t2" {
+		t.Fatalf("expected cmd.finish, got %+v", gotEnd)
 	}
 	select {
 	case err := <-done:
@@ -593,7 +601,7 @@ func TestRunStdioCommandExpiryAndStop(t *testing.T) {
 			t.Fatalf("RunStdio returned error: %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("RunStdio did not exit after cmd.end")
+		t.Fatal("RunStdio did not exit after cmd.finish")
 	}
 }
 
@@ -687,10 +695,10 @@ func TestRunStdioBypassGate(t *testing.T) {
 	// End still works under bypass.
 	api.queueCommand(t, livestream.CommandEnd, map[string]any{})
 	if !scanner.Scan() {
-		t.Fatalf("expected cmd.end on stdout")
+		t.Fatalf("expected cmd.finish on stdout")
 	}
-	if !strings.Contains(scanner.Text(), `"kind":"cmd.end"`) {
-		t.Fatalf("expected cmd.end, got %s", scanner.Text())
+	if !strings.Contains(scanner.Text(), `"kind":"cmd.finish"`) {
+		t.Fatalf("expected cmd.finish, got %s", scanner.Text())
 	}
 	select {
 	case err := <-done:
@@ -698,7 +706,7 @@ func TestRunStdioBypassGate(t *testing.T) {
 			t.Fatalf("RunStdio returned error: %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("RunStdio did not exit after cmd.end")
+		t.Fatal("RunStdio did not exit after cmd.finish")
 	}
 }
 
@@ -791,7 +799,7 @@ func TestPermissionGateAndCapacity(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	b := &stdioBridge{openPerms: make(map[string]bool), cancel: cancel, report: func(s string) { t.Log(s) }, queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil)}
+	b := &stdioBridge{cfg: StdioConfig{Controls: Controls{RemoteDecisions: true}}, openPerms: make(map[string]bool), cancel: cancel, report: func(s string) { t.Log(s) }, queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil)}
 	ask := stdioInMsg{Kind: permissionAsk, RequestID: "blocked", Tool: "Read"}
 	for _, mode := range []string{"", permModeBypass, "future-mode"} {
 		b.permMode = mode
@@ -819,7 +827,7 @@ func TestPermissionGateAndCapacity(t *testing.T) {
 
 func TestOversizeInputDoesNotHideNextPermission(t *testing.T) {
 	t.Parallel()
-	b := &stdioBridge{permMode: testDefaultMode, openPerms: make(map[string]bool), report: func(s string) { t.Log(s) }, queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil)}
+	b := &stdioBridge{cfg: StdioConfig{Controls: Controls{RemoteDecisions: true}}, permMode: testDefaultMode, openPerms: make(map[string]bool), report: func(s string) { t.Log(s) }, queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil)}
 	readStdin(t.Context(), strings.NewReader(strings.Repeat("x", 2<<20)+"\n"+`{"kind":"permission.ask","request_id":"bad id"}
 {"kind":"permission.ask","request_id":"good"}
 `), b.report, b.handleInMsg)
@@ -830,7 +838,7 @@ func TestOversizeInputDoesNotHideNextPermission(t *testing.T) {
 
 func TestOldClaimNeverReachesPlugin(t *testing.T) {
 	t.Parallel()
-	b := &stdioBridge{permMode: testDefaultMode, queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil), pendingPrompts: map[int64]bool{}, out: make(chan []byte, 1)}
+	b := &stdioBridge{permMode: testDefaultMode, queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil), pendingPrompts: map[int64]submission{}, out: make(chan []byte, 1)}
 	b.handleClaimed([]livestream.HostPrompt{{Seq: 1, Text: "stale", AgeMS: maxCommandAgeMS}})
 	if len(b.queue.calls) != 1 || len(b.pendingPrompts) != 0 || len(b.out) != 0 {
 		t.Fatal("stale claim must only queue a cancellation")
@@ -841,14 +849,18 @@ func TestStopDeadlineRacesPromptAndDecision(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		turn := "turn"
-		b := &stdioBridge{turnID: &turn, permMode: testDefaultMode, out: make(chan []byte, 4), queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil), pendingPrompts: map[int64]bool{1: true}, promptTurn: map[int64]string{}, openPerms: map[string]bool{"req": true}, waitingStops: map[int64]pendingStop{}}
+		b := &stdioBridge{cfg: StdioConfig{Controls: Controls{RemoteDecisions: true}}, turnID: &turn, permMode: testDefaultMode, out: make(chan []byte, 4), queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil), pendingPrompts: map[int64]submission{1: {}}, openPerms: map[string]bool{"req": true}, waitingStops: map[int64]pendingStop{}}
 		stop := livestream.HostCommand{Kind: livestream.CommandStop, Seq: 2, Body: json.RawMessage(`{"prompt_seq":1}`), AgeMS: maxCommandAgeMS - 10}
 		b.handleCommands([]livestream.HostCommand{stop, stop})
+		var withdrawal stdioOutMsg
+		if len(b.out) != 1 || json.Unmarshal(<-b.out, &withdrawal) != nil || withdrawal.Kind != testWithdraw {
+			t.Fatal("missing withdrawal")
+		}
 		decision := livestream.HostCommand{Kind: livestream.CommandDecision, Seq: 3, Body: json.RawMessage(`{"request_id":"req","decision":"allow"}`)}
 		go func() { time.Sleep(10 * time.Millisecond); b.handleCommands([]livestream.HostCommand{decision}) }()
 		go func() {
 			time.Sleep(10 * time.Millisecond)
-			b.handleInMsg(stdioInMsg{Kind: "prompt.read", Seq: 1, TurnID: turn})
+			b.handleInMsg(stdioInMsg{Kind: livestream.EventPromptRead, Seq: 1, TurnID: turn})
 		}()
 		go func() {
 			time.Sleep(10 * time.Millisecond)
@@ -898,7 +910,8 @@ func TestPendingStopsBounded(t *testing.T) {
 	})
 }
 
-const testEndMessage = "cmd.end"
+const testEndMessage = "cmd.finish"
+const testWithdraw = "cmd.withdraw"
 
 func TestPageEndQueuedBeforeFollowerCanCancel(t *testing.T) {
 	t.Parallel()
@@ -957,7 +970,7 @@ func TestRunStdioPermanentPollRefusal(t *testing.T) {
 func TestMalformedPermissionDecisionsReported(t *testing.T) {
 	t.Parallel()
 	var reports []string
-	b := stdioBridge{report: func(s string) { reports = append(reports, s) }}
+	b := stdioBridge{cfg: StdioConfig{Controls: Controls{RemoteDecisions: true}}, report: func(s string) { reports = append(reports, s) }}
 	for _, body := range []string{`[]`, `{"decision":"deny"}`, `{"request_id":"private","decision":"maybe"}`} {
 		b.handleCommands([]livestream.HostCommand{{Kind: livestream.CommandDecision, Body: json.RawMessage(body)}})
 	}
@@ -980,5 +993,132 @@ func (f *fakeConsoleAPI) checkCapabilities(t *testing.T, report bool) {
 	caps := agent.Capabilities
 	if !caps.Prompt || !caps.Stop || !caps.Decision || !caps.End || !slices.Equal(caps.Commands, []string{"/compact", "/cost", testModelCmd}) {
 		t.Fatalf("unexpected capabilities: %+v", caps)
+	}
+}
+
+func TestWithdrawBeforeSubmission(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := &stdioBridge{
+			permMode: testDefaultMode,
+			out:      make(chan []byte, 2), queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil),
+			pendingPrompts: map[int64]submission{1: {}}, waitingStops: map[int64]pendingStop{},
+		}
+		stop := livestream.HostCommand{Kind: livestream.CommandStop, Seq: 2, Body: json.RawMessage(`{"prompt_seq":1}`)}
+		b.handleCommands([]livestream.HostCommand{stop, stop})
+		if len(b.out) != 1 {
+			t.Fatalf("got %d withdrawal frames, want 1", len(b.out))
+		}
+		var msg stdioOutMsg
+		if err := json.Unmarshal(<-b.out, &msg); err != nil || msg.Kind != testWithdraw || msg.Seq != 1 || msg.ExpiresAtMS <= time.Now().UnixMilli() {
+			t.Fatalf("bad withdrawal: %+v (%v)", msg, err)
+		}
+		b.handleInMsg(stdioInMsg{Kind: "prompt.cancelled", Seq: 1, Why: livestream.PromptStopped})
+		// Neither a late receipt nor the old Stop deadline can affect another turn.
+		b.handleInMsg(stdioInMsg{Kind: livestream.EventPromptRead, Seq: 1, TurnID: "unrelated"})
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(b.out) != 0 || len(b.pendingPrompts) != 0 || len(b.waitingStops) != 0 || len(b.queue.calls) != 1 || b.queue.calls[0].what != "event "+livestream.EventPromptCancelled {
+			t.Fatal("withdrawal must settle the stop without expiring it or submitting the prompt")
+		}
+	})
+}
+
+func TestLocalDecisionsNeverReachPlugin(t *testing.T) {
+	t.Parallel()
+	b := &stdioBridge{
+		cfg: StdioConfig{}, permMode: testDefaultMode,
+		openPerms: map[string]bool{"request": true},
+		out:       make(chan []byte, 1), queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil),
+	}
+	b.handleInMsg(stdioInMsg{Kind: permissionAsk, RequestID: "local", Tool: "Edit"})
+	if len(b.queue.calls) != 0 || b.openPerms["local"] {
+		t.Fatal("local permission escaped to the page")
+	}
+	// Even a current decision matching an open request cannot replace local consent.
+	b.handleCommands([]livestream.HostCommand{{
+		Kind: livestream.CommandDecision, Seq: 1,
+		Body: json.RawMessage(`{"request_id":"request","decision":"allow"}`),
+	}})
+	if len(b.out) != 0 || !b.openPerms["request"] || len(b.queue.calls) != 1 ||
+		b.queue.calls[0].what != "event "+livestream.EventCommandExpired {
+		t.Fatal("remote decision must expire without answering the local request")
+	}
+}
+
+func TestConsoleStopRacesSubmission(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		replaced, late bool
+	}{
+		{name: "withdraw"},
+		{name: "withdraw/new turn", replaced: true},
+		{name: "withdraw/expired", late: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				active := "submitted"
+				b := &stdioBridge{
+					permMode: testDefaultMode,
+					turnID:   &active, out: make(chan []byte, 4),
+					queue:          newCallQueue(wallClock{}, nil, nil, nil, nil, nil),
+					pendingPrompts: map[int64]submission{1: {}}, waitingStops: map[int64]pendingStop{},
+				}
+				stop := livestream.HostCommand{Kind: livestream.CommandStop, Seq: 2, Body: json.RawMessage(`{"prompt_seq":1}`)}
+				b.handleCommands([]livestream.HostCommand{stop, stop})
+				var withdraw stdioOutMsg
+				if len(b.out) != 1 || json.Unmarshal(<-b.out, &withdraw) != nil || withdraw.Kind != testWithdraw || withdraw.Seq != 1 {
+					t.Fatal("expected one withdrawal for the pending prompt")
+				}
+				if tc.replaced {
+					active = "unrelated"
+				}
+				if tc.late {
+					time.Sleep(time.Minute)
+					synctest.Wait()
+				}
+				// The adapter already submitted before the withdrawal arrived.
+				read := stdioInMsg{Kind: livestream.EventPromptRead, Seq: 1, TurnID: "submitted"}
+				b.handleInMsg(read)
+				b.handleInMsg(read)
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				if tc.replaced || tc.late {
+					if len(b.out) != 0 || len(b.queue.calls) != 2 || b.queue.calls[0].what != "event "+livestream.EventCommandExpired {
+						t.Fatal("stale Stop must expire exactly once without affecting the current turn")
+					}
+					return
+				}
+				var msg stdioOutMsg
+				if len(b.out) != 1 || json.Unmarshal(<-b.out, &msg) != nil || msg.Kind != stopMessage || msg.TurnID != read.TurnID || len(b.queue.calls) != 1 {
+					t.Fatal("Stop must target only the accepted turn once and never expire later")
+				}
+			})
+		})
+	}
+}
+
+func TestLocalTurnCannotBeInterrupted(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := stdioBridge{permMode: testDefaultMode, out: make(chan []byte, 4), done: ctx.Done(), cancel: cancel, queue: newCallQueue(wallClock{}, nil, nil, nil, nil, nil), pendingPrompts: map[int64]submission{1: {}, 2: {command: testModelCmd}}}
+	b.handleInMsg(stdioInMsg{Kind: testTurnStart, TurnID: "submitted-turn"})
+	b.handleInMsg(stdioInMsg{Kind: livestream.EventPromptRead, Seq: 1, TurnID: "submitted-turn"})
+	b.handleInMsg(stdioInMsg{Kind: testTurnStart, TurnID: "native-turn"})
+	// Neither an unknown receipt nor a read-only query establishes origin.
+	for _, seq := range []int64{99, 2} {
+		b.handleInMsg(stdioInMsg{Kind: livestream.EventPromptRead, Seq: seq, TurnID: "native-turn"})
+	}
+	b.handleCommands([]livestream.HostCommand{
+		{Kind: livestream.CommandStop, Seq: 3, Body: json.RawMessage(`{"turn_id":"native-turn"}`)},
+		{Kind: livestream.CommandStop, Seq: 4, Body: json.RawMessage(`{"prompt_seq":1}`)},
+		{Kind: livestream.CommandEnd, Seq: 5},
+	})
+	var end stdioOutMsg
+	if len(b.out) != 1 || json.Unmarshal(<-b.out, &end) != nil || end.Kind != testEndMessage || end.TurnID != "" {
+		t.Fatal("local turn must survive Stop and End")
 	}
 }

@@ -16,6 +16,13 @@ A plugin must treat each `cmd.prompt` as one message. Only the beginning of the 
 
 The bridge keeps the current state, permission requests and events in an ordered queue. It retains up to 1,000 waiting events and reports dropped events after recovery. The 2,048-call limit bounds the whole queue. Overflow disconnects the bridge. The plugin must resolve local permissions when the pipe disappears.
 
+Stop and End can interrupt only a turn tied to a pending web submission by
+a matching `prompt.read`. The bridge clears that association on every turn
+boundary. The plugin independently checks the turn ID and native origin.
+End sends `cmd.finish` with a target only for a confirmed web turn. Older
+plugins ignore this frame and disconnect on EOF. A legacy `cmd.end` closes
+a new plugin’s attachment without aborting a turn.
+
 An explicit End signals the follower to finish. Losing input detaches without closing the transcript. The bridge allows up to three seconds for pending API reports and up to a second for output to drain. A caller must let both the follower and the bridge return before closing their shared client.
 
 ## Verification
@@ -25,3 +32,20 @@ Run `go test -race ./internal/stream/console ./internal/archtest`. Tests cover H
 ## Page capabilities
 
 The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Only Claude supports this complete protocol. Other agents use ordinary watch-only attach until their own adapters can safely deliver and cancel commands.
+
+## Sharing controls between adapters
+
+Attach selects one control policy before launching a host. The bridge uses its
+command list for registration, state reports and dispatch. It retains only
+the normalized command name and whether arguments were present. Only a matching
+turnless receipt can carry structured measurements. An invalid or unrelated
+result is discarded without dropping the acknowledgement.
+
+Remote decisions require explicit opt-in in both directions. For a pending
+prompt the bridge sends `cmd.withdraw` by sequence. A plugin holding that
+prompt outside its engine must respect the Stop deadline and report `prompt.cancelled` with reason `stopped` if withdrawn.
+The next claim request acknowledges the Stop command through its `after`
+cursor. The separate cancellation event settles the prompt. There is no
+second success event for Stop. If submission wins, the bridge uses the accepted turn ID for Stop and
+checks the original deadline. Adapters own native submission, correlation
+and consent. An agent without a control policy stays watch-only.

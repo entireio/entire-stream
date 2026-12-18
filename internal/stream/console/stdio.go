@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,33 +34,47 @@ const (
 	decisionDeny       = "deny"
 )
 
+// Controls describes the plugin's supported operations. Remote tool
+// decisions require explicit opt-in.
+type Controls struct {
+	AllowedSlashCommands []string
+	RemoteDecisions      bool
+}
+
 // StdioConfig binds RunStdio to one session and its private NDJSON pipes.
 // The caller owns transcript following and supplies the allowed commands.
 type StdioConfig struct {
-	Client               *livestream.Client
-	SessionID            string
-	AgentName            string
-	AgentVersion         string
-	Machine              string
-	ViewerURL            string
-	Finish               func() // Flush and close the transcript on explicit End only.
-	PermissionMode       string
-	FilterCommandResult  func(json.RawMessage) json.RawMessage
-	AllowedSlashCommands []string // fail-closed allowlist of leading "/" commands (e.g. "/compact")
-	Report               func(string)
+	Controls
+
+	Client         *livestream.Client
+	SessionID      string
+	AgentName      string
+	AgentVersion   string
+	Machine        string
+	ViewerURL      string
+	Finish         func() // Flush and close the transcript on explicit End only.
+	PermissionMode string
+	Report         func(string)
 }
 
-func isAllowedPageText(text string, allowed map[string]bool) bool {
+// Keep the command shape, never the prompt text or arguments.
+type submission struct {
+	command string
+	hasArgs bool
+}
+
+func pageCommand(text string, allowed []string) (submission, bool) {
 	trimmed := strings.TrimSpace(text)
 	// Never let a page select a terminal's shell input mode.
 	if strings.HasPrefix(trimmed, "!") {
-		return false
+		return submission{}, false
 	}
 	if !strings.HasPrefix(trimmed, "/") {
-		return true
+		return submission{}, true
 	}
-	cmd, _, _ := strings.Cut(trimmed, " ")
-	return allowed[strings.ToLower(cmd)]
+	cmd, _, args := strings.Cut(trimmed, " ")
+	cmd = strings.ToLower(cmd)
+	return submission{command: cmd, hasArgs: args}, slices.Contains(allowed, cmd)
 }
 
 type stdioInMsg struct {
@@ -80,15 +95,6 @@ type stdioInMsg struct {
 	Why              string          `json:"why,omitempty"`
 }
 
-// Command output is untrusted. Only a turnless receipt with an explicit
-// agent filter may carry a result. An invalid result never loses the receipt.
-func (b *stdioBridge) commandResult(msg stdioInMsg) json.RawMessage {
-	if msg.TurnID != "" || len(msg.CommandResult) == 0 || b.cfg.FilterCommandResult == nil {
-		return nil
-	}
-	return b.cfg.FilterCommandResult(msg.CommandResult)
-}
-
 type stdioOutMsg struct {
 	ExpiresAtMS int64  `json:"expires_at_ms,omitempty"`
 	Kind        string `json:"kind"`
@@ -104,15 +110,14 @@ type stdioOutMsg struct {
 }
 
 type stdioBridge struct {
-	cfg          StdioConfig
-	hostID       string
-	agentInfo    *livestream.HostAgent
-	allowedSlash map[string]bool
-	report       func(string)
-	out          chan []byte
-	done         <-chan struct{}
-	queue        *callQueue
-	cancel       context.CancelFunc
+	cfg       StdioConfig
+	hostID    string
+	agentInfo *livestream.HostAgent
+	report    func(string)
+	out       chan []byte
+	done      <-chan struct{}
+	queue     *callQueue
+	cancel    context.CancelFunc
 
 	finishOnce     sync.Once
 	stateMu        sync.Mutex
@@ -121,8 +126,8 @@ type stdioBridge struct {
 	permMode       string
 	eventSeq       int64
 	sentPrompt     map[int64]bool
-	pendingPrompts map[int64]bool
-	promptTurn     map[int64]string
+	pendingPrompts map[int64]submission
+	webPrompt      int64 // nonzero only after a pending web prompt was read by this turn
 	waitingStops   map[int64]pendingStop
 	openPerms      map[string]bool
 }
@@ -246,7 +251,7 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 	initCtrl := controlForMode(initMode)
 
 	agentInfo := &livestream.HostAgent{Name: cfg.AgentName, Version: cfg.AgentVersion,
-		Capabilities: &livestream.HostCapabilities{Prompt: true, Stop: true, Decision: true, End: true, Commands: cfg.AllowedSlashCommands},
+		Capabilities: &livestream.HostCapabilities{Prompt: true, Stop: true, Decision: cfg.RemoteDecisions, End: true, Commands: cfg.AllowedSlashCommands},
 	}
 	reg, err := registerHostWithWait(ctx, cfg.Client, cfg.SessionID, livestream.HostRegister{
 		HostID:  hostID,
@@ -285,16 +290,10 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 
 	overflow := make(chan struct{})
 	q.overflow = func() { close(overflow); cancel() }
-	allowedSlash := make(map[string]bool, len(cfg.AllowedSlashCommands))
-	for _, cmd := range cfg.AllowedSlashCommands {
-		allowedSlash[strings.ToLower(strings.TrimSpace(cmd))] = true
-	}
-
 	b := &stdioBridge{
 		cfg:            cfg,
 		hostID:         hostID,
 		agentInfo:      agentInfo,
-		allowedSlash:   allowedSlash,
 		report:         report,
 		out:            make(chan []byte, 16),
 		done:           runCtx.Done(),
@@ -302,8 +301,7 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 		cancel:         cancel,
 		phase:          "idle",
 		permMode:       initMode,
-		pendingPrompts: make(map[int64]bool),
-		promptTurn:     make(map[int64]string),
+		pendingPrompts: make(map[int64]submission),
 		waitingStops:   make(map[int64]pendingStop),
 		openPerms:      make(map[string]bool),
 	}
@@ -379,7 +377,7 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 		return errors.New("console outbound queue full; disconnecting because delivery cannot be confirmed")
 	default:
 	}
-	// Give cmd.end a chance to reach a responsive plugin.
+	// Give cmd.finish a chance to reach a responsive plugin.
 	select {
 	case err := <-flushed:
 		if err != nil {
@@ -579,12 +577,13 @@ func (b *stdioBridge) handleClaimed(claimed []livestream.HostPrompt) {
 			b.cancelPrompt(p.Seq, livestream.PromptWebOff)
 			continue
 		}
-		if !isAllowedPageText(p.Text, b.allowedSlash) {
+		cmd, allowed := pageCommand(p.Text, b.cfg.AllowedSlashCommands)
+		if !allowed {
 			b.cancelPrompt(p.Seq, livestream.PromptRefused)
 			continue
 		}
 		b.stateMu.Lock()
-		b.pendingPrompts[p.Seq] = true
+		b.pendingPrompts[p.Seq] = cmd
 		b.stateMu.Unlock()
 		b.writeOut(stdioOutMsg{
 			Kind:        "cmd.prompt",
@@ -613,7 +612,7 @@ func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand) bool {
 	for _, cmd := range cmds {
 		switch cmd.Kind {
 		case livestream.CommandDecision:
-			if cmd.AgeMS > maxCommandAgeMS {
+			if !b.cfg.RemoteDecisions || cmd.AgeMS > maxCommandAgeMS {
 				b.expireCommand(cmd.Seq)
 				continue
 			}
@@ -650,8 +649,12 @@ func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand) bool {
 			b.handleStopCommand(cmd)
 		case livestream.CommandEnd:
 			// Finish can let the follower cancel this context immediately.
-			// Queue End first. The independent writer drains after pollLoop joins.
-			b.writeOut(stdioOutMsg{Kind: "cmd.end"})
+			// Older plugins abort arbitrary local turns on cmd.end. They safely
+			// ignore cmd.finish and disconnect on EOF instead.
+			b.stateMu.Lock()
+			target := b.webTurn()
+			b.stateMu.Unlock()
+			b.writeOut(stdioOutMsg{Kind: "cmd.finish", TurnID: target})
 			b.finish()
 			return true
 		}
@@ -672,13 +675,13 @@ type pendingStop struct {
 const maxWaitingStops = 256
 
 // Called under stateMu. Multiple tabs may request the same Stop.
-func (b *stdioBridge) waitForTurn(prompt int64, cmd livestream.HostCommand) {
+func (b *stdioBridge) waitForTurn(prompt int64, cmd livestream.HostCommand) time.Time {
 	if _, waiting := b.waitingStops[cmd.Seq]; waiting {
-		return
+		return time.Time{}
 	}
 	if len(b.waitingStops) >= maxWaitingStops {
 		b.expireCommand(cmd.Seq)
-		return
+		return time.Time{}
 	}
 	remaining := time.Duration(maxCommandAgeMS-cmd.AgeMS) * time.Millisecond
 	stop := pendingStop{prompt: prompt, deadline: time.Now().Add(remaining)}
@@ -692,9 +695,10 @@ func (b *stdioBridge) waitForTurn(prompt int64, cmd livestream.HostCommand) {
 	})
 
 	b.waitingStops[cmd.Seq] = stop
+	return stop.deadline
 }
 
-func (b *stdioBridge) finishStops(prompt int64, turn string) bool {
+func (b *stdioBridge) finishStops(prompt int64, turn string, withdrawn bool) bool {
 	apply := false
 	for seq, stop := range b.waitingStops {
 		if stop.prompt != prompt {
@@ -702,6 +706,9 @@ func (b *stdioBridge) finishStops(prompt int64, turn string) bool {
 		}
 		stop.timer.Stop()
 		delete(b.waitingStops, seq)
+		if withdrawn {
+			continue
+		}
 		if turn != "" && b.turnID != nil && *b.turnID == turn && controlForMode(b.permMode).On && time.Now().Before(stop.deadline) {
 			apply = true
 		} else {
@@ -709,6 +716,14 @@ func (b *stdioBridge) finishStops(prompt int64, turn string) bool {
 		}
 	}
 	return apply
+}
+
+// Called under stateMu. An active turn alone does not establish origin.
+func (b *stdioBridge) webTurn() string {
+	if b.webPrompt > 0 && b.turnID != nil {
+		return *b.turnID
+	}
+	return ""
 }
 
 const stopMessage = "cmd.stop"
@@ -722,25 +737,26 @@ func (b *stdioBridge) handleStopCommand(cmd livestream.HostCommand) {
 	}
 	b.stateMu.Lock()
 	ctrlOn := controlForMode(b.permMode).On
-	var activeTurn string
-	if b.turnID != nil {
-		activeTurn = *b.turnID
-	}
+	activeTurn := b.webTurn()
 	if !ctrlOn {
 		b.stateMu.Unlock()
 		b.expireCommand(cmd.Seq)
 		return
 	}
 	if body.PromptSeq > 0 {
-		if b.pendingPrompts[body.PromptSeq] {
-			b.waitForTurn(body.PromptSeq, cmd)
+		if _, pending := b.pendingPrompts[body.PromptSeq]; pending {
+			deadline := b.waitForTurn(body.PromptSeq, cmd)
 			b.stateMu.Unlock()
+			// If submission raced withdrawal, prompt.read still targets the resulting turn.
+			if !deadline.IsZero() {
+				b.writeOut(stdioOutMsg{Kind: "cmd.withdraw", Seq: body.PromptSeq, ExpiresAtMS: deadline.UnixMilli()})
+			}
 			return
 		}
-		targetTurn := b.promptTurn[body.PromptSeq]
+		matches := body.PromptSeq == b.webPrompt
 		b.stateMu.Unlock()
-		if targetTurn != "" && targetTurn == activeTurn {
-			b.writeOut(stdioOutMsg{Kind: stopMessage, TurnID: targetTurn})
+		if matches && activeTurn != "" {
+			b.writeOut(stdioOutMsg{Kind: stopMessage, TurnID: activeTurn})
 		} else {
 			b.expireCommand(cmd.Seq)
 		}
@@ -836,6 +852,8 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 		tid := msg.TurnID
 		b.stateMu.Lock()
 		b.phase = "active"
+		b.webPrompt = 0
+		b.turnID = nil
 		if tid != "" {
 			b.turnID = &tid
 		}
@@ -853,7 +871,7 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 		b.stateMu.Lock()
 		b.phase = "idle"
 		b.turnID = nil
-		clear(b.promptTurn)
+		b.webPrompt = 0
 		unresolved := b.openPerms
 		b.openPerms = make(map[string]bool)
 		b.stateMu.Unlock()
@@ -876,7 +894,7 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 		}{msg.TurnID, reason})
 		b.enqueueState()
 	case permissionAsk:
-		if !validRequestID.MatchString(msg.RequestID) {
+		if !b.cfg.RemoteDecisions || !validRequestID.MatchString(msg.RequestID) {
 			return
 		}
 		b.stateMu.Lock()
@@ -921,7 +939,7 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 		b.enqueueResolution(reqID, res)
 	case "prompt.sent":
 		b.stateMu.Lock()
-		pending := b.pendingPrompts[msg.Seq]
+		_, pending := b.pendingPrompts[msg.Seq]
 		b.stateMu.Unlock()
 		if pending {
 			b.enqueueEvent(fmt.Sprintf("p%d.sent", msg.Seq), livestream.EventPromptSent, struct {
@@ -931,31 +949,34 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 	case "prompt.forgotten":
 		b.stateMu.Lock()
 		delete(b.pendingPrompts, msg.Seq)
-		b.finishStops(msg.Seq, "")
+		b.finishStops(msg.Seq, "", false)
 		b.stateMu.Unlock()
 	case "prompt.read":
 		b.stateMu.Lock()
-		if !b.pendingPrompts[msg.Seq] {
+		cmd, pending := b.pendingPrompts[msg.Seq]
+		if !pending {
 			b.stateMu.Unlock()
 			return
 		}
-		stop := b.finishStops(msg.Seq, msg.TurnID)
 		delete(b.pendingPrompts, msg.Seq)
-		if msg.TurnID != "" {
-			b.promptTurn[msg.Seq] = msg.TurnID
+		var target string
+		if cmd.command == "" && msg.TurnID != "" && b.turnID != nil && *b.turnID == msg.TurnID {
+			b.webPrompt = msg.Seq
+			target = b.webTurn()
 		}
+		stop := b.finishStops(msg.Seq, target, false)
 		b.stateMu.Unlock()
 		b.enqueueEvent(fmt.Sprintf("p%d.read", msg.Seq), livestream.EventPromptRead, struct {
 			Seq    int64           `json:"seq"`
 			TurnID string          `json:"turn_id"`
 			Result json.RawMessage `json:"command_result,omitempty"`
-		}{msg.Seq, msg.TurnID, b.commandResult(msg)})
+		}{msg.Seq, msg.TurnID, cleanResult(cmd, msg)})
 		if stop {
 			b.writeOut(stdioOutMsg{Kind: stopMessage, TurnID: msg.TurnID})
 		}
 	case "prompt.cancelled":
 		b.stateMu.Lock()
-		b.finishStops(msg.Seq, "")
+		b.finishStops(msg.Seq, "", msg.Why == livestream.PromptStopped)
 		delete(b.pendingPrompts, msg.Seq)
 		b.stateMu.Unlock()
 		why := msg.Why

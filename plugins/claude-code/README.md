@@ -42,7 +42,7 @@ Inside a Claude Code session (after at least one message has been written to the
 - `/entire stream` — start streaming the current session live to Entire (`● streaming` appears in the status line). Teammates see the whole conversation so far, then each new message live (with built-in, repository, and user redaction rules applied).
 - `/entire console` — start live streaming plus interactive web control (`● console` appears in the status line) so you can send prompts, approve/deny tool prompts, Stop, or End from `entire.com` while keeping your native Claude TUI open.
   If registration times out or the server lacks Console routes, the terminal reports watch-only streaming. Controls stay local. Use `/entire off` before retrying `/entire console`.
-  A queued Stop expires after 30 seconds if Claude has not identified the corresponding turn. If the turn is running, use its Stop button. Permission requests fall back to Claude when the bridge cannot confirm the host.
+  Stop and End leave locally started turns running. Stop withdraws a prompt still waiting for Claude to become idle. After submission, Stop waits up to 30 seconds for the corresponding turn ID. If the turn is running, use its Stop button. Permission requests fall back to Claude when the bridge cannot confirm the host.
 - `/entire status` (`/entire stream status`, `/entire console status`) — show whether this session is streaming or in console mode
 - `/entire off` (`/entire stream off`, `/entire console off`) — stop streaming or console mode (the session remains open and resumable)
 
