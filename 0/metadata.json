@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MA5PZN80Y750GW1M46080MNX",
+  "session_id": "01a2770c-c600-78c0-a8e9-72a2c1555f00",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-18T23:14:54.339346Z",
+  "branch": "peyton/console-controls",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "docs/specs/console-bridge.md",
+    "docs/stream-architecture.md",
+    "internal/stream/attach_test.go",
+    "internal/stream/console/stdio.go",
+    "internal/stream/console/stdio_test.go",
+    "plugins/claude-code/README.md",
+    "plugins/claude-code/hooks/register.test.ts",
+    "plugins/claude-code/hooks/register.ts"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "3ec3dc4c1385",
+  "checkpoint_transcript_start": 39436,
+  "transcript_lines_at_start": 39436,
+  "compact_transcript_start": 6674,
+  "token_usage": {
+    "input_tokens": 55151,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 11015806,
+    "output_tokens": 16934,
+    "api_call_count": 62
+  },
+  "session_token_usage": {
+    "input_tokens": 6055102,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 702662715,
+    "output_tokens": 1113243,
+    "api_call_count": 5213
+  },
+  "redaction": {
+    "replacements": 322,
+    "layers": {
+      "betterleaks": 47,
+      "connection_string": 4,
+      "credential_key": 0,
+      "credential_value": 93,
+      "credentialed_uri": 64,
+      "entropy": 118,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 75
+  }
+}
