@@ -1,6 +1,7 @@
 package agentrun
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,6 +28,9 @@ type Status struct {
 	w       io.Writer // the terminal, for the summary's problems only
 	agent   string    // the agent's name, "Claude" or "Pi"
 	program string    // its program, "claude" or "pi"
+	// resumer is who resumes a stream left open, for the summary: "the next
+	// run" ("" too), or Attach's "attaching again".
+	resumer string
 	// notStreaming starts the agent's lines refusing its session's file
 	// (e.g. pi.NotStreaming), which reach the summary; "" for none.
 	notStreaming string
@@ -274,6 +278,7 @@ func (s *Status) Summary(ids []string, repo string) {
 	tallies := map[string]*tally{}
 	var roots []string
 	saved, _ := ReadSaved(repo) //nolint:errcheck // an unreadable state shows as unknown below
+	resumer := cmp.Or(s.resumer, "the next run")
 	for _, id := range ids {
 		root, _, sub := strings.Cut(id, ":agent:")
 		t := tallies[root]
@@ -293,9 +298,9 @@ func (s *Status) Summary(ids []string, repo string) {
 		case e.Closed:
 			msg = fmt.Sprintf("session %s: closed, %s acked", id, eventCount(e.LastAck))
 		case e.LastAck < e.LastSeq:
-			msg = fmt.Sprintf("session %s: open, %d of %d events acked (the next run sends the rest)", id, e.LastAck, e.LastSeq)
+			msg = fmt.Sprintf("session %s: open, %d of %d events acked (%s sends the rest)", id, e.LastAck, e.LastSeq, resumer)
 		default:
-			msg = fmt.Sprintf("session %s: open (the next run resumes it), %s acked", id, eventCount(e.LastAck))
+			msg = fmt.Sprintf("session %s: open (%s resumes it), %s acked", id, resumer, eventCount(e.LastAck))
 		}
 		if !ok || !e.Closed {
 			problems = append(problems, msg)

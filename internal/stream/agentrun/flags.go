@@ -32,7 +32,13 @@ func defaults(flags *flag.FlagSet) string {
 }
 
 // Options are the flags of the commands that stream (the agent commands).
-type Options struct{ Context string }
+type Options struct {
+	Context string
+	// HostPID, set by `entire stream attach --host-pid` (not a flag of
+	// Define), is the process an agent plugin runs in: its exit (quit,
+	// crashed or killed) closes the attached session (Attach).
+	HostPID int
+}
 
 func (o *Options) Define(flags *flag.FlagSet) {
 	flags.StringVar(&o.Context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")

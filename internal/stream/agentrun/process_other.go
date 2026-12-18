@@ -1,10 +1,10 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package agentrun
 
 import "os"
 
-// processRunning reports whether process pid exists: on Windows,
+// processRunning reports whether process pid exists: there,
 // os.FindProcess fails for one that doesn't. A reused pid reads as running,
 // which only keeps a log longer.
 func processRunning(pid int) bool {

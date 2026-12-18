@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
@@ -20,7 +21,7 @@ import (
 
 const (
 	attachCmd   = "attach"
-	attachUsage = "entire stream attach [--detach] [--context NAME] [<agent>:<session-id>]"
+	attachUsage = "entire stream attach [--detach] [--host-pid PID] [--context NAME] [<agent>:<session-id>]"
 )
 
 // attachAbout describes `entire stream attach` in its -h.
@@ -39,10 +40,16 @@ droid:<session-id> explicitly).
 
 With --detach, starts streaming in the background, prints the live link
 and stop command, and returns immediately (useful from inside an agent
-session). Otherwise runs in the foreground; press Ctrl-C to stop. Because
-attach does not own the agent process, it does not auto-close the session
-when the agent exits (stop it with Ctrl-C or the printed stop command);
-attaching again resumes from the last acked event.
+session). Otherwise runs in the foreground. Because attach does not own the
+agent process, it does not close the session's stream when the agent exits:
+press Ctrl-C to close it (the agent keeps running), or run 'entire stream
+stop --close <agent>:<session-id>'. A second Ctrl-C, a SIGTERM, or 'entire
+stream stop' stops at once and leaves the stream open; attaching again
+resumes from the last acked event.
+
+With --host-pid (for agent plugins, with --detach), attach closes the
+session's stream when that process exits (quits, crashes or is killed):
+the plugin's host, so attach never outlives it.
 
 Examples:
   entire stream attach claude:<session-id>
@@ -90,6 +97,7 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 	flags := agentrun.NewFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.Define(flags)
 	flags.BoolVar(&detach, "detach", false, "run in the background, print the live link, and return")
+	flags.IntVar(&o.HostPID, "host-pid", 0, "close the session's stream when process `PID` exits (for agent plugins)")
 	pos, err := parseInterleaved(flags, args)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -117,8 +125,11 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 		if o.Context != "" {
 			childArgs = append(childArgs, "--context", o.Context)
 		}
+		if o.HostPID != 0 {
+			childArgs = append(childArgs, "--host-pid", strconv.Itoa(o.HostPID))
+		}
 		childArgs = append(childArgs, agentName+":"+id)
-		return agentrun.DetachAttach(ctx, agentrun.DetachAttachConfig{Args: childArgs, Out: out})
+		return agentrun.DetachAttach(ctx, agentrun.DetachAttachConfig{Args: childArgs, Ref: agentName + ":" + id, Out: out})
 	}
 	var runErr error
 	switch agentName {

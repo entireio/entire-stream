@@ -49,6 +49,11 @@ type Config struct {
 	// without the rest of a turn Codex still runs (Notice says so). Nil
 	// never closes.
 	Quit <-chan struct{}
+	// Again is the command that streams session id again, for the lines
+	// that say a stream was left open or cut short: under `entire stream
+	// attach`, which doesn't own codex, another attach. Nil means
+	// 'entire stream codex -- resume <id>'.
+	Again func(id string) string
 	// FinalFlush bounds, once Follow's end is closed, sending what the ended
 	// session still has, session.close included. Zero means 5 s.
 	FinalFlush time.Duration
@@ -97,6 +102,13 @@ func (cfg Config) report(s string) {
 	if cfg.Report != nil {
 		cfg.Report(s)
 	}
+}
+
+func (cfg Config) again(id string) string {
+	if cfg.Again != nil {
+		return cfg.Again(id)
+	}
+	return "entire stream codex -- resume " + id
 }
 
 func (cfg Config) notice(s string) {

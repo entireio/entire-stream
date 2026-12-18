@@ -5,368 +5,388 @@ import path from "node:path";
 import test from "node:test";
 import EntireStreamPlugin from "./entire-stream.ts";
 
-function withFakeEntire(t, script) {
+// withFakeEntire puts a fake `entire` on PATH (or, with null, none at all).
+// It logs each run's arguments, one line per run, and runs `attach` for
+// `entire stream attach ...` and `stop` for `entire stream stop ...`.
+function withFakeEntire(t, scripts) {
   const dir = mkdtempSync(path.join(tmpdir(), "opencode-entire-stream-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const argsFile = path.join(dir, "args.log");
-  if (script !== null) {
+  if (scripts !== null) {
+    const { attach = liveAttach(), stop = "exit 0" } = scripts;
     const bin = path.join(dir, "entire");
-    writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${argsFile}"\n${script}`, "utf8");
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+printf '%s\\n' "$*" >> "${argsFile}"
+case "$1 $2" in
+"stream attach")
+${attach}
+;;
+"stream stop")
+${stop}
+;;
+esac
+echo "unexpected: $*" >&2
+exit 9
+`,
+      "utf8",
+    );
     chmodSync(bin, 0o755);
   }
   const prevPath = process.env.PATH || "";
-  process.env.PATH = script !== null ? `${dir}${path.delimiter}${prevPath}` : dir;
+  process.env.PATH = scripts !== null ? `${dir}${path.delimiter}${prevPath}` : dir;
   t.after(() => {
     process.env.PATH = prevPath;
   });
   return {
     dir,
+    argsFile,
     readArgs: () => {
       try {
-        return readFileSync(argsFile, "utf8");
+        return readFileSync(argsFile, "utf8").trim().split("\n").filter(Boolean);
       } catch {
-        return "";
+        return [];
       }
     },
   };
 }
 
-const LIVE_SCRIPT = `
-echo "entire stream: live: session ses_1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_1/events (OpenCode)"
-echo "entire stream: streaming"
-exec sleep 30
-`;
+// What `entire stream attach --detach` prints when its worker is streaming.
+// The session's id is the last argument.
+function liveAttach({ url, delay } = {}) {
+  const link = url ?? 'https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/$sid/events';
+  return `${delay ? `sleep ${delay}\n` : ""}for a; do ref="$a"; done
+sid="\${ref#opencode:}"
+echo "entire stream: live: session $sid at ${link} (OpenCode)"
+echo "entire stream: streaming in the background (pid 4242); to stop: entire stream stop opencode:$sid"
+exit 0`;
+}
 
-test("registers /entire command, starts streaming, reports status, and stops cleanly", async (t) => {
-  const env = withFakeEntire(t, LIVE_SCRIPT);
+function failWith(stderr) {
+  return `printf '%b\\n' ${JSON.stringify(stderr)} >&2; exit 1`;
+}
+
+function recordToasts() {
   const toasts = [];
-  const hooks = await EntireStreamPlugin({
-    directory: env.dir,
-    client: {
-      tui: {
-        showToast: async ({ body }) => {
-          toasts.push(body);
-        },
-      },
-    },
-  });
+  return { toasts, client: { tui: { showToast: async ({ body }) => void toasts.push(body) } } };
+}
+
+async function run(hooks, sessionID, args) {
+  const out = { parts: [{ type: "text", text: "placeholder" }] };
+  await hooks["command.execute.before"]({ command: "entire", sessionID, arguments: args }, out);
+  assert.equal(out.parts.length, 1);
+  return out.parts[0].text;
+}
+
+async function waitFor(check, ms = 5000) {
+  const until = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > until) throw new Error("timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+// lastParagraph is the reply itself, without the prompt around it.
+function lastParagraph(text) {
+  return text.split("\n\n").at(-1);
+}
+
+const ATTACH = (sid) => `stream attach --detach --host-pid ${process.pid} opencode:${sid}`;
+
+test("registers /entire, starts with attach --detach --host-pid, reports status, and off stops", async (t) => {
+  const env = withFakeEntire(t, {});
+  const { toasts, client } = recordToasts();
+  const hooks = await EntireStreamPlugin({ directory: env.dir, client });
 
   const cfg = {};
   await hooks.config(cfg);
   assert.ok(cfg.command?.entire?.description);
 
-  const out1 = { parts: [{ type: "text", text: "placeholder" }] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: '"stream"' }, out1);
-  assert.match(out1.parts[0].text, /built-in, repository, and user redaction/);
-  assert.doesNotMatch(out1.parts[0].text, /\/api\/v0\//);
+  const started = await run(hooks, "ses_1", '"stream"');
+  assert.deepEqual(env.readArgs(), [ATTACH("ses_1")]);
+  assert.match(started, /Streaming to Entire/);
+  assert.match(started, /built-in, repository, and user redaction/);
+  assert.doesNotMatch(started, /\/api\/v0\//);
   assert.equal(toasts.at(-1).variant, "success");
 
-  // Duplicate start does not spawn a second attach process.
-  const outDup = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, outDup);
-  assert.match(outDup.parts[0].text, /Already streaming/);
-  assert.equal(env.readArgs().trim().split("\n").length, 1);
+  // A second start does not run attach again.
+  assert.match(await run(hooks, "ses_1", "stream"), /Already streaming/);
+  assert.equal(env.readArgs().length, 1);
 
-  const outStatus = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream   status" }, outStatus);
-  assert.match(outStatus.parts[0].text, /Streaming session ses_1/);
+  assert.match(await run(hooks, "ses_1", "stream   status"), /Streaming session ses_1/);
 
-  const outOff = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream  off" }, outOff);
-  assert.match(outOff.parts[0].text, /Stopped streaming/);
+  const off = await run(hooks, "ses_1", "stream  off");
+  assert.match(off, /Stopped streaming this session to Entire \(the session remains resumable\)/);
+  // Off leaves the stream open, to resume: no --close.
+  assert.deepEqual(env.readArgs(), [ATTACH("ses_1"), "stream stop opencode:ses_1"]);
 
-  const outAfter = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream status" }, outAfter);
-  assert.match(outAfter.parts[0].text, /Not streaming/);
+  assert.match(await run(hooks, "ses_1", "stream status"), /Not streaming/);
+  assert.match(await run(hooks, "ses_1", "stream off"), /not currently streaming/);
 
+  // Nothing is streaming: dispose runs nothing.
   await hooks.dispose();
+  assert.equal(env.readArgs().length, 2);
 });
 
-test("keeps streams isolated per session and stops on session.deleted / dispose", async (t) => {
-  const env = withFakeEntire(t, LIVE_SCRIPT);
+test("session.deleted closes that session's stream only; dispose closes the rest", async (t) => {
+  const env = withFakeEntire(t, {});
   const hooks = await EntireStreamPlugin({ directory: env.dir });
 
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a", arguments: "stream" }, { parts: [] });
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_b", arguments: "stream" }, { parts: [] });
+  await run(hooks, "ses_a", "stream");
+  await run(hooks, "ses_b", "stream");
 
   await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_a" } } } });
+  await waitFor(() => env.readArgs().at(-1) === "stream stop --close opencode:ses_a");
 
-  const statusA = { parts: [] };
-  const statusB = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a", arguments: "stream status" }, statusA);
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_b", arguments: "stream status" }, statusB);
-  assert.match(statusA.parts[0].text, /Not streaming/);
-  assert.match(statusB.parts[0].text, /Streaming session ses_b/);
+  assert.match(await run(hooks, "ses_a", "stream status"), /Not streaming/);
+  assert.match(await run(hooks, "ses_b", "stream status"), /Streaming session ses_b/);
 
   await hooks.dispose();
-  const statusBAfter = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_b", arguments: "stream status" }, statusBAfter);
-  assert.match(statusBAfter.parts[0].text, /Not streaming/);
+  await waitFor(() => env.readArgs().at(-1) === "stream stop --close opencode:ses_b");
+  assert.equal(env.readArgs().filter((a) => a.startsWith("stream stop")).length, 2);
+  assert.match(await run(hooks, "ses_b", "stream status"), /Not streaming/);
 });
 
-test("explains missing session and refuses invalid session ID", async (t) => {
-  const env = withFakeEntire(t, `echo "the OpenCode session to attach: opencode: no such OpenCode session ses_1" >&2; exit 1\n`);
+test("server.instance.disposed closes every stream", async (t) => {
+  const env = withFakeEntire(t, {});
   const hooks = await EntireStreamPlugin({ directory: env.dir });
 
-  const bad = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "../bad id", arguments: "stream" }, bad);
-  assert.match(bad.parts[0].text, /valid OpenCode session ID/);
-  assert.equal(env.readArgs(), "");
+  await run(hooks, "ses_d1", "stream");
+  await run(hooks, "ses_d2", "stream");
+  await hooks.event({ event: { type: "server.instance.disposed" } });
+  await waitFor(() => env.readArgs().filter((a) => a.startsWith("stream stop")).length === 2);
 
-  const missing = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, missing);
-  assert.match(missing.parts[0].text, /Waiting for the first message/);
+  const stops = env.readArgs().filter((a) => a.startsWith("stream stop")).sort();
+  assert.deepEqual(stops, ["stream stop --close opencode:ses_d1", "stream stop --close opencode:ses_d2"]);
+  assert.match(await run(hooks, "ses_d1", "stream status"), /Not streaming/);
+  assert.match(await run(hooks, "ses_d2", "stream status"), /Not streaming/);
+
+  await hooks.dispose();
+  assert.equal(env.readArgs().filter((a) => a.startsWith("stream stop")).length, 2);
 });
 
-test("explains missing stream plugin (usage output) and older CLI without redaction-config", async (t) => {
-  const envUsage = withFakeEntire(t, `printf 'Usage:\n  entire [flags]\n  entire [command]\n' >&2; exit 1\n`);
-  const hooksUsage = await EntireStreamPlugin({ directory: envUsage.dir });
-  const outUsage = { parts: [] };
-  await hooksUsage["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, outUsage);
-  assert.match(outUsage.parts[0].text, /entire plugin install stream/);
-  await hooksUsage.dispose();
-
-  const envOld = withFakeEntire(t, `echo "start the live stream: load redaction config: your entire CLI does not support 'entire redaction-config'; upgrade entire" >&2; exit 1\n`);
-  const hooksOld = await EntireStreamPlugin({ directory: envOld.dir });
-  const outOld = { parts: [] };
-  await hooksOld["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, outOld);
-  assert.match(outOld.parts[0].text, /upgrade `entire` to v0\.14\.1/);
-  await hooksOld.dispose();
-});
-
-test("explains missing entire binary cleanly without a second close toast", async (t) => {
-  const env = withFakeEntire(t, null);
-  const toasts = [];
-  const hooks = await EntireStreamPlugin({
-    directory: env.dir,
-    client: {
-      tui: {
-        showToast: async ({ body }) => {
-          toasts.push(body);
-        },
-      },
-    },
+test("explains a missing session and refuses an invalid session ID", async (t) => {
+  const env = withFakeEntire(t, {
+    attach: failWith("the OpenCode session to attach: opencode: no such OpenCode session ses_1"),
   });
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
 
-  const out = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out);
-  assert.match(out.parts[0].text, /Could not find `entire` on PATH/);
+  assert.match(await run(hooks, "../bad id", "stream"), /valid OpenCode session ID/);
+  assert.deepEqual(env.readArgs(), []);
+
+  assert.match(await run(hooks, "ses_1", "stream"), /Waiting for the first message/);
+  assert.match(await run(hooks, "ses_1", "stream status"), /Not streaming/);
+});
+
+for (const [name, stderr, want] of [
+  [
+    "an already streamed session",
+    "entire stream: opencode:ses_1 is already being streamed (pid 77)",
+    /^This session is already being streamed by another run \(for example `entire stream opencode`\)\.$/,
+  ],
+  [
+    "a missing stream plugin (usage output)",
+    "Usage:\n  entire [flags]\n  entire [command]",
+    /^The entire-stream plugin is not installed\. Run `entire plugin install stream` and try again\.$/,
+  ],
+  ["a missing stream plugin (unknown command)", 'Error: unknown command "stream" for "entire"', /entire plugin install stream/],
+  ["a stream plugin that is not installed", "Error: plugin stream is not installed", /entire plugin install stream/],
+  ["a stream plugin with unexpected attach", 'Error: unexpected argument "attach"', /entire plugin upgrade stream/],
+  ["an unknown failure", "some noise\nentire stream: something else broke", /^Could not start streaming: entire stream: something else broke$/],
+  [
+    "an Entire CLI without redaction-config",
+    "start the live stream: load redaction config: your entire CLI does not support 'entire redaction-config'; upgrade entire",
+    /upgrade `entire` to v0\.14\.1/,
+  ],
+  ["a stream plugin without attach", 'Error: unknown command "attach" for "entire stream"', /entire plugin upgrade stream/],
+  ["a stream plugin without --host-pid", "flag provided but not defined: -host-pid", /entire plugin upgrade stream/],
+]) {
+  test(`explains ${name}`, async (t) => {
+    const env = withFakeEntire(t, { attach: failWith(stderr) });
+    const hooks = await EntireStreamPlugin({ directory: env.dir });
+    assert.match(lastParagraph(await run(hooks, "ses_1", "stream")), want);
+    assert.match(await run(hooks, "ses_1", "stream status"), /Not streaming/);
+    await hooks.dispose();
+    assert.equal(env.readArgs().length, 1, "nothing to stop");
+  });
+}
+
+test("explains a missing entire binary with one toast", async (t) => {
+  const env = withFakeEntire(t, null);
+  const { toasts, client } = recordToasts();
+  const hooks = await EntireStreamPlugin({ directory: env.dir, client });
+
+  assert.match(await run(hooks, "ses_1", "stream"), /Could not find `entire` on PATH/);
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(toasts.length, 1);
   assert.match(toasts[0].message, /Could not find `entire` on PATH/);
 });
 
-test("returns background-starting message when attach takes longer than startTimeoutMs", async (t) => {
-  const env = withFakeEntire(t, "exec sleep 30\n");
-  const hooks = await EntireStreamPlugin({ directory: env.dir }, { startTimeoutMs: 50 });
+test("shows the web viewer URL that attach prints", async (t) => {
+  const env = withFakeEntire(t, { attach: liveAttach({ url: "https://entire.com/gh/entireio/entire-stream/live/$sid" }) });
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
 
-  const out = { parts: [{ type: "text", text: "placeholder" }] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out);
-  assert.match(out.parts[0].text, /Still starting the stream in the background/);
-
-  const statusOut = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream status" }, statusOut);
-  assert.match(statusOut.parts[0].text, /Starting stream for session ses_1/);
-
-  await hooks.dispose();
+  const link = /https:\/\/entire\.com\/gh\/entireio\/entire-stream\/live\/ses_1/;
+  assert.match(await run(hooks, "ses_1", "stream"), link);
+  assert.match(await run(hooks, "ses_1", "stream status"), link);
+  assert.match(await run(hooks, "ses_1", "stream"), /Already streaming this session: https:\/\/entire\.com/);
 });
 
-test("notifies and clears state when attach child exits unexpectedly after starting", async (t) => {
-  const exitSoon = `
-echo "entire stream: live: session ses_1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_1/events (OpenCode)"
-echo "entire stream: streaming"
-sleep 0.05
-exit 2
-`;
-  const env = withFakeEntire(t, exitSoon);
-  const toasts = [];
-  const hooks = await EntireStreamPlugin({
-    directory: env.dir,
-    client: {
-      tui: {
-        showToast: async ({ body }) => {
-          toasts.push(body);
-        },
-      },
-    },
+test("a slow start answers after startTimeoutMs and toasts when it is live", async (t) => {
+  const env = withFakeEntire(t, { attach: liveAttach({ delay: 0.3 }) });
+  const { toasts, client } = recordToasts();
+  const hooks = await EntireStreamPlugin({ directory: env.dir, client }, { startTimeoutMs: 50 });
+
+  assert.match(await run(hooks, "ses_1", "stream"), /Still starting the stream in the background/);
+  assert.match(await run(hooks, "ses_1", "stream status"), /Starting stream for session ses_1/);
+  assert.match(await run(hooks, "ses_1", "stream"), /Already starting stream/);
+  assert.equal(env.readArgs().length, 1);
+
+  await waitFor(() => toasts.some((x) => x.variant === "success" && /Streaming to Entire/.test(x.message)));
+  assert.match(await run(hooks, "ses_1", "stream status"), /Streaming session ses_1/);
+});
+
+test("a slow start that then fails toasts the error", async (t) => {
+  const env = withFakeEntire(t, {
+    attach: `sleep 0.3\n${failWith("the OpenCode session to attach: opencode: no such OpenCode session ses_1")}`,
   });
+  const { toasts, client } = recordToasts();
+  const hooks = await EntireStreamPlugin({ directory: env.dir, client }, { startTimeoutMs: 50 });
 
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, { parts: [] });
-  await new Promise((r) => setTimeout(r, 150));
-
-  assert.ok(toasts.some((toast) => toast.variant === "warning" && /stopped unexpectedly/.test(toast.message)));
-  const statusOut = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream status" }, statusOut);
-  assert.match(statusOut.parts[0].text, /Not streaming/);
+  assert.match(await run(hooks, "ses_1", "stream"), /Still starting/);
+  await waitFor(() => toasts.some((x) => x.variant === "error" && /Waiting for the first message/.test(x.message)));
+  assert.match(await run(hooks, "ses_1", "stream status"), /Not streaming/);
 });
 
-test("shows web viewer URL when attach prints one", async (t) => {
-  const webScript = `
-echo "entire stream: live: session ses_1 at https://entire.com/gh/entireio/entire-stream/live/ses_1 (OpenCode)"
-echo "entire stream: streaming"
-exec sleep 30
-`;
-  const env = withFakeEntire(t, webScript);
+test("off during a pending start cancels it and stops the stream it started", async (t) => {
+  const env = withFakeEntire(t, { attach: liveAttach({ delay: 0.2 }) });
   const hooks = await EntireStreamPlugin({ directory: env.dir });
 
-  const out = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_1", arguments: "stream" }, out);
-  assert.match(out.parts[0].text, /https:\/\/entire\.com\/gh\/entireio\/entire-stream\/live\/ses_1/);
+  const start = run(hooks, "ses_c1", "stream");
+  await waitFor(() => env.readArgs().length === 1);
+  const off = await run(hooks, "ses_c1", "stream off");
+  assert.match(await start, /Streaming cancelled\./);
+  assert.match(off, /Stopped streaming/);
+  assert.deepEqual(env.readArgs(), [ATTACH("ses_c1"), "stream stop opencode:ses_c1"]);
+  assert.match(await run(hooks, "ses_c1", "stream status"), /Not streaming/);
 
+  // A start after the cancelled one runs attach again.
+  assert.match(await run(hooks, "ses_c1", "stream"), /Streaming to Entire/);
+  assert.equal(env.readArgs().at(-1), ATTACH("ses_c1"));
+});
+
+test("dispose during a pending start cancels it and closes the stream it started", async (t) => {
+  const env = withFakeEntire(t, { attach: liveAttach({ delay: 0.2 }) });
+  const hooks = await EntireStreamPlugin({ directory: env.dir });
+
+  const start = run(hooks, "ses_c2", "stream");
+  await waitFor(() => env.readArgs().length === 1);
   await hooks.dispose();
+  assert.match(await start, /Streaming cancelled\./);
+  assert.deepEqual(env.readArgs(), [ATTACH("ses_c2"), "stream stop --close opencode:ses_c2"]);
+
+  // After dispose, nothing starts.
+  assert.match(await run(hooks, "ses_c2", "stream"), /Streaming cancelled\./);
+  assert.equal(env.readArgs().length, 2);
 });
 
-test("escalates to SIGKILL on the full process group when dispatcher and worker ignore SIGTERM", async (t) => {
-  const pidDir = mkdtempSync(path.join(tmpdir(), "oc-kill-"));
-  t.after(() => rmSync(pidDir, { recursive: true, force: true }));
-  const dispatcherPidFile = path.join(pidDir, "dispatcher.pid");
-  const workerPidFile = path.join(pidDir, "worker.pid");
-  // Models `entire` spawning an `entire-stream` child worker that also ignores SIGTERM.
-  const stubbornScript = `
-trap '' TERM
-echo $$ > "${dispatcherPidFile}"
-sh -c 'trap "" TERM; echo $$ > "${workerPidFile}"; while true; do sleep 1; done' &
-while [ ! -s "${workerPidFile}" ]; do sleep 0.01; done
-echo "entire stream: live: session ses_k1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_k1/events (OpenCode)"
-echo "entire stream: streaming"
-wait
-`;
-  const env = withFakeEntire(t, stubbornScript);
-  const hooks = await EntireStreamPlugin({ directory: env.dir }, { stopWaitMs: 80 });
+test("a failing stream stop is reported", async (t) => {
+  const env = withFakeEntire(t, { stop: failWith("entire stream: opencode:ses_1 is not being streamed") });
+  const { toasts, client } = recordToasts();
+  const hooks = await EntireStreamPlugin({ directory: env.dir, client });
 
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_k1", arguments: "stream" }, { parts: [] });
-  const dispatcherPid = Number(readFileSync(dispatcherPidFile, "utf8").trim());
-  const workerPid = Number(readFileSync(workerPidFile, "utf8").trim());
-  assert.ok(dispatcherPid > 0 && workerPid > 0, "expected both dispatcher and worker PIDs");
+  await run(hooks, "ses_1", "stream");
+  const off = await run(hooks, "ses_1", "stream off");
+  assert.match(off, /Could not stop streaming: .*is not being streamed/);
+  assert.equal(toasts.at(-1).variant, "error");
+  assert.match(await run(hooks, "ses_1", "stream status"), /Not streaming/);
 
-  const offOut = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_k1", arguments: "stream off" }, offOut);
-  assert.match(offOut.parts[0].text, /Stopped streaming/);
-
-  // Both dispatcher and child worker must be terminated after SIGKILL escalation.
-  assert.throws(() => process.kill(dispatcherPid, 0), { code: "ESRCH" });
-  assert.throws(() => process.kill(workerPid, 0), { code: "ESRCH" });
+  // A failing close (best effort) is toasted.
+  await run(hooks, "ses_2", "stream");
+  await hooks.event({ event: { type: "session.deleted", properties: { sessionID: "ses_2" } } });
+  await waitFor(() =>
+    toasts.some((x) => x.variant === "error" && /Could not close the stream: .*is not being streamed/.test(x.message)),
+  );
 });
 
-test("pending start is cancelled if a stop or dispose arrives while waiting", async (t) => {
-  const slowExitScript = `
-trap 'sleep 0.08; exit 0' TERM
-echo "entire stream: live: session ses_c1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_c1/events (OpenCode)"
-echo "entire stream: streaming"
-while true; do sleep 0.02; done
-`;
-  const env = withFakeEntire(t, slowExitScript);
+test("dispose and session.deleted don't wait for the close", async (t) => {
+  const env = withFakeEntire(t, { stop: "sleep 1\nexit 0" });
   const hooks = await EntireStreamPlugin({ directory: env.dir });
 
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream" }, { parts: [] });
+  await run(hooks, "ses_1", "stream");
+  await run(hooks, "ses_2", "stream");
 
-  const off1 = { parts: [] };
-  const startPending = { parts: [] };
-  const off2 = { parts: [] };
-  const p1 = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream off" }, off1);
-  const p2 = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream" }, startPending);
-  const p3 = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream off" }, off2);
-  await Promise.all([p1, p2, p3]);
+  let began = Date.now();
+  await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_1" } } } });
+  assert.ok(Date.now() - began < 500, "session.deleted waited for the close");
 
-  assert.match(startPending.parts[0].text, /Streaming cancelled/);
-  const statusOut = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_c1", arguments: "stream status" }, statusOut);
-  assert.match(statusOut.parts[0].text, /Not streaming/);
-
+  began = Date.now();
   await hooks.dispose();
+  assert.ok(Date.now() - began < 500, "dispose waited for the close");
+
+  await waitFor(() => env.readArgs().filter((a) => a.startsWith("stream stop --close")).length === 2);
 });
 
-test("stops all active streams on server.instance.disposed", async (t) => {
-  const env = withFakeEntire(t, LIVE_SCRIPT);
+test("a start waits for a close still in progress on the same session", async (t) => {
+  const env = withFakeEntire(t, {
+    stop: `sleep 0.3\necho "stopped" >> "$ARGS_FILE"\nexit 0`,
+  });
+  process.env.ARGS_FILE = env.argsFile;
+  t.after(() => delete process.env.ARGS_FILE);
   const hooks = await EntireStreamPlugin({ directory: env.dir });
 
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_d1", arguments: "stream" }, { parts: [] });
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_d2", arguments: "stream" }, { parts: [] });
-
-  await hooks.event({ event: { type: "server.instance.disposed" } });
-
-  const s1 = { parts: [] };
-  const s2 = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_d1", arguments: "stream status" }, s1);
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_d2", arguments: "stream status" }, s2);
-  assert.match(s1.parts[0].text, /Not streaming/);
-  assert.match(s2.parts[0].text, /Not streaming/);
-
-  await hooks.dispose();
+  await run(hooks, "ses_1", "stream");
+  await hooks.event({ event: { type: "session.deleted", properties: { info: { id: "ses_1" } } } });
+  assert.match(await run(hooks, "ses_1", "stream"), /Streaming to Entire/);
+  assert.deepEqual(env.readArgs(), [ATTACH("ses_1"), "stream stop --close opencode:ses_1", "stopped", ATTACH("ses_1")]);
 });
 
-test("says starting until attach reports that Entire has the session", async (t) => {
-  const env = withFakeEntire(t, `
-echo "entire stream: starting (streaming follows once Entire has the session)"
-echo "entire stream: live: session ses_a1 at https://entire.com/gh/entireio/entire-stream/live/ses_a1 (OpenCode)"
-while [ ! -f "$(dirname "$0")/acked" ]; do sleep 0.02; done
-echo "entire stream: streaming"
-exec sleep 30
-`);
-  const hooks = await EntireStreamPlugin({ directory: env.dir });
-  const status = async () => {
-    const out = { parts: [] };
-    await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a1", arguments: "stream status" }, out);
-    return out.parts[0].text;
-  };
-
-  const startOut = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a1", arguments: "stream" }, startOut);
-  assert.match(startOut.parts[0].text, /Starting to stream to Entire/);
-  assert.match(await status(), /Starting stream for session ses_a1/);
-  const againOut = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_a1", arguments: "stream" }, againOut);
-  assert.match(againOut.parts[0].text, /Already starting/);
-
-  writeFileSync(path.join(env.dir, "acked"), "");
-  const deadline = Date.now() + 5000;
-  while (!/Streaming session ses_a1/.test(await status()) && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 20));
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
   }
-  assert.match(await status(), /Streaming session ses_a1: https:\/\/entire\.com\//);
+}
 
-  await hooks.dispose();
+function readPid(file) {
+  try {
+    return Number(readFileSync(file, "utf8").trim()) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+test("a hung attach is killed after runTimeoutMs and reported", async (t) => {
+  const env = withFakeEntire(t, { attach: `echo $$ > "$PID_FILE"\nexec sleep 30` });
+  const pidFile = path.join(env.dir, "pid");
+  process.env.PID_FILE = pidFile;
+  t.after(() => delete process.env.PID_FILE);
+  const { toasts, client } = recordToasts();
+  const hooks = await EntireStreamPlugin({ directory: env.dir, client }, { runTimeoutMs: 300 });
+
+  const reply = await run(hooks, "ses_1", "stream");
+  assert.match(lastParagraph(reply), /^Could not start streaming: `entire stream attach` did not finish in time/);
+  assert.equal(toasts.at(-1).variant, "error");
+  assert.match(await run(hooks, "ses_1", "stream status"), /Not streaming/);
+  const pid = readPid(pidFile);
+  assert.ok(pid > 0);
+  await waitFor(() => !alive(pid));
 });
 
-test("takes an older entire-stream's live line (no starting marker) as streaming", async (t) => {
-  const env = withFakeEntire(t, `
-echo "entire stream: live: session ses_o1 at https://entire.com/gh/entireio/entire-stream/live/ses_o1 (OpenCode)"
-exec sleep 30
-`);
-  const hooks = await EntireStreamPlugin({ directory: env.dir });
-  const startOut = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_o1", arguments: "stream" }, startOut);
-  assert.match(startOut.parts[0].text, /Streaming to Entire/);
-  const statusOut = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_o1", arguments: "stream status" }, statusOut);
-  assert.match(statusOut.parts[0].text, /Streaming session ses_o1/);
-  await hooks.dispose();
-});
+test("a hung stop is killed after runTimeoutMs and reported", async (t) => {
+  const env = withFakeEntire(t, { stop: `echo $$ > "$PID_FILE"\nexec sleep 30` });
+  const pidFile = path.join(env.dir, "pid");
+  process.env.PID_FILE = pidFile;
+  t.after(() => delete process.env.PID_FILE);
+  const hooks = await EntireStreamPlugin({ directory: env.dir }, { runTimeoutMs: 300 });
 
-test("waits for pending stop before starting again on the same session", async (t) => {
-  const slowExitScript = `
-trap 'sleep 0.08; exit 0' TERM
-echo "entire stream: live: session ses_r1 at https://api.entire.io/api/v0/repos/01M4AE0JX7FNE0W68XWAM10F97/stream/sessions/ses_r1/events (OpenCode)"
-echo "entire stream: streaming"
-while true; do sleep 0.02; done
-`;
-  const env = withFakeEntire(t, slowExitScript);
-  const hooks = await EntireStreamPlugin({ directory: env.dir });
-
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_r1", arguments: "stream" }, { parts: [] });
-
-  const offOut = { parts: [] };
-  const restartOut = { parts: [] };
-  const stopPromise = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_r1", arguments: "stream off" }, offOut);
-  const startPromise = hooks["command.execute.before"]({ command: "entire", sessionID: "ses_r1", arguments: "stream" }, restartOut);
-  await Promise.all([stopPromise, startPromise]);
-
-  assert.match(offOut.parts[0].text, /Stopped streaming/);
-  assert.match(restartOut.parts[0].text, /Streaming to Entire/);
-
-  const statusOut = { parts: [] };
-  await hooks["command.execute.before"]({ command: "entire", sessionID: "ses_r1", arguments: "stream status" }, statusOut);
-  assert.match(statusOut.parts[0].text, /Streaming session ses_r1/);
-
-  await hooks.dispose();
+  await run(hooks, "ses_1", "stream");
+  const off = await run(hooks, "ses_1", "stream off");
+  assert.match(lastParagraph(off), /^Could not stop streaming: `entire stream stop` did not finish in time/);
+  const pid = readPid(pidFile);
+  assert.ok(pid > 0);
+  await waitFor(() => !alive(pid));
 });

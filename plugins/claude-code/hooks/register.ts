@@ -14,53 +14,52 @@
 //   - Streaming is per session and only starts when the user runs /entire stream
 //     or confirms the stream tool prompt: it sends the whole conversation so far,
 //     then follows it live.
-//   - $.process.spawn ties the child to this module: /entire stream off,
-//     session end, a module reload or exit stops it.
-//   - /clear and /resume end the session the person opted in for, so both
-//     stop streaming; the next session streams only after /entire stream.
+//   - /entire stream runs `entire stream attach --detach --host-pid
+//     $CLAUDE_PID claude:<id>`, which starts the stream in the background,
+//     prints its live link and returns. That background attach closes the
+//     session's stream by itself when Claude Code exits (quit, crashed or
+//     killed): nothing here has to outlive the session.
+//   - /entire stream off runs `entire stream stop claude:<id>`: the stream
+//     stops and stays open, to resume.
+//   - The session's end (/clear, /resume, exit) runs `entire stream stop
+//     --close claude:<id>`, not waited for: the next session streams only
+//     after /entire stream.
 //   - State is kept per session id, so a module instance that serves more
 //     than one session never mixes their streams.
 
-import type {
-  EngineInterface,
-  HookStream,
-  ProcessSpawnChunk,
-  ProcessSpawnResult,
-  Register,
-} from "claude-code";
+import type { EngineInterface, Register } from "claude-code";
 
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const START_TIMEOUT_MS = 10_000;
+// attach --detach waits up to 60 s for its background stream to start; stop
+// --close up to 20 s for the close.
+const RUN_TIMEOUT_MS = 90_000;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
-// The line `entire stream` prints once a session's stream has started (its
-// link), and the one it prints once Entire has acked the session so far.
-// STARTING_RE is the marker a build that prints the streaming line writes
-// before the live line; without it (an older entire-stream) the live line
-// means streaming.
+// The line `entire stream attach --detach` prints once the session's stream
+// has started in the background (its link). The detached start returns
+// before Entire's first ack (follow-up 173), so live is all it tells.
 const LIVE_RE = /(^|\n)entire stream: live: /;
-const STARTING_RE = /(^|\n)entire stream: starting /;
-const STREAMING_RE = /(^|\n)entire stream: streaming\r?\n/;
 const STATUS_STREAMING = "● streaming";
 const STATUS_STARTING = "● streaming (starting)";
 
-/** How a stream's child ended before it went live, or that it did. */
-type Outcome = { live: true } | { live: false; code?: number | null; error?: string };
+/** How a stream's start ended: live, or not and why. */
+type Outcome = { live: true } | { live: false; code?: number | null; error?: string; output?: string };
 
 type Stream = {
-  proc: HookStream<ProcessSpawnChunk, ProcessSpawnResult>;
   live: boolean;
-  /** Entire has acked the session's content: the status says streaming, not starting. */
-  streaming: boolean;
-  stopped: boolean;
-  /** What the child printed before it went live, for explaining a failure. */
-  output: string;
+  /** An off or the session's end came: a start still running is stopped (off) or closed (end) once it is live. */
+  stopped?: "off" | "end";
   ready: Promise<Outcome>;
+  /** Settles after the start and whatever it ran next: a stop's error, if one failed. */
+  done: Promise<string | undefined>;
 };
 
 /** The module's own state, passed to the helpers that take `$`. */
 type Ctx = {
   bin: string;
   sessions: Map<string, Stream>;
+  /** Each session's stop or close still running: a start waits for it. */
+  stopping: Map<string, Promise<unknown>>;
 };
 
 function isValidSessionId(id: unknown): id is string {
@@ -76,15 +75,15 @@ function lastLines(text: string, n: number): string {
   return text.trim().split(/\r?\n/).slice(-n).join("\n");
 }
 
-function formatStartError(output: string, outcome: Outcome, bin: string): string {
-  const msg = output.trim();
+function formatStartError(outcome: Outcome, bin: string): string {
+  const msg = outcome.live ? "" : (outcome.output ?? "").trim();
   if (!outcome.live && outcome.error) {
     return `Could not run \`${bin}\`: ${outcome.error}. Set the path to the \`entire\` binary in /config (entire-stream: Entire binary).`;
   }
   if (msg.includes("no such Claude session")) {
     return "Waiting for the first message in this session: send a message first, then run `/entire stream` again.";
   }
-  if (msg.includes('unknown command "attach"')) {
+  if (msg.includes('unknown command "attach"') || msg.includes("not defined: -host-pid")) {
     return "Your Entire stream plugin is too old for `/entire stream`: run `entire plugin upgrade stream`.";
   }
   if (/^Usage:\s*\n\s*entire \[flags\]/.test(msg)) {
@@ -107,70 +106,86 @@ function formatStartError(output: string, outcome: Outcome, bin: string): string
 // The engine follows $ only into top-level functions, so the per-module
 // state (the binary and the sessions) is passed in as ctx.
 function startStream($: EngineInterface, ctx: Ctx, id: string): Stream {
-  const proc = $.process.spawn({ argv: [ctx.bin, "stream", "attach", `claude:${id}`] });
   let settle!: (outcome: Outcome) => void;
+  let finish!: (error: string | undefined) => void;
   const entry: Stream = {
-    proc,
     live: false,
-    streaming: false,
-    stopped: false,
-    output: "",
     ready: new Promise<Outcome>((resolve) => {
       settle = resolve;
+    }),
+    done: new Promise<string | undefined>((resolve) => {
+      finish = resolve;
     }),
   };
   ctx.sessions.set(id, entry);
 
-  // One loop reads the child for its whole life: it marks the stream live
-  // when `entire stream` says so, and cleans up however the child ends.
+  // The start runs on its own: past the start timeout it still goes live.
   void (async () => {
-    let outcome: Outcome = { live: false };
+    let outcome: Outcome;
     try {
-      while (true) {
-        const step = await proc.next();
-        if (step.done) {
-          outcome = { live: false, code: step.value?.code };
-          break;
-        }
-        if (!entry.streaming) {
-          entry.output = appendBounded(entry.output, step.value.text);
-          if (!entry.live && LIVE_RE.test(entry.output)) {
-            entry.live = true;
-            if (!STARTING_RE.test(entry.output)) entry.streaming = true;
-            settle({ live: true });
-          }
-          if (entry.live && !entry.streaming && STREAMING_RE.test(entry.output)) entry.streaming = true;
-          if (entry.streaming && ctx.sessions.get(id) === entry) $.ui.status(STATUS_STREAMING);
-        }
-      }
+      // Claude Code's pid: its exit closes the stream. Without one, only the
+      // session's end (stream stop --close) does.
+      const host = (await $.process.hookEnv()).CLAUDE_PID ?? "";
+      const hostArgs = /^[1-9][0-9]*$/.test(host) ? ["--host-pid", host] : [];
+      const res = await $.process.run([ctx.bin, "stream", "attach", "--detach", ...hostArgs, `claude:${id}`], {
+        timeoutMs: RUN_TIMEOUT_MS,
+      });
+      const output = appendBounded(res.stdout, res.stderr);
+      outcome = res.exitCode === 0 && LIVE_RE.test(output) ? { live: true } : { live: false, code: res.exitCode, output };
     } catch (err) {
       outcome = { live: false, error: err instanceof Error ? err.message : String(err) };
-    } finally {
-      if (ctx.sessions.get(id) === entry) {
-        ctx.sessions.delete(id);
-        $.ui.status(undefined);
-        if (entry.live && !entry.stopped) {
-          $.ui.log("Entire: streaming this session stopped unexpectedly. Run `/entire stream` to start it again.");
-        }
-      }
-      settle(outcome);
     }
+    let error: string | undefined;
+    if (outcome.live && entry.stopped) {
+      // Stopped while it started: stop what it started, left open (off)
+      // or closed (the session ended).
+      error = await stopRun($, ctx, id, entry.stopped === "end");
+    } else if (outcome.live) {
+      entry.live = true;
+      if (ctx.sessions.get(id) === entry) $.ui.status(STATUS_STREAMING);
+    } else if (ctx.sessions.get(id) === entry) {
+      ctx.sessions.delete(id);
+      $.ui.status(undefined);
+    }
+    settle(outcome);
+    finish(error);
   })();
 
   return entry;
 }
 
-async function stopStream(ctx: Ctx, id: string): Promise<boolean> {
-  const entry = ctx.sessions.get(id);
-  if (!entry) return false;
-  ctx.sessions.delete(id);
-  entry.stopped = true;
+// stopRun runs `entire stream stop [--close]` for session id: an error's
+// text, or undefined once it stopped.
+async function stopRun($: EngineInterface, ctx: Ctx, id: string, close: boolean): Promise<string | undefined> {
   try {
-    await entry.proc.return(undefined as never);
-  } catch {
-    // The child may have exited already.
+    const res = await $.process.run([ctx.bin, "stream", "stop", ...(close ? ["--close"] : []), `claude:${id}`], {
+      timeoutMs: RUN_TIMEOUT_MS,
+    });
+    return res.exitCode === 0 ? undefined : lastLines(res.stderr || res.stdout, 3) || `exited with code ${res.exitCode}`;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
   }
-  return true;
+}
+
+// stopStream stops session id's stream: "off" (/entire stream off, the
+// tool's stop) leaves it open, to resume, and waits to say how it went; a
+// start still running is waited for, then stopped. "end" (the session
+// ended) closes it and doesn't wait (Claude Code bounds the hook): a start
+// still running is closed once it is live (startStream). Either is kept in
+// ctx.stopping until it is done, for a start of the same session to wait
+// for. streaming is false when the session wasn't streaming.
+async function stopStream($: EngineInterface, ctx: Ctx, id: string, how: "off" | "end"): Promise<{ streaming: boolean; error?: string }> {
+  const entry = ctx.sessions.get(id);
+  if (!entry) return { streaming: false };
+  ctx.sessions.delete(id);
+  entry.stopped = how;
+  const stopping = entry.live ? stopRun($, ctx, id, how === "end") : entry.done;
+  ctx.stopping.set(id, stopping);
+  void stopping.finally(() => {
+    if (ctx.stopping.get(id) === stopping) ctx.stopping.delete(id);
+  });
+  if (how === "end") return { streaming: true };
+  return { streaming: true, error: await stopping };
 }
 
 function parseAction(input: unknown): string {
@@ -182,12 +197,20 @@ async function start($: EngineInterface, ctx: Ctx, id: string, viaTool = false):
   const existing = ctx.sessions.get(id);
   if (existing) {
     return {
-      text: existing.streaming
+      text: existing.live
         ? `Already streaming this session (${id}) to Entire.`
         : `Already starting to stream this session (${id}).`,
     };
   }
 
+  const stopping = ctx.stopping.get(id);
+  if (stopping) {
+    // The last stream of this session still stops or closes: the new
+    // attach would find its lock taken.
+    $.ui.status(STATUS_STARTING);
+    await stopping;
+    if (ctx.sessions.get(id)) return { text: `Already starting to stream this session (${id}).` };
+  }
   const entry = startStream($, ctx, id);
   if (!entry.live) $.ui.status(STATUS_STARTING);
   const timer = new AbortController();
@@ -207,21 +230,19 @@ async function start($: EngineInterface, ctx: Ctx, id: string, viaTool = false):
         : "Still starting to stream this session. Run `/entire stream status` to check, or `/entire stream off` to cancel.",
     };
   }
+  if (entry.stopped) {
+    return { text: "Streaming cancelled before it finished starting." };
+  }
   if (outcome.live) {
     return {
       text:
-        (entry.streaming
-          ? `Streaming this session (${id}) to Entire: teammates can follow it live, `
-          : `Starting to stream this session (${id}) to Entire: the status shows ● streaming once Entire has it, and teammates follow it live, `) +
+        `Streaming this session (${id}) to Entire: teammates can follow it live, ` +
         "starting with the conversation so far (with built-in, repository, and " +
         "user redaction rules applied). " +
         (viaTool ? 'Call the stream tool with action "stop" (or run `/entire stream off`) to stop.' : "Run `/entire stream off` to stop."),
     };
   }
-  if (entry.stopped) {
-    return { text: "Streaming cancelled before it finished starting." };
-  }
-  return { text: formatStartError(entry.output, outcome, ctx.bin), isError: true };
+  return { text: formatStartError(outcome, ctx.bin), isError: true };
 }
 
 const STREAM_TOOL = "mcp__entire-stream__stream";
@@ -230,6 +251,7 @@ export const register: Register = (on, options) => {
   const ctx: Ctx = {
     bin: String(options.entireBinary ?? "").trim() || "entire",
     sessions: new Map(),
+    stopping: new Map(),
   };
 
   on("session.start", async ($, e, next) => {
@@ -268,10 +290,12 @@ export const register: Register = (on, options) => {
     }
 
     if (arg === "stream off" || arg === "off") {
-      if (!(await stopStream(ctx, id))) {
+      const stopped = await stopStream($, ctx, id, "off");
+      if (!stopped.streaming) {
         return { text: "This session is not streaming." };
       }
       $.ui.status(undefined);
+      if (stopped.error) return { text: `Could not stop streaming this session: ${stopped.error}` };
       return { text: "Stopped streaming this session to Entire (the session remains resumable)." };
     }
 
@@ -279,7 +303,7 @@ export const register: Register = (on, options) => {
       const entry = ctx.sessions.get(id);
       if (!entry) return { text: "Not streaming. Run `/entire stream` to start." };
       return {
-        text: entry.streaming
+        text: entry.live
           ? `Streaming this session (${id}) to Entire.`
           : `Starting to stream this session (${id}).`,
       };
@@ -335,17 +359,19 @@ export const register: Register = (on, options) => {
       return { result: "Could not determine a valid Claude session ID.", isError: true as const };
     }
     if (action === "stop") {
-      if (!(await stopStream(ctx, id))) {
+      const stopped = await stopStream($, ctx, id, "off");
+      if (!stopped.streaming) {
         return { result: "This session is not streaming." };
       }
       $.ui.status(undefined);
+      if (stopped.error) return { result: `Could not stop streaming this session: ${stopped.error}`, isError: true as const };
       return { result: "Stopped streaming this session to Entire (the session remains resumable)." };
     }
     if (action === "status") {
       const entry = ctx.sessions.get(id);
       if (!entry) return { result: 'Not streaming. Call the stream tool with action "start" (or run `/entire stream`) to start.' };
       return {
-        result: entry.streaming
+        result: entry.live
           ? `Streaming this session (${id}) to Entire.`
           : `Starting to stream this session (${id}).`,
       };
@@ -361,7 +387,7 @@ export const register: Register = (on, options) => {
   }));
 
   on("session.end", async ($, e, next) => {
-    if (await stopStream(ctx, e.sessionId)) {
+    if ((await stopStream($, ctx, e.sessionId, "end")).streaming) {
       $.ui.status(undefined);
       if (e.reason === "clear" || e.reason === "resume") {
         $.ui.log("Entire: stopped streaming the previous session. Run `/entire stream` to stream this one.");

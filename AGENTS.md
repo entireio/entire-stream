@@ -9,7 +9,8 @@ streams.
   `entire stream codex`, `entire stream opencode`, `entire stream
   <agent>:<id>` (a shortcut for the agent's resume), `entire stream attach
   [--detach] [<agent>:<id>]` (follow an already-running session in this
-  checkout without launching the agent), `entire stream list [--live]`, `entire stream
+  checkout without launching the agent), `entire stream stop [--close]
+  <agent>:<id>` (stop an attach; `--close` closes its stream), `entire stream list [--live]`, `entire stream
   agent-help`, `entire stream agent-guide`, `entire stream init-agents
   [--pi]`). It installs no hooks; the one agent extension, Pi's, is written
   only on `init-agents --pi`.
@@ -56,8 +57,8 @@ streams.
   `agentcontract`, `mise run test:agents`, nightly in CI), which check that
   the real agents still write their sessions where the agent packages look
   ([docs](docs/agent-contract-tests.md)). No live stream behaviour.
-- `plugins/claude-code`: optional Claude Code plugin module (installed from `.claude-plugin/marketplace.json`, or `claude --plugin-dir plugins/claude-code`) adding `/entire stream`, `/entire stream off`, `/entire stream status`, and a watch-only `stream` tool (`mcp__entire-stream__stream`, which always asks the user to confirm before starting or stopping) on top of `entire stream attach`. It does nothing until a command runs or the user confirms the tool prompt, and writes nothing to Claude's settings; the streaming pipeline stays in Go.
-- `plugins/opencode`: optional OpenCode 1.x plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`) adding `/entire stream`, `/entire stream off`, and `/entire stream status` on top of `entire stream attach opencode:<id>`. It does nothing until invoked and leaves the streaming pipeline in Go.
+- `plugins/claude-code`: optional Claude Code plugin module (installed from `.claude-plugin/marketplace.json`, or `claude --plugin-dir plugins/claude-code`) adding `/entire stream`, `/entire stream off`, `/entire stream status`, and a watch-only `stream` tool (`mcp__entire-stream__stream`, which always asks the user to confirm before starting or stopping) on top of `entire stream attach --detach --host-pid` and `entire stream stop` (off leaves the stream open; the session's end, or Claude Code's exit or death, closes it). It does nothing until a command runs or the user confirms the tool prompt, and writes nothing to Claude's settings; the streaming pipeline stays in Go.
+- `plugins/opencode`: optional OpenCode 1.x plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`) adding `/entire stream`, `/entire stream off`, and `/entire stream status` on top of `entire stream attach --detach --host-pid` and `entire stream stop` (off leaves the stream open; a deleted session, or OpenCode's exit or death, closes it). It does nothing until invoked and leaves the streaming pipeline in Go.
 
 Follow [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and

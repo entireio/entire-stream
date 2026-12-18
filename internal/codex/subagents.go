@@ -902,7 +902,7 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 			c.sess.Stop()
 			c.sess = nil
 			if !slices.Contains(f.saidKids, c.thread) { // the Ctrl-C's line named it
-				f.cfg.report(fmt.Sprintf("Codex subagent %s: its turn still runs; stopped streaming and left the stream open ('entire stream codex -- resume %s' streams the rest)", c.thread, f.r.ID))
+				f.cfg.report(fmt.Sprintf("Codex subagent %s: its turn still runs; stopped streaming and left the stream open ('%s' streams the rest)", c.thread, f.cfg.again(f.r.ID)))
 			}
 		case c.sess != nil && c.lines.running:
 			// Mid-turn but not live: unchanged since before the follow
@@ -914,7 +914,7 @@ func (f *rolloutFollower) endChildren() []sessionsource.Named {
 			// it is stopped, left open.
 			c.sess.Stop()
 			c.sess = nil
-			f.cfg.report(fmt.Sprintf("Codex subagent %s: its saved file ends mid-turn, unchanged since this stream began, so its turn may still run (a long command) or was cut off (codex killed); stopped streaming and left the stream open ('entire stream codex -- resume %s' streams the rest)", c.thread, f.r.ID))
+			f.cfg.report(fmt.Sprintf("Codex subagent %s: its saved file ends mid-turn, unchanged since this stream began, so its turn may still run (a long command) or was cut off (codex killed); stopped streaming and left the stream open ('%s' streams the rest)", c.thread, f.cfg.again(f.r.ID)))
 		case c.sess != nil:
 			if !f.finalItemPath(c) {
 				named = append(named, sessionsource.Named{Name: "Codex subagent " + c.thread, Session: c.sess})
@@ -995,7 +995,7 @@ func (f *rolloutFollower) leaveChildren() {
 		case c.sess != nil:
 			c.sess.Stop()
 			c.sess = nil
-			f.cfg.report(fmt.Sprintf("Codex subagent %s: stopped streaming with its session (its session's follow stopped); its stream stays open ('entire stream codex -- resume %s' resumes it)", c.thread, f.r.ID))
+			f.cfg.report(fmt.Sprintf("Codex subagent %s: stopped streaming with its session (its session's follow stopped); its stream stays open ('%s' resumes it)", c.thread, f.cfg.again(f.r.ID)))
 		default:
 			f.unstarted(c)
 		}
