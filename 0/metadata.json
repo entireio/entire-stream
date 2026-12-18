@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.14.2-nightly.202612170614.f54ca9c53",
+  "checkpoint_id": "01MA3B6Y7NVJTWNR0MQ4MS4DT4",
+  "session_id": "9e902bc4-7e60-40af-81ea-fbebe289bafd",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-18T01:10:40.221883Z",
+  "branch": "peyton/attach-end-on-eof",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    "internal/stream/agentrun/attach.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "0466505b2668",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 3160,
+    "cache_read_tokens": 3526728,
+    "output_tokens": 2428,
+    "api_call_count": 4
+  },
+  "session_token_usage": {
+    "input_tokens": 910,
+    "cache_creation_tokens": 1931498,
+    "cache_read_tokens": 249993802,
+    "output_tokens": 462895,
+    "api_call_count": 474,
+    "subagent_tokens": {
+      "input_tokens": 266,
+      "cache_creation_tokens": 770257,
+      "cache_read_tokens": 11938705,
+      "output_tokens": 154264,
+      "api_call_count": 132
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 10,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 24
+  }
+}
