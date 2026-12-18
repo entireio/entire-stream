@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,6 +138,84 @@ func TestAttachClaudeStreamsHistoryLiveAndResumes(t *testing.T) {
 	}
 	if got := len(e.in.Events(id)); got != wantTotal {
 		t.Fatalf("event count = %d, want exact %d (no duplicates)", got, wantTotal)
+	}
+}
+
+// Foreground attach prints the live link at once but says streaming only
+// once the server has acked the session's content: plugins show starting
+// until then.
+func TestAttachSaysStreamingOnlyOnceTheServerAcks(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	release := e.in.Hold()
+	t.Cleanup(release)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var out, errOut streamtest.SyncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, []string{attachCmd, "claude:" + id}, strings.NewReader(""), &out, &errOut)
+	}()
+	streamtest.WaitFor(t, "live link", func() bool {
+		return strings.Contains(out.String(), "entire stream: live: session "+id)
+	})
+	// The marker comes first: a plugin seeing the live line without it is
+	// talking to an older build, which never says streaming.
+	if !strings.HasPrefix(out.String(), agentrun.StartingLine+"\n") {
+		t.Fatalf("stdout = %q, want the starting marker before the live line", out.String())
+	}
+	streamtest.WaitFor(t, "a request held", func() bool { return e.in.Pending() > 0 })
+	if strings.Contains(out.String(), agentrun.StreamingLine) {
+		t.Fatalf("stdout = %q: streaming before any ack", out.String())
+	}
+
+	release()
+	streamtest.WaitFor(t, "streaming line", func() bool {
+		return strings.Contains(out.String(), agentrun.StreamingLine+"\n")
+	})
+	// A later turn, acked too, says nothing more.
+	before := len(e.in.Events(id))
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 2))
+	streamtest.WaitFor(t, "the next turn delivered", func() bool { return len(e.in.Events(id)) > before })
+	if got := strings.Count(out.String(), agentrun.StreamingLine+"\n"); got != 1 {
+		t.Fatalf("stdout = %q: streaming said %d times, want once", out.String(), got)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("attach: %v (stderr=%q)", err, errOut.String())
+	}
+}
+
+// A server failing the first sends: attach keeps retrying and says
+// streaming only once a send is acked.
+func TestAttachSaysStreamingOnlyAfterARetrySucceeds(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	streamtest.AppendTo(t, e.transcript(e.repo, id), streamtest.ClaudeLine(e.repo, id, 1))
+	e.in.FailNext(2, http.StatusServiceUnavailable)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var out, errOut streamtest.SyncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, []string{attachCmd, "claude:" + id}, strings.NewReader(""), &out, &errOut)
+	}()
+	streamtest.WaitFor(t, "a failed send", func() bool { return e.in.Failed() >= 1 })
+	if e.in.Failed() < 2 && strings.Contains(out.String(), agentrun.StreamingLine) {
+		t.Fatalf("stdout = %q: streaming while sends fail", out.String())
+	}
+	streamtest.WaitFor(t, "streaming after the retry", func() bool {
+		return strings.Contains(out.String(), agentrun.StreamingLine+"\n")
+	})
+	if e.in.Failed() != 2 || len(e.in.Events(id)) == 0 {
+		t.Fatalf("failed %d, events %d: want streaming only after the 2 failures and an ack", e.in.Failed(), len(e.in.Events(id)))
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("attach: %v (stderr=%q)", err, errOut.String())
 	}
 }
 

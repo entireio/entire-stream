@@ -35,7 +35,9 @@ const START_TIMEOUT_MS = 10_000;
 // --close up to 20 s for the close.
 const RUN_TIMEOUT_MS = 90_000;
 const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
-// The line `entire stream` prints once a session's stream has started.
+// The line `entire stream attach --detach` prints once the session's stream
+// has started in the background (its link). The detached start returns
+// before Entire's first ack (follow-up 173), so live is all it tells.
 const LIVE_RE = /(^|\n)entire stream: live: /;
 const STATUS_STREAMING = "● streaming";
 const STATUS_STARTING = "● streaming (starting)";

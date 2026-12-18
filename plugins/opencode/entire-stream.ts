@@ -61,6 +61,8 @@ type RunResult = {
 type StreamState = {
 	sessionId: string;
 	live: boolean;
+	/** Entire has acked the session's content (`entire stream: streaming`). */
+	streaming: boolean;
 	link: string | null;
 	// Set when an off ("off") or a session's end or disposal ("close")
 	// arrives while the start is pending: the start is cancelled, and a stream

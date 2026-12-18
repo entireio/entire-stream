@@ -32,7 +32,7 @@ If Claude Code cannot find `entire` on its `PATH` (common in the desktop app), s
 
 Inside a Claude Code session (after at least one message has been written to the session transcript):
 
-- `/entire stream` — start streaming the current session live to Entire (`● streaming` appears in the status line). Teammates see the whole conversation so far, then each new message live (with built-in, repository, and user redaction rules applied).
+- `/entire stream` — start streaming the current session live to Entire (`● streaming (starting)` appears in the status line, then `● streaming` once the background stream has started; Entire's first acknowledgement can come a moment later, follow-up 173). Teammates see the whole conversation so far, then each new message live (with built-in, repository, and user redaction rules applied).
 - `/entire stream status` — show whether this session is streaming
 - `/entire stream off` — stop streaming (the session remains resumable)
 

@@ -34,6 +34,8 @@ type StreamState = {
 	sessionId: string;
 	cwd: string;
 	live: boolean;
+	/** Entire has acked the session's content (`entire stream: streaming`). */
+	streaming: boolean;
 	link: string | null;
 	// stopped: an off or the session's end took it; started: whether the
 	// attach started the background stream (it resolves when attach exits).

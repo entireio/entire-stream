@@ -227,6 +227,13 @@ type Ingest struct {
 	// (its request cancelled: livestream's Stop, which follows a flush
 	// given up on) stores nothing (DelayClose).
 	closeDelay time.Duration
+	// held holds back every request, unstored and unanswered, until it is
+	// closed (Hold).
+	held    chan struct{}
+	pending int // requests waiting on held
+	// failing answers this many requests with failStatus, storing nothing
+	// (FailNext); failed counts them.
+	failing, failStatus, failed int
 }
 
 // ingestEvent is one event of a request to the ingest.
@@ -234,6 +241,38 @@ type ingestEvent struct {
 	Seq  int             `json:"seq"`
 	Kind string          `json:"kind"`
 	Body json.RawMessage `json:"body"`
+}
+
+// Hold makes the ingest leave every request unanswered, storing nothing,
+// until release is called, as a server slow to ack does.
+func (in *Ingest) Hold() (release func()) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	held := make(chan struct{})
+	in.held = held
+	return sync.OnceFunc(func() { close(held) })
+}
+
+// FailNext makes the ingest answer the next n requests with status,
+// storing nothing, as a server briefly failing does.
+func (in *Ingest) FailNext(n, status int) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.failing, in.failStatus = n, status
+}
+
+// Failed is how many requests FailNext has failed so far.
+func (in *Ingest) Failed() int {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.failed
+}
+
+// Pending is how many requests Hold is holding back now.
+func (in *Ingest) Pending() int {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.pending
 }
 
 // DelayClose makes the ingest answer a request carrying session.close only
@@ -259,8 +298,23 @@ func NewIngest(t *testing.T) (*Ingest, string) {
 			return
 		}
 		in.mu.Lock()
-		delay := in.closeDelay
+		delay, held := in.closeDelay, in.held
 		in.mu.Unlock()
+		if held != nil {
+			in.mu.Lock()
+			in.pending++
+			in.mu.Unlock()
+			select {
+			case <-held:
+			case <-r.Context().Done():
+			}
+			in.mu.Lock()
+			in.pending--
+			in.mu.Unlock()
+			if r.Context().Err() != nil {
+				return
+			}
+		}
 		if delay > 0 && slices.ContainsFunc(req.Events, func(e ingestEvent) bool { return e.Kind == KindClose }) {
 			select {
 			case <-time.After(delay):
@@ -270,6 +324,12 @@ func NewIngest(t *testing.T) (*Ingest, string) {
 		}
 		in.mu.Lock()
 		defer in.mu.Unlock()
+		if in.failing > 0 {
+			in.failing--
+			in.failed++
+			w.WriteHeader(in.failStatus)
+			return
+		}
 		in.requests = append(in.requests, body)
 		id, stream := r.PathValue("session"), r.PathValue("stream")
 		if streams := in.streams[id]; len(streams) == 0 || streams[len(streams)-1] != stream {

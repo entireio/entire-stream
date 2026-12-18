@@ -76,6 +76,8 @@ one is placed on purpose.
 
 `plugins/claude-code/` is an optional Claude Code plugin module (installed from this repository's marketplace, or loaded with `claude --plugin-dir plugins/claude-code`) that adds `/entire stream`, `/entire stream off`, `/entire stream status` slash commands, plus a watch-only `stream` tool (`mcp__entire-stream__stream`, gated by a fail-closed `tool.check` confirmation prompt on `start`/`stop`). It is a thin trigger over `entire stream attach --detach --host-pid $CLAUDE_PID claude:<id>` and `entire stream stop [--close] claude:<id>`, run with Claude Code's `$.process.run` (off leaves the stream open; the session's end closes it; the background attach closes it when Claude Code's process is gone): it writes nothing to Claude's settings, does nothing until a command runs or the user confirms the tool prompt, and leaves all transcript reading and streaming in the Go layers above.
 
+Foreground `entire stream attach` prints three stdout lines: `entire stream: starting` (`agentrun.StartingLine`: this build says when the session is delivered), `entire stream: live:` (the link is ready) and, once, `entire stream: streaming` (`agentrun.StreamingLine`: the server has the session). The plugins (and Pi's extension, `internal/agentguide/pi-extension.ts`) start attach with `--detach`, which returns at the live line, before the first ack (follow-up 173). Renaming these lines breaks callers that read them.
+
 `plugins/opencode/` is the matching optional OpenCode 1.x plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`): it registers `/entire` (`stream`, `stream off`, `stream status`) via `config` and `command.execute.before`, runs `entire stream attach --detach --host-pid <OpenCode's pid> opencode:<id>` via `node:child_process`, tracks streams per session ID, runs `entire stream stop` on `/entire stream off` (the stream left open) and `entire stream stop --close` on `session.deleted`, `server.instance.disposed` or `dispose()`; OpenCode's exit or death closes the stream through `--host-pid`.
 
 ### Protocol: `livestream`
@@ -931,7 +933,11 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   the first Ctrl-C closes the session (`windDown`, shared with `Launch`:
   the follow's end and, for Codex, its Quit), a later one, a SIGTERM or a
   SIGHUP stops at once leaving the stream open so re-attaching resumes from
-  the last ack. With
+  the last ack. In the foreground its stdout is `agentrun.StartingLine`,
+  the live line, then once `agentrun.StreamingLine`: `LinkStarter` runs a
+  `Flush` after each `Start` of the attached session (`deliverID`) until
+  one returns nil, and calls `delivered`; subagents' streams don't count.
+  With
   `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
   its startup line on stdout, prints the link, PID and `entire stream stop
   <agent>:<id>`, and returns at once. With `--host-pid`, `agentrun.Attach`
