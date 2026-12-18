@@ -12,6 +12,12 @@ import (
 	"github.com/entireio/entire-stream/internal/localfs"
 )
 
+//go:embed pi-extension.ts
+var piBase string
+
+//go:embed pi-console.ts
+var piConsole string
+
 // PiExtension is the Pi extension init-agents --pi writes to PiExtensionFile:
 // before Pi's edit and write tools run, it asks entire stream list --live
 // --touching about the file and, when a teammate's live session edited it,
@@ -19,9 +25,7 @@ import (
 // block asks for). Pi loads a project's extensions from .pi/extensions/*.ts
 // in the folder it starts in (Pi's docs/extensions.md, "Extension
 // Locations").
-//
-//go:embed pi-extension.ts
-var PiExtension string
+var PiExtension = piBase + "\n" + piConsole
 
 // PiExtensionFile is where init-agents --pi writes PiExtension, relative to
 // the repository's root.

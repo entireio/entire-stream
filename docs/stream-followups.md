@@ -1568,3 +1568,11 @@ Edge cases, checks and tidying.
     recovered, so the agent keeps its parent, and crashes are written to
     the session's status log. Kills (force-quit, cancel timeout, Task
     Manager) still orphan the agent and leave no trace in the log.
+
+- **171. Verify Pi Console reconnect through staging.** _(Integration tests)_
+  Chromium and the installed Pi SDK were exercised with a local Entire API and
+  a real provider, including prompt delivery, queued withdrawal, Stop, End and
+  local approval and denial. The browser used a local adapter for authentication.
+  The remaining staging check is reconnecting through the normal login and web
+  routes while an input hook delays delivery. The offline protocol suite covers
+  late delivery on a replaced connection. See `internal/agentguide/testdata/pi-console.mjs`.

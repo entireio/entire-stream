@@ -31,7 +31,27 @@ Run `go test -race ./internal/stream/console ./internal/archtest`. Tests cover H
 
 ## Page capabilities
 
-The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Only Claude supports this complete protocol. Other agents use ordinary watch-only attach until their own adapters can safely deliver and cancel commands.
+The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Pi advertises prompt, stop, end and `/model`. Its tool decisions stay local. Other agents use watch-only attach.
+
+## Pi extension
+
+End interrupts only a confirmed web turn on this connection, discards any held follow-up and leaves Pi running locally.
+
+The user starts `/entire console` from an interactive idle session and confirms locally. The extension owns the child pipes, verifies the ready session ID, then enables the default mode with a local prompt before each web-originated tool call. A missing UI or a disconnected host denies those tools. The watch-only tool cannot start Console.
+
+Pi receives a single `sendUserMessage` invocation per accepted sequence. The extension remembers the highest sequence per session for its lifetime, including reconnects. A replay from an earlier connection releases the new bridge’s pending sequence with `prompt.forgotten` without retrying or claiming delivery. Only a correlated user `message_start` reports a prompt read. A swallowed input times out and disconnects without claiming success. One follow-up can wait outside Pi until the turn succeeds or the original command expires. The bridge sends `cmd.withdraw` with the prompt sequence when Stop races delivery. A withdrawn prompt reports `prompt.cancelled` with reason `stopped`. If Pi already accepted it, Stop targets the correlated agent run by ID. Ending the web session leaves Pi open.
+
+The read-only `/model` command works during a turn without entering Pi’s input queue. It returns the current model ID or `unavailable` when it cannot be represented by the API. Pi's selection API persists a default, so the adapter refuses arguments and never invokes it.
+
+Each web turn retains its delivery (connection and prompt sequence) until agent end. Async context correlates receipts. A missing match while a submission is pending blocks tools. A timed-out or disconnected submission can still resume inside Pi, so the extension requires local approval for unattributed tools in that session until reload. A known disconnected web turn cannot use tools.
+
+The Pi SDK turn isolation job installs the extension with `init-agents --pi`
+in a temporary repository. A real SDK session processes identical web and
+local messages. Its offline model stream exposes the actual abort signal,
+and a simulated bridge supplies Stop and End. The separate Go round trip
+exercises the real bridge against a simulated Pi engine.
+
+Run `go test -race ./internal/agentguide ./internal/stream ./internal/stream/console` with Node 23.6 or later for the extension and HTTP registration tests.
 
 ## Sharing controls between adapters
 

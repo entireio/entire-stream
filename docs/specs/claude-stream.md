@@ -1590,7 +1590,8 @@ for the acknowledgement and deadline rules.
   prompt refusal at 30 s with a local deadline for the plugin,
   watch-only operation until a supported permission mode arrives,
   and a fail-closed per-agent slash-command allowlist (Claude: `/compact`,
-  `/cost`, `/usage`, `/model`; never `/exit`). A page `End` or plugin `session.end`
+  `/cost`, `/usage`, `/model`; Pi: read-only `/model`; never `/exit`).
+  A page `End` or plugin `session.end`
   gives the follower time to read final lines and send `session.close`.
   A registered host can receive End even while its permission mode disables
   other controls. The host reports its own phase

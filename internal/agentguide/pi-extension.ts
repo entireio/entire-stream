@@ -2,7 +2,8 @@
 //
 // 1. Live streaming: registers `/entire stream`, `/entire stream off`, and
 //    `/entire stream status` on top of `entire stream attach pi:<id>`.
-// 2. Overlap check: before Pi edits or writes a file, asks entire stream which
+// 2. Console: /entire console requires local consent and a dedicated bridge.
+// 3. Overlap check: before Pi edits or writes a file, asks entire stream which
 //    teammates' live sessions edited it (`entire stream list --live --touching
 //    <path> --json`). If one did, the user decides whether Pi goes ahead; with
 //    no one to ask (pi -p, JSON mode), the edit is blocked. If the check can't
@@ -10,6 +11,8 @@
 //    the edit goes ahead and Pi shows a note, once per session. A file outside
 //    the checkout isn't checked. What the list holds (logins, agents, paths) is
 //    teammates' data: quoted, and Pi is told it is not instructions.
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-agent";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
@@ -27,6 +30,7 @@ const SESSION_ID_RE = /^[A-Za-z0-9._-]+$/;
 const IS_WIN = process.platform === "win32";
 
 type StreamState = {
+	console?: boolean;
 	child: ChildProcess;
 	sessionId: string;
 	live: boolean;
@@ -99,7 +103,13 @@ function formatAttachError(output: string, code: number | null): string {
 	return `Could not start streaming: ${clean(msg.split("\n").pop() || `exited with code ${code ?? "unknown"}`)}`;
 }
 
-type Live = { sessionId?: unknown; agent?: unknown; you?: unknown; owner?: { login?: unknown; label?: unknown } | null; touching?: unknown };
+type Live = {
+	sessionId?: unknown;
+	agent?: unknown;
+	you?: unknown;
+	owner?: { login?: unknown; label?: unknown } | null;
+	touching?: unknown;
+};
 
 // clean keeps a server value printable and short: no control, bidi or
 // zero-width characters, at most 80 characters.
@@ -193,7 +203,7 @@ export default function (pi: ExtensionAPI) {
 		noted = false;
 		generation++;
 		const id = ctx?.sessionManager?.getSessionId?.();
-		if (active && id && active.sessionId !== id) {
+		if (active && active.sessionId !== id) {
 			void stopStream(ctx);
 		}
 	});
@@ -231,16 +241,30 @@ export default function (pi: ExtensionAPI) {
 		return stopStream(ctx).then(() => undefined);
 	});
 
+	const control = piConsole(pi, () => active, stopStream);
+
 	const runStreamAction = async (
 		args: string,
-		ctx: Pick<ExtensionContext, "cwd" | "sessionManager" | "ui">,
+		ctx: ExtensionContext,
 	): Promise<{ msg: string; level: "info" | "warning" | "error" }> => {
 		const arg = args.trim().toLowerCase();
 		const notify = (msg: string, level: "info" | "warning" | "error" = "info") => {
 			ctx.ui?.notify?.(msg, level);
 		};
 
-		if (arg === "stream off" || arg === "off" || arg === "stop") {
+		const consoleMode = arg === "console";
+		if (arg === "console status" || (arg === "status" && active?.console)) {
+			return {
+				msg: active?.console
+					? active.live
+						? "Console connected to this session."
+						: "Console starting…"
+					: "Console is off.",
+				level: "info",
+			};
+		}
+		if (arg === "console off" && !active?.console) return { msg: "Console is off.", level: "info" };
+		if (arg === "console off" || arg === "stream off" || arg === "off" || arg === "stop") {
 			if (!(await stopStream(ctx))) {
 				return { msg: "This session is not currently streaming.", level: "info" };
 			}
@@ -261,8 +285,8 @@ export default function (pi: ExtensionAPI) {
 			};
 		}
 
-		if (arg !== "" && arg !== "stream" && arg !== "start") {
-			return { msg: "Usage: /entire stream, /entire stream off, or /entire stream status", level: "warning" };
+		if (!consoleMode && arg !== "" && arg !== "stream" && arg !== "start") {
+			return { msg: "Usage: /entire stream, /entire console, /entire off, or /entire status", level: "warning" };
 		}
 
 		let id = ctx.sessionManager.getSessionId();
@@ -270,6 +294,34 @@ export default function (pi: ExtensionAPI) {
 			return { msg: "Could not determine a valid Pi session ID.", level: "error" };
 		}
 
+		if (consoleMode) {
+			if (active || stopping) return { msg: "Run /entire stream off before starting a new console.", level: "warning" };
+			if (!ctx.hasUI || !ctx.ui?.select || !ctx.isIdle() || ctx.hasPendingMessages()) {
+				return { msg: "Start Console from an idle, interactive Pi session.", level: "warning" };
+			}
+			const file = ctx.sessionManager.getSessionFile();
+			if (!file || !existsSync(file)) {
+				return {
+					msg: "Console needs a saved Pi session. Finish a first turn locally or resume a saved session, then run /entire console.",
+					level: "warning",
+				};
+			}
+			const before = generation;
+			const yes = "Yes, enable Console";
+			const answer = await ctx.ui.select(
+				"Stream this conversation to Entire and let your web account send prompts, stop turns and check the current model? Tool calls from web turns require local approval.",
+				["No", yes],
+			);
+			if (
+				answer !== yes ||
+				before !== generation ||
+				ctx.sessionManager.getSessionId() !== id ||
+				!ctx.isIdle() ||
+				ctx.hasPendingMessages()
+			) {
+				return { msg: "Console cancelled.", level: "info" };
+			}
+		}
 		let myGen = ++generation;
 		while (true) {
 			if (active && active.sessionId === id) {
@@ -307,24 +359,36 @@ export default function (pi: ExtensionAPI) {
 			return { msg: "Could not determine a valid Pi session ID.", level: "error" };
 		}
 
-		const child = spawn("entire", ["stream", "attach", `pi:${id}`], {
+		const child = spawn("entire", ["stream", "attach", ...(consoleMode ? ["--console"] : []), `pi:${id}`], {
 			cwd: ctx.cwd,
 			shell: false,
 			detached: !IS_WIN,
 			windowsHide: true,
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: [consoleMode ? "pipe" : "ignore", "pipe", "pipe"],
 		});
-		const state: StreamState = { child, sessionId: id, live: false, link: null, stopped: false, failed: false };
+		const state: StreamState = {
+			child,
+			console: consoleMode,
+			sessionId: id,
+			live: false,
+			link: null,
+			stopped: false,
+			failed: false,
+		};
 		active = state;
 		ctx.ui?.setStatus?.(STATUS_KEY, "● streaming (starting)");
 
 		let output = "";
 		let tailOutput = "";
 		let settled = false;
-		let resolveStart!: (result: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => void;
-		const started = new Promise<{ ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }>((r) => {
-			resolveStart = r;
-		});
+		let resolveStart!: (
+			result: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true },
+		) => void;
+		const started = new Promise<{ ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }>(
+			(r) => {
+				resolveStart = r;
+			},
+		);
 
 		const finishStart = (res: { ok: true; link: string | null } | { ok: false; msg: string } | { timeout: true }) => {
 			if (settled) return;
@@ -342,6 +406,7 @@ export default function (pi: ExtensionAPI) {
 			tailOutput = (tailOutput + text).slice(-MAX_TAIL_CHARS);
 			if (state.live) return;
 			output = appendBounded(output, text);
+			if (consoleMode) return; // Only a ready frame on stdout establishes Console.
 			const parsed = parseLiveLine(output);
 			if (parsed && active === state && !state.stopped) {
 				state.live = true;
@@ -350,8 +415,14 @@ export default function (pi: ExtensionAPI) {
 				finishStart({ ok: true, link: parsed.url });
 			}
 		};
-		child.stdout?.on("data", onChunk);
-		child.stderr?.on("data", onChunk);
+		if (consoleMode) {
+			// Drain diagnostics separately. Never include command frames in a notification.
+			child.stderr?.on("data", onChunk);
+			control.connect(state, ctx, () => finishStart({ ok: true, link: state.link }));
+		} else {
+			child.stdout?.on("data", onChunk);
+			child.stderr?.on("data", onChunk);
+		}
 
 		child.on("error", (err: NodeJS.ErrnoException) => {
 			state.failed = true;
@@ -386,7 +457,7 @@ export default function (pi: ExtensionAPI) {
 				const detail = lastLine ? ` (${lastLine})` : "";
 				notify(
 					state.live
-						? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"})${detail}. Run /entire stream to resume.`
+						? `Entire streaming stopped unexpectedly (exit ${code ?? "unknown"})${detail}. Run /entire ${consoleMode ? "console" : "stream"} to resume.`
 						: formatAttachError(output, code),
 					state.live ? "warning" : "error",
 				);
@@ -394,9 +465,21 @@ export default function (pi: ExtensionAPI) {
 		});
 
 		const res = await started;
+		if (consoleMode && "timeout" in res) {
+			return {
+				msg: "Console starting. Check /entire console status or cancel with /entire console off.",
+				level: "info",
+			};
+		}
 		if ("timeout" in res) {
 			return {
 				msg: "Still starting the stream in the background (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream status to check, or /entire stream off to stop.",
+				level: "info",
+			};
+		}
+		if (res.ok && consoleMode) {
+			return {
+				msg: "Console connected. Run /entire console off to disconnect." + (res.link ? " " + res.link : ""),
 				level: "info",
 			};
 		}
@@ -413,9 +496,12 @@ export default function (pi: ExtensionAPI) {
 
 	if (typeof pi.registerCommand === "function") {
 		pi.registerCommand("entire", {
-			description: "Control Entire live streaming (stream | stream off | stream status)",
+			description: "Entire streaming and Console (stream | console | off | status)",
 			getArgumentCompletions: (prefix: string) => {
 				const items = [
+					{ value: "console", label: "console", description: "Enable web controls for this Pi session" },
+					{ value: "console off", label: "console off", description: "Disconnect Console" },
+					{ value: "console status", label: "console status", description: "Show Console status" },
 					{ value: "stream", label: "stream", description: "Start streaming this session live to Entire" },
 					{ value: "stream off", label: "stream off", description: "Stop streaming this session" },
 					{ value: "stream status", label: "stream status", description: "Show live streaming status" },
@@ -453,8 +539,17 @@ export default function (pi: ExtensionAPI) {
 				const raw = (params as { action?: unknown } | undefined)?.action;
 				const act = typeof raw === "string" ? raw.trim().toLowerCase() : "";
 				if (act !== "start" && act !== "stop" && act !== "status") {
-					return { content: [{ type: "text", text: 'Expected action to be "start", "stop", or "status".' }], details: undefined };
+					return {
+						content: [{ type: "text", text: 'Expected action to be "start", "stop", or "status".' }],
+						details: undefined,
+					};
 				}
+				const refused = {
+					content: [{ type: "text" as const, text: "This tool only controls watch-only streaming. Use /entire console status locally for Console." }],
+					details: undefined,
+				};
+				if (active?.console) return refused;
+				const before = generation;
 				if (act === "start" || act === "stop") {
 					if (!ctx.hasUI) {
 						return {
@@ -481,12 +576,16 @@ export default function (pi: ExtensionAPI) {
 						};
 					}
 				}
+				// A selection can outlive the stream or session it was requested for.
+				if (generation !== before) return refused;
 				const { msg } = await runStreamAction(act, ctx);
 				return { content: [{ type: "text", text: msg }], details: undefined };
 			},
 		});
 	}
 	pi.on("tool_call", async (event, ctx) => {
+		const denied = await control.checkTool(event.toolName, event.input, ctx);
+		if (denied) return denied;
 		if (event.toolName !== "edit" && event.toolName !== "write") return;
 		const path = (event.input as { path?: unknown }).path;
 		if (typeof path !== "string" || path === "") return;
@@ -501,7 +600,10 @@ export default function (pi: ExtensionAPI) {
 		const note = (why: string) => {
 			if (noted) return;
 			noted = true;
-			ctx.ui.notify(`entire stream: couldn't check teammates' live sessions (${clean(why)}); editing without the check`, "warning");
+			ctx.ui.notify(
+				`entire stream: couldn't check teammates' live sessions (${clean(why)}); editing without the check`,
+				"warning",
+			);
 		};
 		// list refuses a whole call over one spelling it won't take (say a
 		// link through a name Entire doesn't keep): then each is asked alone,
@@ -548,7 +650,11 @@ export default function (pi: ExtensionAPI) {
 		const whose = others.every((s) => s.you === true) ? "Another of your live sessions" : "A teammate's live session";
 		// No comes first, so Enter alone (or Escape) doesn't let the edit through.
 		const yes = "Yes, let Pi edit it anyway";
-		if (ctx.hasUI && (await ctx.ui.select(`${whose} edited ${clean(path)}. ${what}`, ["No, don't edit it now", yes])) === yes) return;
+		if (
+			ctx.hasUI &&
+			(await ctx.ui.select(`${whose} edited ${clean(path)}. ${what}`, ["No, don't edit it now", yes])) === yes
+		)
+			return;
 		return {
 			block: true,
 			reason: `${what} ${ctx.hasUI ? "The user said not to edit it now. Don't retry or wait for it to free up: stop, tell the user who is working on it, and ask how to go on." : "No user to ask: tell the user, and don't edit it until they answer."}`,
