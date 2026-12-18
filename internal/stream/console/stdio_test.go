@@ -59,6 +59,7 @@ type fakeConsoleAPI struct {
 	resolved          map[string]string
 	claimed           []livestream.HostPrompt
 	commands          []livestream.HostCommand
+	acknowledged      int64
 	nextSeq           int64
 }
 
@@ -182,6 +183,7 @@ func newFakeConsoleAPI(t *testing.T) (*fakeConsoleAPI, *httptest.Server) {
 		deadline := time.Now().Add(200 * time.Millisecond)
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.acknowledged = body.After
 		for {
 			var cmds []livestream.HostCommand
 			cursor := body.After

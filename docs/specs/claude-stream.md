@@ -1549,6 +1549,9 @@ attach are watch-only. Only a plugin explicitly starting `--console` opens
 the control bridge. The API authenticates the session owner before accepting
 page commands. The bridge rejects shell-mode input beginning with `!` and
 checks commands against the current host, turn and permission requests.
+Claude withdraws a prompt still waiting for idle by sequence. Once submitted,
+only a matching turn ID can be stopped. See the [bridge contract](console-bridge.md)
+for the acknowledgement and deadline rules.
 
 - With `<agent>:<session-id>` (from `entire stream list --unstreamed` or
   `entire stream list`), it validates the reference via `parseRef` and

@@ -33,17 +33,18 @@ func TestPluginRoundTrip(t *testing.T) { //nolint:paralleltest // changes proces
 		}
 		return false
 	})
+	checkQueuedWithdrawal(t, api)
 	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: seq})
 	api.queueCommand(t, livestream.CommandDecision, map[string]string{"request_id": requestID, "decision": decisionAllow})
 	api.waitFor(t, "plugin reports permission and turn completion", func() bool {
-		return api.resolved[requestID] == decisionAllow && len(api.events) >= 6
+		return api.resolved[requestID] == decisionAllow && len(api.events) >= 7
 	})
 	modelSeq := api.queuePrompt(testModelCmd)
-	api.waitFor(t, "confirmed model reaches API", func() bool { return len(api.events) >= 8 })
+	api.waitFor(t, "confirmed model reaches API", func() bool { return len(api.events) >= 9 })
 	end()
 	api.mu.Lock()
 	defer api.mu.Unlock()
-	want := []string{testTurnStart, testTurnEnd, livestream.EventPromptSent, testTurnStart, livestream.EventPromptRead, testTurnEnd, livestream.EventPromptSent, livestream.EventPromptRead}
+	want := []string{testTurnStart, testTurnEnd, livestream.EventPromptSent, testTurnStart, livestream.EventPromptRead, livestream.EventPromptCancelled, testTurnEnd, livestream.EventPromptSent, livestream.EventPromptRead}
 	if len(api.events) != len(want) {
 		t.Fatalf("unexpected events: %+v", api.events)
 	}
@@ -51,11 +52,11 @@ func TestPluginRoundTrip(t *testing.T) { //nolint:paralleltest // changes proces
 		Seq    int64             `json:"seq"`
 		Result map[string]string `json:"command_result"`
 	}
-	if err := json.Unmarshal(api.events[7].Body, &read); err != nil || read.Seq != modelSeq || len(read.Result) != 2 || read.Result["kind"] != "model" || read.Result["model"] != "claude-sonnet-5-5" {
-		t.Fatalf("unexpected model acknowledgement: %s", api.events[7].Body)
+	if err := json.Unmarshal(api.events[8].Body, &read); err != nil || read.Seq != modelSeq || len(read.Result) != 2 || read.Result["kind"] != "model" || read.Result["model"] != "claude-sonnet-5-5" {
+		t.Fatalf("unexpected model acknowledgement: %s", api.events[8].Body)
 	}
 	// The API accepts completed/interrupted/failed, not Claude's reason names.
-	for index, reason := range map[int]string{1: "completed", 5: "interrupted"} {
+	for index, reason := range map[int]string{1: "completed", 6: "interrupted"} {
 		var body struct {
 			Reason string `json:"reason"`
 		}
@@ -68,6 +69,29 @@ func TestPluginRoundTrip(t *testing.T) { //nolint:paralleltest // changes proces
 			t.Errorf("event %d = %s, want %s", i, api.events[i].Kind, kind)
 		}
 	}
+}
+
+// While the first turn is still active, the next poll acknowledges Stop
+// by cursor. The separate cancellation event settles the held prompt.
+func checkQueuedWithdrawal(t *testing.T, api *fakeConsoleAPI) {
+	t.Helper()
+	queued := api.queuePrompt("withdraw before submission")
+	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: queued})
+	api.waitFor(t, "Stop acknowledged and queued prompt withdrawn", func() bool {
+		if api.acknowledged < api.nextSeq {
+			return false
+		}
+		for _, event := range api.events {
+			var body struct {
+				Seq int64  `json:"seq"`
+				Why string `json:"why"`
+			}
+			if event.Kind == livestream.EventPromptCancelled && json.Unmarshal(event.Body, &body) == nil && body.Seq == queued && body.Why == livestream.PromptStopped {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func runPlugin(t *testing.T, agent string, controls Controls, args ...string) (*fakeConsoleAPI, func()) {

@@ -545,7 +545,7 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 	e := newListEnv(t)
 	const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	path := e.transcript(e.repo, id)
-	run := func(want string, waitForAck bool) {
+	run := func(want string) {
 		t.Helper()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -560,22 +560,13 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 			}
 			return false
 		})
-		if waitForAck {
-			// The fake ingest records a batch before its reply reaches the client.
-			// Cancelling then permits a legitimate retry on the next attach.
-			wantAck := int64(len(e.in.Events(id)))
-			streamtest.WaitFor(t, "legacy resume acknowledgement", func() bool {
-				saved, err := agentrun.ReadSaved(e.repo)
-				return err == nil && saved[id].LastAck >= wantAck
-			})
-		}
 		cancel()
 		if err := <-done; err != nil {
 			t.Fatalf("%v %s", err, errout.String())
 		}
 	}
 	streamtest.AppendTo(t, path, streamtest.ClaudeLine(e.repo, id, 1))
-	run("message 1", false)
+	run("message 1")
 	state := filepath.Join(e.repo, agentrun.StreamsDir, id+".json")
 	data, err := os.ReadFile(state)
 	if err != nil || !bytes.Contains(data, []byte("claude/3")) {
@@ -591,16 +582,21 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 	row := strings.Replace(streamtest.ClaudeLine(e.repo, id, 2), `"message":`,
 		`"origin":{"kind":"plugin","name":"entire-stream"},"pluginPrompt":{"name":"entire-stream","text":"unwrapped"},"message":`, 1)
 	streamtest.AppendTo(t, path, row)
-	run("message 2", true)
+	run("message 2")
 	streamtest.AppendTo(t, path, streamtest.ClaudeLine(e.repo, id, 3))
-	run("message 3", false)
+	run("message 3")
 	if ids := e.in.StreamIDs(id); len(ids) != 1 || ids[0] != first {
 		t.Fatalf("restarted %v", ids)
 	}
-	wire := bytes.Join(e.in.Received(), nil)
+	// Cancellation can race a reply and cause a legitimate HTTP retry.
+	// Count the events the ingest actually stored for this stream.
+	stored, err := json.Marshal(e.in.Events(id))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, text := range []string{"message 1", "message 2", "message 3"} {
-		if bytes.Count(wire, []byte(text)) != 1 {
-			t.Fatalf("wrong number of %s: %s", text, wire)
+		if bytes.Count(stored, []byte(text)) != 1 {
+			t.Fatalf("wrong number of %s: %s", text, stored)
 		}
 	}
 }

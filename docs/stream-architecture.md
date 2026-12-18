@@ -98,14 +98,17 @@ For `/model`, the plugin reads the session model and reports only a validated
 identifier. It refuses model arguments, even from older pages. The native
 command can persist a new default, so only the terminal can switch models.
 
-The Claude command package owns the allowlist and filters optional results.
-The bridge drops malformed results without losing the prompt receipt.
+Each adapter supplies its command allowlist. The bridge enforces the API’s
+shared result schema against the command for that sequence. It drops
+unrelated fields or malformed results without losing the receipt. The plugin
+owns native command execution and decides which measurements are available.
 Detach, End and pipe exit all cancel pending timers and permission waiters.
 
 The plugin uses the engine-stamped origin on a single-block main user row to distinguish
 page prompts from identical local input. A matching turn shares the submission
-acknowledgement, sent before the read event. Without this evidence the bridge
-expires a queued Stop. The plugin checks the active turn ID before aborting.
+acknowledgement, sent before the read event. Before hand-off a Stop can withdraw a prompt
+waiting for idle by sequence. After hand-off the bridge waits for the stamped
+turn and expires the Stop if it cannot identify the target in time. The plugin checks the active turn ID before aborting.
 Only human permission requests in supported modes go to the page. A failed
 write, disconnect, mode revocation, turn end or 30 s deadline returns the
 decision to Claude. The Go bridge checks the mode and request ID before

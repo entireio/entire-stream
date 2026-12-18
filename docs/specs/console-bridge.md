@@ -37,6 +37,8 @@ result is discarded without dropping the acknowledgement.
 Remote decisions require explicit opt-in in both directions. For a pending
 prompt the bridge sends `cmd.withdraw` by sequence. A plugin holding that
 prompt outside its engine must respect the Stop deadline and report `prompt.cancelled` with reason `stopped` if withdrawn.
-If submission wins, the bridge uses the accepted turn ID for Stop and
+The next claim request acknowledges the Stop command through its `after`
+cursor. The separate cancellation event settles the prompt. There is no
+second success event for Stop. If submission wins, the bridge uses the accepted turn ID for Stop and
 checks the original deadline. Adapters own native submission, correlation
 and consent. An agent without a control policy stays watch-only.
