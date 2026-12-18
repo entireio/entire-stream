@@ -1,12 +1,12 @@
 # Proposal for Console transport review
 
-This proposal updates the Console checks in the confidence, drift, review,
+This proposal supplements the Console checks in the confidence, drift, review,
 risk and security runners. Each runner receives its own copy of the safety
 requirements so an implementation branch cannot redefine them through its
 documentation. Adoption requires independent maintainer review. The scoring
 bands, output schemas, merge rules and runtime behavior stay unchanged.
 
-The original Console plan starts Claude headless and reconnects terminals over a per-user socket. Continuing an existing interactive Claude Code or Pi session requires keeping its terminal, editor state and native permission prompts. For this use case we propose a plugin that owns one child process and two private pipes for the duration of the attachment. No local listener, terminal input injection or settings edits are needed.
+The reference baseline remains a headless Claude host with a peer-checked per-user socket. Applying these additional checks does not authorize a transport or agent change. Continuing an existing interactive Claude Code or Pi session requires keeping its terminal, editor state and native permission prompts. For this use case we propose a plugin that owns one child process and two private pipes for the duration of the attachment. Review that proposal for equivalent isolation. Reject any TCP listener, terminal input injection or settings edits. Keep all owner-only and peer checks for sockets.
 
 ## Boundaries to verify
 
