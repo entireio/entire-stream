@@ -324,6 +324,15 @@ func TestErrors(t *testing.T) {
 			call:    tokenErr, want: entireapi.ErrNotLoggedIn, wantMsg: "--context localhost:8180 login', then start again",
 		},
 		{
+			// A context that isn't saved (a typo in --context or
+			// ENTIRE_CONTEXT) is final, as a missing login is: the CLI's
+			// own words name the saved ones and how to list them.
+			name:    "unknown context",
+			files:   map[string]string{"token.out": "", "token.err": "--context selected login context \"nope\", which is not saved.\nSaved contexts: one, two\nRun `entire auth contexts` to list them.\n", "token.code": "1"},
+			ctxName: "nope",
+			call:    tokenErr, want: entireapi.ErrUnknownContext, wantMsg: "Saved contexts: one, two",
+		},
+		{
 			name: "token command fails otherwise",
 			// The token on stdout of a failed run must not reach the error.
 			files: map[string]string{"token.err": "refresh login: connection refused\n", "token.code": "1"},
@@ -372,7 +381,7 @@ func TestErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("no error")
 			}
-			for _, sentinel := range []error{entireapi.ErrNotLoggedIn, entireapi.ErrRepoNotOnboarded} {
+			for _, sentinel := range []error{entireapi.ErrNotLoggedIn, entireapi.ErrUnknownContext, entireapi.ErrRepoNotOnboarded} {
 				want := tt.want != nil && errors.Is(tt.want, sentinel)
 				if got := errors.Is(err, sentinel); got != want {
 					t.Errorf("errors.Is(%v, %v) = %v, want %v", err, sentinel, got, want)

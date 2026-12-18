@@ -820,7 +820,7 @@ CLI.
 **Interface:** `New(entireBin, context, repoDir, opts...)` (`WithAPIURL`,
 `WithRepoID` for a local entire-api) with `Token`, `Target`,
 `RefreshToken`, `RefreshTarget` (satisfies `livestream.Credentials` without
-importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`, `ErrAPIURLRefused`
+importing it); `ErrNotLoggedIn`, `ErrUnknownContext`, `ErrRepoNotOnboarded`, `ErrAPIURLRefused`
 (not https, or plain http to a host other than localhost, 127.0.0.1 or ::1).
 
 **Hides:** running `entire auth token` and `entire repo view --json`, caching,

@@ -174,12 +174,12 @@ func (s *Status) refused(repo, id string, err error) error {
 }
 
 // checkCredentials gets the token and the target once before anything
-// starts, so a missing login, an unknown repo or a refused API URL fails at
-// once. Other
+// starts, so a missing login, a login context that isn't saved, an unknown
+// repo or a refused API URL fails at once. Other
 // failures (entire or the network briefly failing) are only reported: the
 // client retries them.
 func checkCredentials(ctx context.Context, creds *entireapi.Resolver, status *Status) (apiURL, repoID string, err error) {
-	if _, err := creds.Token(ctx); errors.Is(err, entireapi.ErrNotLoggedIn) {
+	if _, err := creds.Token(ctx); errors.Is(err, entireapi.ErrNotLoggedIn) || errors.Is(err, entireapi.ErrUnknownContext) {
 		return "", "", err //nolint:wrapcheck // its message says what to do
 	} else if err != nil {
 		status.Printf("cannot get a token yet (retrying while streaming): %v", err)

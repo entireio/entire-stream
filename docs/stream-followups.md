@@ -63,16 +63,6 @@ Content the stream must not send, or a stream that silently sends nothing.
     folder from the workspace root, the bucket from the cwd); the fix
     removes the contract test's skip of `subfolder`.
 
-- **13. An unknown `--context` or `ENTIRE_CONTEXT` doesn't fail fast.** _(Client robustness)_ What:
-    treat `entire` failing because the context isn't saved like a missing
-    login: refuse before Claude starts. Why: today `entire stream claude`
-    prints it as transient ("cannot get a token yet (retrying while
-    streaming)", with the CLI's own hint `entire auth contexts`), then
-    launches Claude anyway, and nothing is ever sent: the retries keep
-    failing for the whole session. Where: `entireapi` (`fetchToken`: a
-    distinct error for an unknown context, like `ErrNotLoggedIn`), which
-    `stream/agentrun` already refuses before launching.
-
 - **11. A refused stream is resumed on every run.** _(Client robustness)_ What: remember a terminal
     refusal (`stream_superseded`, `session_too_large`, other 4xx) in the stream
     state, and decide per code whether a later run skips the session or starts

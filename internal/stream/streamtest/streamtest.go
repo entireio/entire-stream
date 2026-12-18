@@ -86,7 +86,9 @@ func Script(t *testing.T, name, body string) string {
 // `entire redaction-config --json`.
 func fakeEntire(t *testing.T) string {
 	t.Helper()
-	return Script(t, "entire", `case "$1" in redaction-config) if [ -n "${ENTIRE_TEST_REDACTION_CONFIG:-}" ]; then printf '%s\n' "$ENTIRE_TEST_REDACTION_CONFIG"; else echo '{"scanners":{"betterleaks":true,"goredact":false},"pii":{"enabled":false},"user_rules_checked":true}'; fi; exit 0;; esac; for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2`+"\n")
+	// With ENTIRE_TEST_UNKNOWN_CONTEXT set, auth token answers as the CLI
+	// does for a login context that isn't saved.
+	return Script(t, "entire", `if [ -n "${ENTIRE_TEST_UNKNOWN_CONTEXT:-}" ]; then for a in "$@"; do [ "$a" = token ] && { printf '%s\n' "--context selected login context \"$ENTIRE_TEST_UNKNOWN_CONTEXT\", which is not saved." "Saved contexts: one, two" "Run 'entire auth contexts' to list them." >&2; exit 1; }; done; fi; case "$1" in redaction-config) if [ -n "${ENTIRE_TEST_REDACTION_CONFIG:-}" ]; then printf '%s\n' "$ENTIRE_TEST_REDACTION_CONFIG"; else echo '{"scanners":{"betterleaks":true,"goredact":false},"pii":{"enabled":false},"user_rules_checked":true}'; fi; exit 0;; esac; for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2`+"\n")
 }
 
 // LiveEnv is the environment `entire stream` runs in: the current folder is
