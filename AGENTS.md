@@ -50,7 +50,9 @@ streams.
   and its own block in the repo's `AGENTS.md` and `CLAUDE.md`, and with
   `--pi` a Pi extension (`.pi/extensions/entire-stream.ts`) that adds
   `/entire stream` / `off` / `status`, a confirmation-gated `entire_stream`
-  tool (interactive `ctx.ui.select`, No first, fails closed without UI), and
+  tool (interactive `ctx.ui.select`, No first, fails closed without UI),
+  locally confirmed `/entire console` with a read-only `/model` and local
+  approval for web tool calls, and
   the pre-edit overlap check, on the user's command only. It is entire stream's own, apart from brain's and
   graph's guide.
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
@@ -95,6 +97,9 @@ stream state and the tests the spec lists are in scope.
 - Prefer a few concrete functions and files over frameworks, generic
   registries, or abstractions for hypothetical requirements. Add dependencies
   only when they simplify required work.
+- Console is explicit opt-in for Claude and Pi through the shared
+  `internal/stream/console` bridge. Keep agent settings untouched. Test
+  disconnect, cancellation and final delivery for both adapters.
 - Preserve the essential behaviour: passive observation (nothing prompts or
   controls the agent, nothing is written to its settings; the one exception
   is `entire stream init-agents`, which, run by the user, writes the agents'
