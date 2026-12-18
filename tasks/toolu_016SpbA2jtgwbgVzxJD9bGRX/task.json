@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016SpbA2jtgwbgVzxJD9bGRX",
+  "agent_id": "a21d8a22b7219c6df",
+  "subagent_type": "general-purpose",
+  "task_description": "Spike Pi subagent session data",
+  "token_usage": {
+    "input_tokens": 120,
+    "cache_creation_tokens": 332351,
+    "cache_read_tokens": 7462965,
+    "output_tokens": 37774,
+    "api_call_count": 60
+  },
+  "started_at": "2026-12-16T11:13:35.38354-10:00",
+  "completed_at": "2026-12-16T11:27:56.019671-10:00"
+}

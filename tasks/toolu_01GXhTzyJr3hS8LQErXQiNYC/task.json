@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GXhTzyJr3hS8LQErXQiNYC",
+  "agent_id": "a2b0f73a9a9834a0f",
+  "subagent_type": "general-purpose",
+  "task_description": "End-to-end test of entire-api compaction",
+  "token_usage": {
+    "input_tokens": 100,
+    "cache_creation_tokens": 115611,
+    "cache_read_tokens": 5151778,
+    "output_tokens": 17182,
+    "api_call_count": 50
+  },
+  "started_at": "2026-12-14T17:33:10.006271-08:00",
+  "completed_at": "2026-12-14T17:37:07.894989-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_012aHXjFNUWwjQexSTdC8Her",
+  "agent_id": "a3262e23c1042f5bb",
+  "subagent_type": "general-purpose",
+  "task_description": "Check plain Pi 1.10 streaming end to end",
+  "token_usage": {
+    "input_tokens": 184,
+    "cache_creation_tokens": 191237,
+    "cache_read_tokens": 12565575,
+    "output_tokens": 44118,
+    "api_call_count": 92
+  },
+  "started_at": "2026-12-16T12:15:29.056717-10:00",
+  "completed_at": "2026-12-16T12:35:15.376131-10:00"
+}

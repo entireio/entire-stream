@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_014ojeGGzjAsoANVknMb4W7E",
+  "agent_id": "a10afef661bd7eda6",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix entire-stream window review findings",
+  "token_usage": {
+    "input_tokens": 236,
+    "cache_creation_tokens": 1250409,
+    "cache_read_tokens": 25517451,
+    "output_tokens": 116171,
+    "api_call_count": 117
+  },
+  "started_at": "2026-12-14T14:11:54.712741-08:00",
+  "completed_at": "2026-12-14T15:56:16.728619-08:00"
+}

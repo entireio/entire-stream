@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01UU8Z3nHWbJFpEXuPGynvm3",
+  "agent_id": "a890a86bc7571a135",
+  "subagent_type": "general-purpose",
+  "task_description": "Rerun entire-api compaction e2e test",
+  "token_usage": {
+    "input_tokens": 174,
+    "cache_creation_tokens": 201400,
+    "cache_read_tokens": 11755699,
+    "output_tokens": 54579,
+    "api_call_count": 87
+  },
+  "started_at": "2026-12-14T21:41:16.880826-08:00",
+  "completed_at": "2026-12-14T21:55:56.419676-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01B34cNTEN7TMja9dZeAcycn",
+  "agent_id": "a8740558752f7a307",
+  "subagent_type": "general-purpose",
+  "task_description": "Restore guard test, raise stream confidence",
+  "token_usage": {
+    "input_tokens": 172,
+    "cache_creation_tokens": 429546,
+    "cache_read_tokens": 14061994,
+    "output_tokens": 55039,
+    "api_call_count": 82
+  },
+  "started_at": "2026-12-14T16:04:50.012757-08:00",
+  "completed_at": "2026-12-14T16:15:09.670619-08:00"
+}

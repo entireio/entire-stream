@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QcrojKAf6YCw4sYGNFwebf",
+  "agent_id": "a48aa672fb1d46f52",
+  "subagent_type": "general-purpose",
+  "task_description": "Review A: adversarial correctness",
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 190566,
+    "cache_read_tokens": 4245601,
+    "output_tokens": 48569,
+    "api_call_count": 31
+  },
+  "started_at": "2026-12-15T00:30:15.479346-08:00",
+  "completed_at": "2026-12-15T00:38:44.551419-08:00"
+}

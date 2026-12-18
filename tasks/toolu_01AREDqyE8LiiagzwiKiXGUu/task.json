@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01AREDqyE8LiiagzwiKiXGUu",
+  "agent_id": "ad1eb6637beb978b1",
+  "subagent_type": "general-purpose",
+  "task_description": "Smoke test entire-api at 4434e555",
+  "token_usage": {
+    "input_tokens": 150,
+    "cache_creation_tokens": 154832,
+    "cache_read_tokens": 8865102,
+    "output_tokens": 37851,
+    "api_call_count": 75
+  },
+  "started_at": "2026-12-15T10:27:11.426783-08:00",
+  "completed_at": "2026-12-15T10:39:35.286739-08:00"
+}
