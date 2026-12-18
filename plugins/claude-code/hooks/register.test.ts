@@ -954,6 +954,7 @@ test("legacy Stop cannot abort an identical unstamped turn", async ($, on) => {
   await entire($, "console");
   c.pushStdout({ kind: "cmd.prompt", seq: 42, text: "run checks" });
   c.pushStdout({ kind: "cmd.stop_prompt", seq: 42 });
+  c.pushStdout({ kind: "cmd.withdraw", seq: 42, expires_at_ms: 5000 });
   await clock.settle();
   await $.turn.start({ text: "native", turnId: "local" });
   expect(c.aborted).toEqual([]);
@@ -1194,6 +1195,27 @@ test("off cancels a web prompt waiting on a busy turn", async ($, on) => {
   await entire($, "off");
   await clock.advance(31_000);
   expect(c.submitted).toEqual([]);
+});
+
+test("withdraw only cancels a queued prompt before its deadline", async ($, on) => {
+  const w = world(on, [], SID);
+  const c = consoleWorld(on, w, [{ kind: "ready", session_id: SID, host_id: "h" }]);
+  const clock = mock.clock(on);
+  await entire($, "console");
+  await $.turn.start({ text: "local", turnId: "local" });
+  c.pushStdout({ kind: "cmd.prompt", seq: 1, text: "withdraw me" });
+  c.pushStdout({ kind: "cmd.prompt", seq: 2, text: "keep me" });
+  await clock.advance(100);
+  c.pushStdout({ kind: "cmd.withdraw", seq: 2, expires_at_ms: 50 });
+  c.pushStdout({ kind: "cmd.withdraw", seq: 1, expires_at_ms: 5000 });
+  c.pushStdout({ kind: "cmd.withdraw", seq: 1, expires_at_ms: 5000 });
+  await clock.settle();
+  await $.turn.complete({ turnId: "local", answer: "", durationMs: 100, isAborted: false, reason: "answer" });
+  await clock.advance(200);
+  expect(c.submitted).toEqual(["keep me"]);
+  expect(c.aborted).toEqual([]);
+  expect(c.sent.filter((m) => m.seq === 1)).toEqual([{ kind: "prompt.cancelled", seq: 1, why: "stopped" }]);
+  await entire($, "off");
 });
 
 test("the bridge deadline expires a busy claim and accepts a fresh idle claim", async ($, on) => {

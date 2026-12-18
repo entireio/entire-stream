@@ -21,7 +21,6 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
-	"github.com/entireio/entire-stream/internal/stream/console"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
@@ -297,14 +296,12 @@ func TestAttachAllOtherAgents(t *testing.T) {
 }
 
 func TestConsoleSlashCommands(t *testing.T) {
-	var cfg console.StdioConfig
-	configureConsoleCommands(claude.Name, &cfg)
-	if got := cfg.AllowedSlashCommands; !slices.Equal(got, []string{"/compact", "/cost", "/model", "/usage"}) {
+	cfg, ok := consoleControls(claude.Name)
+	if got := cfg.AllowedSlashCommands; !ok || !cfg.RemoteDecisions || !slices.Equal(got, []string{"/compact", "/cost", "/model", "/usage"}) {
 		t.Fatalf("unexpected Claude console commands: %v", got)
 	}
-	var other console.StdioConfig
-	configureConsoleCommands(codex.Name, &other)
-	if got := other.AllowedSlashCommands; len(got) != 0 || other.FilterCommandResult != nil {
+	other, ok := consoleControls(codex.Name)
+	if got := other.AllowedSlashCommands; ok || len(got) != 0 || other.RemoteDecisions {
 		t.Fatalf("unexpected commands for another agent: %v", got)
 	}
 }
@@ -548,7 +545,7 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 	e := newListEnv(t)
 	const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	path := e.transcript(e.repo, id)
-	run := func(want string) {
+	run := func(want string, waitForAck bool) {
 		t.Helper()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -563,13 +560,22 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 			}
 			return false
 		})
+		if waitForAck {
+			// The fake ingest records a batch before its reply reaches the client.
+			// Cancelling then permits a legitimate retry on the next attach.
+			wantAck := int64(len(e.in.Events(id)))
+			streamtest.WaitFor(t, "legacy resume acknowledgement", func() bool {
+				saved, err := agentrun.ReadSaved(e.repo)
+				return err == nil && saved[id].LastAck >= wantAck
+			})
+		}
 		cancel()
 		if err := <-done; err != nil {
 			t.Fatalf("%v %s", err, errout.String())
 		}
 	}
 	streamtest.AppendTo(t, path, streamtest.ClaudeLine(e.repo, id, 1))
-	run("message 1")
+	run("message 1", false)
 	state := filepath.Join(e.repo, agentrun.StreamsDir, id+".json")
 	data, err := os.ReadFile(state)
 	if err != nil || !bytes.Contains(data, []byte("claude/3")) {
@@ -585,9 +591,9 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 	row := strings.Replace(streamtest.ClaudeLine(e.repo, id, 2), `"message":`,
 		`"origin":{"kind":"plugin","name":"entire-stream"},"pluginPrompt":{"name":"entire-stream","text":"unwrapped"},"message":`, 1)
 	streamtest.AppendTo(t, path, row)
-	run("message 2")
+	run("message 2", true)
 	streamtest.AppendTo(t, path, streamtest.ClaudeLine(e.repo, id, 3))
-	run("message 3")
+	run("message 3", false)
 	if ids := e.in.StreamIDs(id); len(ids) != 1 || ids[0] != first {
 		t.Fatalf("restarted %v", ids)
 	}
@@ -601,7 +607,7 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 
 func TestConsoleUnsupportedAgent(t *testing.T) {
 	t.Parallel()
-	for _, ref := range []string{"pi:abc", "opencode:abc"} {
+	for _, ref := range []string{"codex:abc", "opencode:abc"} {
 		err := Run(t.Context(), []string{attachCmd, consoleFlagTest, ref}, strings.NewReader(""), io.Discard, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "--console is not supported") {
 			t.Fatalf("%s: %v", ref, err)

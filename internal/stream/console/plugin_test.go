@@ -18,45 +18,8 @@ const testModelCmd = "/model"
 // Run the shipped plugin hooks against the real stdio bridge. Only the
 // engine and HTTP endpoints are fakes. No Claude installation is needed.
 func TestPluginRoundTrip(t *testing.T) { //nolint:paralleltest // changes process-wide redaction rules
-	configureTestRedaction(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	const flag = "--experimental-strip-types"
-	if err := exec.CommandContext(ctx, "node", flag, "-e", "").Run(); err != nil {
-		t.Skip("requires Node with TypeScript stripping")
-	}
-	api, srv := newFakeConsoleAPI(t)
-	client := livestream.NewClient(livestream.Config{Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken}, StateDir: t.TempDir()})
-	t.Cleanup(client.Close)
-	plugin := exec.CommandContext(ctx, "node", flag, "testdata/plugin.mjs")
-	plugin.Stderr = os.Stderr
-	in, err := plugin.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := plugin.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = plugin.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if t.Failed() {
-			cancel()
-		}
-		if err := plugin.Wait(); err != nil {
-			t.Errorf("plugin: %v", err)
-		}
-	}()
-	done := make(chan error, 1)
-	go func() {
-		done <- RunStdio(ctx, StdioConfig{Client: client, SessionID: "session-plugin", AgentName: testAgentName, Machine: testMachine, AllowedSlashCommands: claude.ConsoleCommands(), FilterCommandResult: claude.ConsoleResult}, in, out)
-		_ = out.Close()
-	}()
-	api.waitFor(t, "plugin enables control", func() bool { return api.lastControl != nil && api.lastControl.On })
+	api, end := runPlugin(t, testAgentName, Controls{RemoteDecisions: true, AllowedSlashCommands: claude.ConsoleCommands()}, "testdata/plugin.mjs")
 	seq := api.queuePrompt("show status")
-	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: seq})
 	var requestID string
 	api.waitFor(t, "plugin forwards permission", func() bool {
 		for id, summary := range api.permissions {
@@ -70,19 +33,14 @@ func TestPluginRoundTrip(t *testing.T) { //nolint:paralleltest // changes proces
 		}
 		return false
 	})
+	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: seq})
 	api.queueCommand(t, livestream.CommandDecision, map[string]string{"request_id": requestID, "decision": decisionAllow})
 	api.waitFor(t, "plugin reports permission and turn completion", func() bool {
 		return api.resolved[requestID] == decisionAllow && len(api.events) >= 6
 	})
 	modelSeq := api.queuePrompt(testModelCmd)
 	api.waitFor(t, "confirmed model reaches API", func() bool { return len(api.events) >= 8 })
-	api.queueCommand(t, livestream.CommandEnd, struct{}{})
-	if err = <-done; err != nil {
-		t.Fatal(err)
-	}
-	if ctx.Err() != nil {
-		t.Fatal(ctx.Err())
-	}
+	end()
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	want := []string{testTurnStart, testTurnEnd, livestream.EventPromptSent, testTurnStart, livestream.EventPromptRead, testTurnEnd, livestream.EventPromptSent, livestream.EventPromptRead}
@@ -112,24 +70,87 @@ func TestPluginRoundTrip(t *testing.T) { //nolint:paralleltest // changes proces
 	}
 }
 
-func TestCommandResultDropsUntrustedText(t *testing.T) {
+func runPlugin(t *testing.T, agent string, controls Controls, args ...string) (*fakeConsoleAPI, func()) {
+	t.Helper()
+	configureTestRedaction(t)
+	// The test context is cancelled before cleanup. Let the child exit on End
+	// before the cleanup below cancels the bounded process context.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 20*time.Second)
+	t.Cleanup(cancel)
+	const flag = "--experimental-strip-types"
+	if err := exec.CommandContext(ctx, "node", flag, "-e", "").Run(); err != nil {
+		t.Skip("requires Node with TypeScript stripping")
+	}
+	api, srv := newFakeConsoleAPI(t)
+	client := livestream.NewClient(livestream.Config{Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken}, StateDir: t.TempDir()})
+	t.Cleanup(client.Close)
+	plugin := exec.CommandContext(ctx, "node", append([]string{flag}, args...)...)
+	plugin.Stderr = os.Stderr
+	in, err := plugin.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := plugin.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = plugin.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			cancel()
+		}
+		if err := plugin.Wait(); err != nil {
+			t.Errorf("plugin: %v", err)
+		}
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- RunStdio(ctx, StdioConfig{Client: client, SessionID: "session-plugin", AgentName: agent, Machine: testMachine, Controls: controls}, in, out)
+		_ = out.Close()
+	}()
+	api.waitFor(t, "plugin enables control", func() bool { return api.lastControl != nil && api.lastControl.On })
+	return api, func() {
+		t.Helper()
+		api.queueCommand(t, livestream.CommandEnd, struct{}{})
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if ctx.Err() != nil {
+			t.Fatal(ctx.Err())
+		}
+	}
+}
+
+func TestCommandResultMatchesSubmission(t *testing.T) {
 	t.Parallel()
-	b := stdioBridge{}
-	msg := stdioInMsg{CommandResult: json.RawMessage(`{"kind":"usage","model":"private output","tokens":1,"raw":"secret"}`)}
-	if b.commandResult(msg) != nil {
-		t.Fatal("accepted result without agent policy")
-	}
-	b.cfg.FilterCommandResult = claude.ConsoleResult
-	if got := string(b.commandResult(msg)); got != `{"kind":"usage","tokens":1}` {
-		t.Fatalf("unexpected result %s", got)
-	}
-	msg.TurnID = "turn"
-	if b.commandResult(msg) != nil {
-		t.Fatal("accepted result on model turn")
-	}
-	for _, raw := range []string{`{"kind":"model","model":"private output"}`, `{"kind":"private output"}`, `{"kind":"usage","tokens":"bad"}`} {
-		if claude.ConsoleResult(json.RawMessage(raw)) != nil {
-			t.Fatal("accepted invalid result")
+	const usageCmd = "/usage"
+	for _, tc := range []struct{ cmd, raw, want string }{
+		{testModelCmd, `{"kind":"model","model":"example-2.1:1","usd":4,"text":"private"}`, `{"model":"example-2.1:1","kind":"model"}`},
+		{testModelCmd, `{"kind":"unavailable","model":"private"}`, `{"kind":"unavailable"}`},
+		{testModelCmd, `{"kind":"model","model":"private output"}`, ""},
+		{testModelCmd, `{"kind":"cost","usd":3}`, ""},
+		{testModelCmd, `{"kind":"model_denied","model":"private"}`, ""},
+		{"/model older-client", `{"kind":"model_denied","model":"private"}`, `{"kind":"model_denied"}`},
+		{"", `{"kind":"model","model":"example"}`, ""},
+		{testCostCmd, `{"kind":"estimated_cost","usd":0,"tokens":7}`, `{"kind":"estimated_cost","usd":0}`},
+		{testSlashCmd, `{"kind":"compacted","before":8,"after":5,"model":"private"}`, `{"kind":"compacted","before":8,"after":5}`},
+		{usageCmd, `{"kind":"usage","tokens":1,"raw":"secret"}`, `{"kind":"usage","tokens":1}`},
+		{usageCmd, `{"kind":"usage","tokens":"bad"}`, ""},
+		{usageCmd, `{"kind":"private output"}`, ""},
+	} {
+		msg := stdioInMsg{CommandResult: json.RawMessage(tc.raw)}
+		cmd, ok := pageCommand(tc.cmd, claude.ConsoleCommands())
+		if !ok {
+			t.Fatalf("unexpected command refusal %q", tc.cmd)
+		}
+		if got := string(cleanResult(cmd, msg)); got != tc.want {
+			t.Errorf("%s result = %q, want %q", tc.cmd, got, tc.want)
+		}
+		msg.TurnID = "turn"
+		if cleanResult(cmd, msg) != nil {
+			t.Fatal("accepted result on model turn")
 		}
 	}
 }

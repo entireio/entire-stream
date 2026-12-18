@@ -25,3 +25,18 @@ Run `go test -race ./internal/stream/console ./internal/archtest`. Tests cover H
 ## Page capabilities
 
 The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Only Claude supports this complete protocol. Other agents use ordinary watch-only attach until their own adapters can safely deliver and cancel commands.
+
+## Sharing controls between adapters
+
+Attach selects one control policy before launching a host. The bridge uses its
+command list for registration, state reports and dispatch. It retains only
+the normalized command name and whether arguments were present. Only a matching
+turnless receipt can carry structured measurements. An invalid or unrelated
+result is discarded without dropping the acknowledgement.
+
+Remote decisions require explicit opt-in in both directions. For a pending
+prompt the bridge sends `cmd.withdraw` by sequence. A plugin holding that
+prompt outside its engine must respect the Stop deadline and report `prompt.cancelled` with reason `stopped` if withdrawn.
+If submission wins, the bridge uses the accepted turn ID for Stop and
+checks the original deadline. Adapters own native submission, correlation
+and consent. An agent without a control policy stays watch-only.

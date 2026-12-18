@@ -85,11 +85,12 @@ func attachFromEnv() (agent, id string, err error) {
 	}
 }
 
-func configureConsoleCommands(agentName string, cfg *console.StdioConfig) {
+// Only agents with a targeted Stop and an explicit control policy can host.
+func consoleControls(agentName string) (console.Controls, bool) {
 	if agentName == claude.Name {
-		cfg.AllowedSlashCommands = claude.ConsoleCommands()
-		cfg.FilterCommandResult = claude.ConsoleResult
+		return console.Controls{RemoteDecisions: true, AllowedSlashCommands: claude.ConsoleCommands()}, true
 	}
+	return console.Controls{}, false
 }
 
 // runAttach is `entire stream attach`: follows an existing session in this
@@ -130,9 +131,8 @@ func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.
 	default:
 		return fmt.Errorf("attach takes at most one <agent>:<session-id> reference, got %d", len(pos))
 	}
-	// Only the Claude plugin implements the complete control protocol. Other
-	// agents remain watch-only until their adapters support targeted controls.
-	if consoleMode && agentName != claude.Name {
+	controls, supported := consoleControls(agentName)
+	if consoleMode && !supported {
 		return fmt.Errorf("attach: --console is not supported for %s", agentName)
 	}
 	if detach && !agentrun.IsDetached() {
@@ -146,6 +146,7 @@ func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.
 	if consoleMode {
 		o.OnAttachStart = func(ctx context.Context, s *agentrun.Streaming, sessionID, displayAgent, _ string, report func(string), finish func()) error {
 			cfg := console.StdioConfig{
+				Controls:     controls,
 				Finish:       finish,
 				Client:       s.Client,
 				SessionID:    sessionID,
@@ -154,7 +155,6 @@ func runAttach(ctx context.Context, args []string, in io.Reader, out, errout io.
 				ViewerURL:    s.Link(sessionID),
 				Report:       report,
 			}
-			configureConsoleCommands(agentName, &cfg)
 			return console.RunStdio(ctx, cfg, in, out)
 		}
 	}

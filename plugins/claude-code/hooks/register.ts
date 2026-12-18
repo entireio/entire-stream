@@ -91,7 +91,7 @@ type ConsoleEntry = {
   ready: Promise<Outcome>;
   watchOnly?: boolean;
   shutdown: AbortController;
-  awaitingIdle: number;
+  submissions: Map<number, "waiting" | "committed" | "withdrawn">;
   currentTurnId: string;
   hostId?: string;
   appended?: { prompt: PendingPrompt; text: string };
@@ -376,18 +376,22 @@ function compactFailure(reason: string, fallback: string): string {
 // Keep a busy session's prompt here so closing the bridge can still cancel it.
 async function submitWhenIdle($: EngineInterface, entry: ConsoleEntry, seq: number, text: string, expiresAt?: number): Promise<void> {
   const signal = entry.shutdown.signal;
-  if (entry.awaitingIdle >= MAX_PENDING_PROMPTS) {
+  if (entry.submissions.has(seq)) return;
+  if (entry.submissions.size >= MAX_PENDING_PROMPTS) {
     await sendBridge($, entry, { kind: "prompt.cancelled", seq, why: "refused" });
     return;
   }
-  entry.awaitingIdle++;
+  entry.submissions.set(seq, "waiting");
+  const waiting = () => entry.submissions.get(seq) === "waiting";
   try {
     if (entry.currentTurnId || expiresAt !== undefined) {
       const deadline = expiresAt ?? (await $.clock.now()) + 30_000;
-      while (!signal.aborted) {
+      while (!signal.aborted && waiting()) {
         const idle = !entry.currentTurnId && (expiresAt === undefined || ((await $.session.info()).state?.status ?? "idle") === "idle");
         const remaining = deadline - (await $.clock.now());
+        if (!waiting() || signal.aborted) return;
         if (!Number.isFinite(remaining) || remaining <= 0) {
+          entry.submissions.set(seq, "committed");
           await sendBridge($, entry, { kind: "prompt.cancelled", seq, why: "refused" });
           return;
         }
@@ -395,11 +399,18 @@ async function submitWhenIdle($: EngineInterface, entry: ConsoleEntry, seq: numb
         await $.clock.sleep(Math.min(remaining, 100), { signal });
       }
     }
-    if (!signal.aborted && !entry.stopped && !entry.watchOnly) await submitPrompt($, entry, seq, text);
+    // Hand-off and withdrawal compete for the same slot. After hand-off
+    // the bridge must wait for a correlated turn ID to interrupt Claude.
+    if (!waiting() || signal.aborted || entry.stopped || entry.watchOnly) return;
+    entry.submissions.set(seq, "committed");
+    await submitPrompt($, entry, seq, text);
   } catch {
-    if (!signal.aborted) await sendBridge($, entry, { kind: "prompt.cancelled", seq, why: "write_failed" });
+    if (!signal.aborted && entry.submissions.get(seq) !== "withdrawn") {
+      entry.submissions.set(seq, "committed");
+      await sendBridge($, entry, { kind: "prompt.cancelled", seq, why: "write_failed" });
+    }
   } finally {
-    entry.awaitingIdle--;
+    entry.submissions.delete(seq);
   }
 }
 
@@ -510,6 +521,13 @@ async function handleBridgeMsg(
     void submitWhenIdle($, entry, msg.seq, msg.text, msg.expires_at_ms);
     return false;
   }
+  if (msg.kind === "cmd.withdraw" && typeof msg.seq === "number" && typeof msg.expires_at_ms === "number") {
+    if (Number.isSafeInteger(msg.expires_at_ms) && msg.expires_at_ms > (await $.clock.now()) && entry.submissions.get(msg.seq) === "waiting") {
+      entry.submissions.set(msg.seq, "withdrawn");
+      await sendBridge($, entry, { kind: "prompt.cancelled", seq: msg.seq, why: "stopped" });
+    }
+    return false;
+  }
   if (msg.kind === "cmd.stop") {
     if (!msg.turn_id || msg.turn_id !== entry.currentTurnId) return false;
     const tid = entry.currentTurnId;
@@ -616,7 +634,7 @@ async function startConsole($: EngineInterface, ctx: Ctx, id: string): Promise<C
         settle = resolve;
       }),
       shutdown: new AbortController(),
-      awaitingIdle: 0,
+      submissions: new Map(),
       currentTurnId: "",
       pendingPrompts: [],
       pendingPerms: new Map(),
