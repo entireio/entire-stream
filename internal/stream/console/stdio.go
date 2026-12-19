@@ -59,6 +59,7 @@ type StdioConfig struct {
 
 // Keep the command shape, never the prompt text or arguments.
 type submission struct {
+	turnID  string // reserved by the bridge for plugins that bind turns before submission
 	command string
 	hasArgs bool
 }
@@ -78,6 +79,7 @@ func pageCommand(text string, allowed []string) (submission, bool) {
 }
 
 type stdioInMsg struct {
+	BindPromptTurns  bool            `json:"bind_prompt_turns,omitempty"`
 	CommandResult    json.RawMessage `json:"command_result,omitempty"`
 	SummaryTruncated bool            `json:"summary_truncated,omitempty"`
 	Kind             string          `json:"kind"`
@@ -119,17 +121,18 @@ type stdioBridge struct {
 	queue     *callQueue
 	cancel    context.CancelFunc
 
-	finishOnce     sync.Once
-	stateMu        sync.Mutex
-	phase          string
-	turnID         *string
-	permMode       string
-	eventSeq       int64
-	sentPrompt     map[int64]bool
-	pendingPrompts map[int64]submission
-	webPrompt      int64 // nonzero only after a pending web prompt was read by this turn
-	waitingStops   map[int64]pendingStop
-	openPerms      map[string]bool
+	finishOnce      sync.Once
+	stateMu         sync.Mutex
+	phase           string
+	turnID          *string
+	permMode        string
+	eventSeq        int64
+	sentPrompt      map[int64]bool
+	pendingPrompts  map[int64]submission
+	bindPromptTurns bool
+	webPrompt       int64 // nonzero only after a pending web prompt was read by this turn
+	waitingStops    map[int64]pendingStop
+	openPerms       map[string]bool
 }
 
 var hostCode = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
@@ -562,36 +565,52 @@ func (b *stdioBridge) handleClaimed(claimed []livestream.HostPrompt) {
 		if already {
 			continue
 		}
-		if p.AgeMS < 0 || p.AgeMS >= maxCommandAgeMS {
-			b.cancelPrompt(p.Seq, livestream.PromptRefused)
-			continue
+		frame, why := b.reservePrompt(p)
+		if why != "" {
+			b.cancelPrompt(p.Seq, why)
+		} else if frame.Kind != "" {
+			b.writeOut(frame)
 		}
-		b.stateMu.Lock()
-		permMode := b.permMode
-		b.stateMu.Unlock()
-		if permMode == permModeBypass {
-			b.cancelPrompt(p.Seq, livestream.PromptBypass)
-			continue
-		}
-		if !controlForMode(permMode).On {
-			b.cancelPrompt(p.Seq, livestream.PromptWebOff)
-			continue
-		}
-		cmd, allowed := pageCommand(p.Text, b.cfg.AllowedSlashCommands)
-		if !allowed {
-			b.cancelPrompt(p.Seq, livestream.PromptRefused)
-			continue
-		}
-		b.stateMu.Lock()
-		b.pendingPrompts[p.Seq] = cmd
-		b.stateMu.Unlock()
-		b.writeOut(stdioOutMsg{
-			Kind:        "cmd.prompt",
-			ExpiresAtMS: time.Now().UnixMilli() + maxCommandAgeMS - p.AgeMS,
-			Seq:         p.Seq,
-			Text:        p.Text,
-		})
 	}
+}
+
+// Check permission and reserve the claim under the same lock. A repeated
+// pending claim needs neither a new frame nor a cancellation. Keep pipe and
+// event queue operations outside the critical section.
+func (b *stdioBridge) reservePrompt(p livestream.HostPrompt) (stdioOutMsg, string) {
+	b.stateMu.Lock()
+	defer b.stateMu.Unlock()
+	if _, pending := b.pendingPrompts[p.Seq]; pending && b.bindPromptTurns {
+		return stdioOutMsg{}, ""
+	}
+	if p.AgeMS < 0 || p.AgeMS >= maxCommandAgeMS {
+		return stdioOutMsg{}, livestream.PromptRefused
+	}
+	if b.permMode == permModeBypass {
+		return stdioOutMsg{}, livestream.PromptBypass
+	}
+	if !controlForMode(b.permMode).On {
+		return stdioOutMsg{}, livestream.PromptWebOff
+	}
+	cmd, allowed := pageCommand(p.Text, b.cfg.AllowedSlashCommands)
+	if !allowed {
+		return stdioOutMsg{}, livestream.PromptRefused
+	}
+	if b.bindPromptTurns && cmd.command == "" {
+		id, err := livestream.NewID()
+		if err != nil {
+			return stdioOutMsg{}, livestream.PromptRefused
+		}
+		cmd.turnID = id
+	}
+	b.pendingPrompts[p.Seq] = cmd
+	return stdioOutMsg{
+		Kind:        "cmd.prompt",
+		TurnID:      cmd.turnID,
+		ExpiresAtMS: time.Now().UnixMilli() + maxCommandAgeMS - p.AgeMS,
+		Seq:         p.Seq,
+		Text:        p.Text,
+	}, ""
 }
 
 func (b *stdioBridge) cancelPrompt(seq int64, why string) {
@@ -842,6 +861,8 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 	switch msg.Kind {
 	case "permission.mode":
 		b.stateMu.Lock()
+		// Opt in on the private pipe. Old plugins still supply their own turn IDs.
+		b.bindPromptTurns = b.bindPromptTurns || msg.BindPromptTurns
 		changed := b.permMode != msg.PermissionMode
 		b.permMode = msg.PermissionMode
 		b.stateMu.Unlock()
@@ -954,7 +975,9 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 	case "prompt.read":
 		b.stateMu.Lock()
 		cmd, pending := b.pendingPrompts[msg.Seq]
-		if !pending {
+		// A delayed receipt must never transfer web control to the current
+		// local turn. Leave the claim intact for the matching receipt.
+		if !pending || (cmd.turnID != "" && (msg.TurnID != cmd.turnID || b.turnID == nil || *b.turnID != cmd.turnID)) {
 			b.stateMu.Unlock()
 			return
 		}
