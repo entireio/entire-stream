@@ -560,52 +560,57 @@ func (b *stdioBridge) handleClaimed(claimed []livestream.HostPrompt) {
 	previous := b.sentPrompt
 	b.sentPrompt = make(map[int64]bool, len(claimed))
 	for _, p := range claimed {
-		b.stateMu.Lock()
-		_, pending := b.pendingPrompts[p.Seq]
-		bind := b.bindPromptTurns
-		permMode := b.permMode
-		b.stateMu.Unlock()
-		already := previous[p.Seq] || b.sentPrompt[p.Seq] || (bind && pending)
+		already := previous[p.Seq] || b.sentPrompt[p.Seq]
 		b.sentPrompt[p.Seq] = true
 		if already {
 			continue
 		}
-		if p.AgeMS < 0 || p.AgeMS >= maxCommandAgeMS {
-			b.cancelPrompt(p.Seq, livestream.PromptRefused)
-			continue
+		frame, why := b.reservePrompt(p)
+		if why != "" {
+			b.cancelPrompt(p.Seq, why)
+		} else if frame.Kind != "" {
+			b.writeOut(frame)
 		}
-		if permMode == permModeBypass {
-			b.cancelPrompt(p.Seq, livestream.PromptBypass)
-			continue
-		}
-		if !controlForMode(permMode).On {
-			b.cancelPrompt(p.Seq, livestream.PromptWebOff)
-			continue
-		}
-		cmd, allowed := pageCommand(p.Text, b.cfg.AllowedSlashCommands)
-		if !allowed {
-			b.cancelPrompt(p.Seq, livestream.PromptRefused)
-			continue
-		}
-		if bind && cmd.command == "" {
-			id, err := livestream.NewID()
-			if err != nil {
-				b.cancelPrompt(p.Seq, livestream.PromptRefused)
-				continue
-			}
-			cmd.turnID = id
-		}
-		b.stateMu.Lock()
-		b.pendingPrompts[p.Seq] = cmd
-		b.stateMu.Unlock()
-		b.writeOut(stdioOutMsg{
-			Kind:        "cmd.prompt",
-			TurnID:      cmd.turnID,
-			ExpiresAtMS: time.Now().UnixMilli() + maxCommandAgeMS - p.AgeMS,
-			Seq:         p.Seq,
-			Text:        p.Text,
-		})
 	}
+}
+
+// Check permission and reserve the claim under the same lock. A repeated
+// pending claim needs neither a new frame nor a cancellation. Keep pipe and
+// event queue operations outside the critical section.
+func (b *stdioBridge) reservePrompt(p livestream.HostPrompt) (stdioOutMsg, string) {
+	b.stateMu.Lock()
+	defer b.stateMu.Unlock()
+	if _, pending := b.pendingPrompts[p.Seq]; pending && b.bindPromptTurns {
+		return stdioOutMsg{}, ""
+	}
+	if p.AgeMS < 0 || p.AgeMS >= maxCommandAgeMS {
+		return stdioOutMsg{}, livestream.PromptRefused
+	}
+	if b.permMode == permModeBypass {
+		return stdioOutMsg{}, livestream.PromptBypass
+	}
+	if !controlForMode(b.permMode).On {
+		return stdioOutMsg{}, livestream.PromptWebOff
+	}
+	cmd, allowed := pageCommand(p.Text, b.cfg.AllowedSlashCommands)
+	if !allowed {
+		return stdioOutMsg{}, livestream.PromptRefused
+	}
+	if b.bindPromptTurns && cmd.command == "" {
+		id, err := livestream.NewID()
+		if err != nil {
+			return stdioOutMsg{}, livestream.PromptRefused
+		}
+		cmd.turnID = id
+	}
+	b.pendingPrompts[p.Seq] = cmd
+	return stdioOutMsg{
+		Kind:        "cmd.prompt",
+		TurnID:      cmd.turnID,
+		ExpiresAtMS: time.Now().UnixMilli() + maxCommandAgeMS - p.AgeMS,
+		Seq:         p.Seq,
+		Text:        p.Text,
+	}, ""
 }
 
 func (b *stdioBridge) cancelPrompt(seq int64, why string) {

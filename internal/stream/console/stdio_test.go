@@ -1156,3 +1156,20 @@ func TestBoundReceiptCannotClaimLocalTurn(t *testing.T) {
 		t.Fatal("matching receipt did not establish web ownership")
 	}
 }
+
+func TestReservationUsesCurrentPermission(t *testing.T) {
+	t.Parallel()
+	b := stdioBridge{pendingPrompts: map[int64]submission{}, bindPromptTurns: true}
+	claim := livestream.HostPrompt{Seq: 1, Text: "hello"}
+	for mode, want := range map[string]string{permModeBypass: livestream.PromptBypass, "": livestream.PromptWebOff} {
+		b.permMode = mode
+		if frame, why := b.reservePrompt(claim); why != want || frame.Kind != "" || len(b.pendingPrompts) != 0 {
+			t.Fatalf("mode %q produced %q, %q", mode, frame.Kind, why)
+		}
+	}
+	b.permMode = testDefaultMode
+	frame, why := b.reservePrompt(claim)
+	if why != "" || frame.TurnID == "" || b.pendingPrompts[claim.Seq].turnID != frame.TurnID {
+		t.Fatal("enabled prompt missing its reservation")
+	}
+}
