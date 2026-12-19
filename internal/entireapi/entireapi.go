@@ -27,6 +27,11 @@ import (
 // the selected context.
 var ErrNotLoggedIn = errors.New("not logged in to Entire")
 
+// ErrUnknownContext means `entire auth token` reported that the selected login
+// context (--context, or ENTIRE_CONTEXT) is not saved: a typo, or a login
+// made on another machine. Retrying does not change it.
+var ErrUnknownContext = errors.New("unknown Entire login context")
+
 // ErrRepoNotOnboarded means `entire repo view --json` could not resolve the
 // checkout to an entire-api repo: the repo is not onboarded, it has no origin
 // remote, or its origin remote is not a GitHub or Entire repository.
@@ -240,6 +245,11 @@ func (r *Resolver) fetchToken(ctx context.Context) (string, error) {
 		var cerr *CommandError
 		if errors.As(err, &cerr) && strings.Contains(strings.ToLower(cerr.Stderr), "not logged in") {
 			return "", fmt.Errorf("%w (%w); run '%s', then start again", ErrNotLoggedIn, err, r.command("login"))
+		}
+		if errors.As(err, &cerr) && strings.Contains(cerr.Stderr, "which is not saved") {
+			// The CLI's own words name the saved contexts and how to list
+			// them.
+			return "", fmt.Errorf("%w: %s", ErrUnknownContext, strings.TrimSpace(cerr.Stderr))
 		}
 		return "", fmt.Errorf("get Entire token: %w", err)
 	}

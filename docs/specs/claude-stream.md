@@ -757,6 +757,9 @@ Details:
   only source of the URL the token is sent to.
 - Errors: `ErrNotLoggedIn` when `auth token` fails with "Not logged in" on
   stderr (it names the login command, with `--context` when one was given);
+  `ErrUnknownContext` when it fails because the selected login context
+  (`--context` or `ENTIRE_CONTEXT`) "is not saved" (the CLI's own words,
+  which name the saved contexts and `entire auth contexts`, are kept);
   `ErrRepoNotOnboarded` when `repo view --json` omits `repoId`/`apiUrl` or
   fails with "no repo matching" or `remote "origin" not found` (a checkout
   without an origin remote), which no retry fixes (it says only a GitHub origin resolves and how
@@ -1038,9 +1041,9 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
    have the run's command and since when). The refusal itself, with the lock file, goes to the session's log
    with the run's lines so far. One per session at a time; other sessions of
    the checkout stream side by side.
-5. Gets the token and the target once: not logged in or a repo that isn't
-   onboarded fails before Claude starts; other failures are reported and
-   retried by the client.
+5. Gets the token and the target once: not logged in, a login context that
+   isn't saved, or a repo that isn't onboarded fails before Claude starts;
+   other failures are reported and retried by the client.
 6. Starts `claude.Follow` and runs `claude` with the arguments, the
    inherited stdin/stdout/stderr and environment.
 
