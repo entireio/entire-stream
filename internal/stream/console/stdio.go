@@ -59,6 +59,7 @@ type StdioConfig struct {
 
 // Keep the command shape, never the prompt text or arguments.
 type submission struct {
+	turnID  string // reserved by the bridge for plugins that bind turns before submission
 	command string
 	hasArgs bool
 }
@@ -78,6 +79,7 @@ func pageCommand(text string, allowed []string) (submission, bool) {
 }
 
 type stdioInMsg struct {
+	BindPromptTurns  bool            `json:"bind_prompt_turns,omitempty"`
 	CommandResult    json.RawMessage `json:"command_result,omitempty"`
 	SummaryTruncated bool            `json:"summary_truncated,omitempty"`
 	Kind             string          `json:"kind"`
@@ -119,17 +121,18 @@ type stdioBridge struct {
 	queue     *callQueue
 	cancel    context.CancelFunc
 
-	finishOnce     sync.Once
-	stateMu        sync.Mutex
-	phase          string
-	turnID         *string
-	permMode       string
-	eventSeq       int64
-	sentPrompt     map[int64]bool
-	pendingPrompts map[int64]submission
-	webPrompt      int64 // nonzero only after a pending web prompt was read by this turn
-	waitingStops   map[int64]pendingStop
-	openPerms      map[string]bool
+	finishOnce      sync.Once
+	stateMu         sync.Mutex
+	phase           string
+	turnID          *string
+	permMode        string
+	eventSeq        int64
+	sentPrompt      map[int64]bool
+	pendingPrompts  map[int64]submission
+	bindPromptTurns bool
+	webPrompt       int64 // nonzero only after a pending web prompt was read by this turn
+	waitingStops    map[int64]pendingStop
+	openPerms       map[string]bool
 }
 
 var hostCode = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
@@ -557,7 +560,12 @@ func (b *stdioBridge) handleClaimed(claimed []livestream.HostPrompt) {
 	previous := b.sentPrompt
 	b.sentPrompt = make(map[int64]bool, len(claimed))
 	for _, p := range claimed {
-		already := previous[p.Seq] || b.sentPrompt[p.Seq]
+		b.stateMu.Lock()
+		_, pending := b.pendingPrompts[p.Seq]
+		bind := b.bindPromptTurns
+		permMode := b.permMode
+		b.stateMu.Unlock()
+		already := previous[p.Seq] || b.sentPrompt[p.Seq] || (bind && pending)
 		b.sentPrompt[p.Seq] = true
 		if already {
 			continue
@@ -566,9 +574,6 @@ func (b *stdioBridge) handleClaimed(claimed []livestream.HostPrompt) {
 			b.cancelPrompt(p.Seq, livestream.PromptRefused)
 			continue
 		}
-		b.stateMu.Lock()
-		permMode := b.permMode
-		b.stateMu.Unlock()
 		if permMode == permModeBypass {
 			b.cancelPrompt(p.Seq, livestream.PromptBypass)
 			continue
@@ -582,11 +587,20 @@ func (b *stdioBridge) handleClaimed(claimed []livestream.HostPrompt) {
 			b.cancelPrompt(p.Seq, livestream.PromptRefused)
 			continue
 		}
+		if bind && cmd.command == "" {
+			id, err := livestream.NewID()
+			if err != nil {
+				b.cancelPrompt(p.Seq, livestream.PromptRefused)
+				continue
+			}
+			cmd.turnID = id
+		}
 		b.stateMu.Lock()
 		b.pendingPrompts[p.Seq] = cmd
 		b.stateMu.Unlock()
 		b.writeOut(stdioOutMsg{
 			Kind:        "cmd.prompt",
+			TurnID:      cmd.turnID,
 			ExpiresAtMS: time.Now().UnixMilli() + maxCommandAgeMS - p.AgeMS,
 			Seq:         p.Seq,
 			Text:        p.Text,
@@ -842,6 +856,8 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 	switch msg.Kind {
 	case "permission.mode":
 		b.stateMu.Lock()
+		// Opt in on the private pipe. Old plugins still supply their own turn IDs.
+		b.bindPromptTurns = b.bindPromptTurns || msg.BindPromptTurns
 		changed := b.permMode != msg.PermissionMode
 		b.permMode = msg.PermissionMode
 		b.stateMu.Unlock()
@@ -954,7 +970,9 @@ func (b *stdioBridge) handleInMsg(msg stdioInMsg) {
 	case "prompt.read":
 		b.stateMu.Lock()
 		cmd, pending := b.pendingPrompts[msg.Seq]
-		if !pending {
+		// A delayed receipt must never transfer web control to the current
+		// local turn. Leave the claim intact for the matching receipt.
+		if !pending || (cmd.turnID != "" && (msg.TurnID != cmd.turnID || b.turnID == nil || *b.turnID != cmd.turnID)) {
 			b.stateMu.Unlock()
 			return
 		}

@@ -2,14 +2,15 @@
 type Delivery = {
 	state: StreamState;
 	seq: number;
+	turnID: string;
+	extensionInput?: boolean;
 	timer?: ReturnType<typeof setTimeout>;
 	held?: { turn: PiTurn; submit: () => void };
 };
 type PiTurn = {
 	state: StreamState;
 	id: string;
-	delivery?: Delivery;
-	confirmed: boolean;
+	owner: { kind: "local" } | { kind: "unconfirmed" | "web"; delivery: Delivery };
 	interrupted: boolean;
 };
 
@@ -43,11 +44,20 @@ function piConsole(
 		pending = undefined;
 	}
 
+	// SDK input source alone includes other extensions. Require our invocation too.
+	pi.on("input", (event) => {
+		const d = origin.getStore();
+		if (d && d === pending) d.extensionInput = event.source === "extension";
+	});
+
 	pi.on("agent_start", (_event, ctx) => {
 		const delivery = origin.getStore();
 		const state = delivery?.state ?? current();
 		if (!state?.console) return;
-		turn = { state, id: randomUUID(), delivery, confirmed: false, interrupted: false };
+		turn = {
+			state, id: delivery?.turnID ?? randomUUID(), interrupted: false,
+			owner: delivery ? { kind: "unconfirmed", delivery } : { kind: "local" },
+		};
 		if (!state.live || !attached(state, ctx) || (delivery && delivery !== pending)) return;
 		write(state, { kind: "turn.start", turn_id: turn.id });
 	});
@@ -55,10 +65,10 @@ function piConsole(
 	pi.on("message_start", (event, ctx) => {
 		const d = origin.getStore();
 		if (!d || d !== pending || event.message.role !== "user" || !attached(d.state, ctx)) return;
-		if (!turn || turn.delivery !== d) return;
+		if (!d.extensionInput || turn?.owner.kind !== "unconfirmed" || turn.owner.delivery !== d) return;
 		// Pi input handlers can transform or swallow text. Correlate by invocation,
 		// never by comparing a local user's text to the prompt.
-		turn.confirmed = true;
+		turn.owner = { kind: "web", delivery: d };
 		write(d.state, { kind: "prompt.read", seq: d.seq, turn_id: turn.id });
 		finish(d);
 	});
@@ -89,7 +99,9 @@ function piConsole(
 	async function checkTool(name: string, input: unknown, ctx: ExtensionContext) {
 		const deny = { block: true, reason: "Web turn requires local approval." };
 		const requestTurn = turn;
-		const delivery = requestTurn?.delivery;
+		const owner = requestTurn?.owner;
+		if (owner?.kind === "unconfirmed") return deny;
+		const delivery = owner?.kind === "web" ? owner.delivery : undefined;
 		const source = origin.getStore();
 		if (source && source !== delivery) return deny;
 		if (!delivery && pending && !pending.held) return deny;
@@ -106,7 +118,8 @@ function piConsole(
 			const details = JSON.stringify(input);
 			if (!details || details.length > 4096 || /[\p{Cf}\p{Cc}]/u.test(details)) return deny;
 			const yes = "Allow once";
-			const answer = await ctx.ui.select("Web turn requests " + clean(name) + ": " + details, ["Deny", yes]);
+			const label = delivery ? "Web turn requests " : "Unverified source requests ";
+			const answer = await ctx.ui.select(label + clean(name) + ": " + details, ["Deny", yes]);
 			if (answer === yes && valid()) return;
 		} catch {
 			// A closed UI is not approval.
@@ -137,11 +150,11 @@ function piConsole(
 				if (pending.held) finish(pending);
 				else unconfirmed(pending);
 			}
-			if (turn?.state === state && !turn.delivery) turn = undefined;
+			if (turn?.state === state && turn.owner.kind === "local") turn = undefined;
 		});
 
 		function interruptTurn(target: unknown) {
-			if (turn?.state !== state || !turn.confirmed || target !== turn.id || turn.interrupted || ctx.isIdle()) return;
+			if (turn?.state !== state || turn.owner.kind !== "web" || target !== turn.id || turn.interrupted || ctx.isIdle()) return;
 			turn.interrupted = true;
 			ctx.abort();
 		}
@@ -168,7 +181,7 @@ function piConsole(
 				state.live = true;
 				if (typeof frame.url === "string" && /^https?:\/\/[^\s\p{Cc}\p{Cf}]+$/u.test(frame.url)) state.link = frame.url;
 				ctx.ui.setStatus(STATUS_KEY, "● console");
-				write(state, { kind: "permission.mode", permission_mode: "default" });
+				write(state, { kind: "permission.mode", permission_mode: "default", bind_prompt_turns: true });
 				// A turn can start locally after consent but before registration.
 				if (turn?.state === state) write(state, { kind: "turn.start", turn_id: turn.id });
 				ready();
@@ -206,7 +219,7 @@ function piConsole(
 			if (seq <= prior) return write(state, { kind: "prompt.forgotten", seq });
 			if (seq <= (seen.get(sessionId) ?? 0)) return;
 			seen.set(sessionId, seq);
-			const d: Delivery = { state, seq };
+			const d: Delivery = { state, seq, turnID: frame.turn_id };
 			if (
 				!Number.isSafeInteger(expires) ||
 				expires <= Date.now() ||
@@ -226,6 +239,8 @@ function piConsole(
 				write(state, { kind: "prompt.read", seq, command_result: result });
 				return;
 			}
+			// Older bridges cannot bind a receipt to a particular prompt.
+			if (typeof d.turnID !== "string" || !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(d.turnID)) return cancel(d);
 			if (text.trimStart().startsWith("/") || pending || ctx.hasPendingMessages()) return cancel(d);
 			if (turn && (turn.state !== state || turn.interrupted)) return cancel(d);
 

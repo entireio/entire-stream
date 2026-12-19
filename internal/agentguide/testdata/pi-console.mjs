@@ -73,6 +73,7 @@ const pi = {
 		return true;
 	},
 	sendUserMessage: (text) => {
+		events.input({ source: text === "foreign" ? "interactive" : "extension", text }, ctx);
 		submitted.push(text);
 		// Simulate asynchronous input hooks that can intercept or rewrite text.
 		const gate = Promise.withResolvers();
@@ -86,7 +87,7 @@ const pi = {
 	},
 };
 extension(pi);
-const prompt = (seq, text, age = 5000) => frame({ kind: "cmd.prompt", seq, text, expires_at_ms: Date.now() + age });
+const prompt = (seq, text, age = 5000) => frame({ kind: "cmd.prompt", seq, turn_id: String(seq).padStart(26, "0"), text, expires_at_ms: Date.now() + age });
 const end = () => {
 	busy = false;
 	events.agent_end({ messages: [{ role: "assistant", stopReason: "stop" }] }, ctx);
@@ -151,7 +152,7 @@ if (bridge) {
 	for (const action of ["stop", "status", "start"]) {
 		assert.match((await watch(action)).content[0].text, /watch-only/);
 	}
-	assert.deepEqual(writes.shift(), { kind: "permission.mode", permission_mode: "default" });
+	assert.deepEqual(writes.shift(), { kind: "permission.mode", permission_mode: "default", bind_prompt_turns: true });
 	await command("console status");
 	assert.match(notes.at(-1), /connected/);
 	prompt(1, "late", -1);
@@ -200,6 +201,7 @@ if (bridge) {
 	const read = writes.at(-1);
 	assert.equal(read.kind, "prompt.read");
 	assert.equal(read.seq, 8);
+	assert.equal(read.turn_id, String(8).padStart(26, "0"));
 	assert.notEqual(read.turn_id, local);
 	assert.equal(read.turn_id, writes.at(-2).turn_id);
 	approve = false;
@@ -208,7 +210,13 @@ if (bridge) {
 	assert.equal(await events.tool_call({ toolName: "bash", input: { command: "pwd" } }, ctx), undefined);
 	frame({ kind: "cmd.stop", turn_id: local });
 	assert.equal(aborted, 0);
+	const answer = Promise.withResolvers();
+	const approval = events.tool_call({ toolName: "bash", input: {} }, {
+		...ctx, ui: { ...ctx.ui, select: () => answer.promise },
+	});
 	frame({ kind: "cmd.stop", turn_id: read.turn_id });
+	answer.resolve("Allow once");
+	assert.equal((await approval).block, true);
 	frame({ kind: "cmd.stop", turn_id: read.turn_id });
 	assert.equal(aborted, 1);
 	end();
@@ -221,6 +229,8 @@ if (bridge) {
 	busy = true;
 	events.agent_start({}, ctx);
 	prompt(10, "withdraw me");
+	// Merely holding a web follow-up must not prompt for a local tool.
+	assert.equal(await events.tool_call({ toolName: "bash", input: {} }, { ...ctx, hasUI: false }), undefined);
 	// Withdraw after agent_end schedules the follow-up, before Pi takes it.
 	end();
 	frame({ kind: "cmd.withdraw", seq: 10, expires_at_ms: Date.now() + 5000 });
@@ -287,8 +297,20 @@ if (bridge) {
 	await wait(0);
 	assert.equal((await events.tool_call({ toolName: "bash", input: {} }, ctx)).block, true);
 	end();
+	// Even an inherited async context cannot grant control over non-extension input.
+	prompt(17, "foreign");
+	accept();
+	await wait(0);
+	const unknown = writes.at(-1);
+	assert.equal(unknown.kind, "turn.start");
+	frame({ kind: "cmd.stop", turn_id: unknown.turn_id });
+	assert.equal(aborted, 2);
+	approve = true;
+	assert.equal((await events.tool_call({ toolName: "bash", input: {} }, ctx)).block, true);
+	end();
 	sid = "another-session";
-	prompt(17, "wrong session");
-	assert.equal(submitted.length, 4);
+	prompt(18, "wrong session");
+	child.emit("close", 0);
+	assert.equal(submitted.length, 5);
 	await events.session_shutdown({}, ctx);
 }

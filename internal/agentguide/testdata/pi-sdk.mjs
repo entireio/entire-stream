@@ -19,7 +19,7 @@ test("Pi isolates queued, interrupted and replayed prompts across reconnects", {
 	const id = sessionManager.getSessionId();
 	let child;
 	const send = (msg) => child.stdout.write(JSON.stringify(msg) + "\n");
-	const prompt = (seq, text) => send({ kind: "cmd.prompt", seq, text, expires_at_ms: Date.now() + 10000 });
+	const prompt = (seq, text) => send({ kind: "cmd.prompt", seq, turn_id: String(seq).padStart(26, "0"), text, expires_at_ms: Date.now() + 10000 });
 	t.mock.method(childProcess, "spawn", (bin, args) => {
 		assert.equal(bin, "entire");
 		assert.deepEqual(args, ["stream", "attach", "--console", "pi:" + id]);
@@ -95,7 +95,7 @@ test("Pi isolates queued, interrupted and replayed prompts across reconnects", {
 	await until(() => runs.length === 2 && frames.some((f) => f.kind === "prompt.read"));
 	const read = frames.find((f) => f.kind === "prompt.read");
 	assert.equal(read.seq, 1);
-	assert.ok(read.turn_id);
+	assert.equal(read.turn_id, String(1).padStart(26, "0"));
 	prompt(2, "withdrawn");
 	send({ kind: "cmd.withdraw", seq: 2, expires_at_ms: Date.now() + 10000 });
 	assert.ok(frames.some((f) => f.seq === 2 && f.why === "stopped"));
