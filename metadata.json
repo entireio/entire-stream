@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MAAH918VNR2BM3E37J2JYW25",
+  "strategy": "manual-commit",
+  "branch": "peyton/opencode-console",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "docs/specs/console-bridge.md",
+    "docs/stream-followups.md",
+    "internal/stream/attach.go",
+    "internal/stream/attach_test.go",
+    "internal/stream/console/stdio.go",
+    "plugins/opencode/README.md",
+    "plugins/opencode/console.ts",
+    "plugins/opencode/entire-stream.test.mjs",
+    "plugins/opencode/entire-stream.ts"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 331160,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 9438939,
+    "output_tokens": 23574,
+    "api_call_count": 87
+  },
+  "redaction": {
+    "replacements": 340,
+    "layers": {
+      "betterleaks": 49,
+      "connection_string": 4,
+      "credential_key": 0,
+      "credential_value": 97,
+      "credentialed_uri": 64,
+      "entropy": 131,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
