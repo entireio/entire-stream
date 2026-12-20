@@ -326,7 +326,8 @@ const (
 
 func TestAttachConsoleStdioEndToEnd(t *testing.T) {
 	for _, shutdown := range []string{shutdownEOF, shutdownCancel, shutdownSession, shutdownPage, shutdownWatch, shutdownUnsupported} {
-		t.Run(shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown) })
+		t.Run("Claude/"+shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown, false) })
+		t.Run("Pi/"+shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown, true) })
 	}
 }
 
@@ -359,7 +360,7 @@ func consoleIngest(t *testing.T, mu *sync.Mutex, delivered *[]string) http.Handl
 	}
 }
 
-func runConsoleAttach(t *testing.T, shutdown string) {
+func runConsoleAttach(t *testing.T, shutdown string, isPi bool) {
 	t.Helper()
 	clearCallerSessionEnvs(t)
 	e := newListEnv(t)
@@ -367,8 +368,15 @@ func runConsoleAttach(t *testing.T, shutdown string) {
 	const groupULID = "01JTESTGR00000000000000000"
 	const repoGroup = "repo_" + groupULID
 
-	transcript := e.transcript(e.repo, id)
-	streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(e.repo, id, 1))
+	var transcript, finalLine string
+	if isPi {
+		transcript = streamtest.WritePiSession(t, e.piHome, e.repo)
+		finalLine = strings.Replace(streamtest.PiAssistantLine, `"hi"`, `"message 2"`, 1) + "\n"
+	} else {
+		transcript = e.transcript(e.repo, id)
+		streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(e.repo, id, 1))
+		finalLine = streamtest.ClaudeLine(e.repo, id, 2)
+	}
 
 	writeJSON := func(w http.ResponseWriter, v any) {
 		if err := json.NewEncoder(w).Encode(v); err != nil {
@@ -390,7 +398,15 @@ func runConsoleAttach(t *testing.T, shutdown string) {
 	var attempts atomic.Int32
 	var pageEnd atomic.Bool
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", consoleIngest(t, &mu, &delivered))
-	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/register", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/register", func(w http.ResponseWriter, r *http.Request) {
+		if isPi {
+			var reg livestream.HostRegister
+			if err := json.NewDecoder(r.Body).Decode(&reg); err != nil || reg.Agent == nil || reg.Agent.Name != "Pi" || reg.Agent.Capabilities == nil {
+				t.Error("missing Pi agent registration")
+			} else if caps := reg.Agent.Capabilities; !caps.Prompt || !caps.Stop || !caps.End || caps.Decision || !slices.Equal(caps.Commands, []string{"/model"}) {
+				t.Errorf("unexpected Pi capabilities: %+v", caps)
+			}
+		}
 		if shutdown == shutdownUnsupported {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -450,13 +466,16 @@ func runConsoleAttach(t *testing.T, shutdown string) {
 	}
 	var out, errout bytes.Buffer
 	args := []string{attachCmd, consoleFlagTest, "--agent-version", "2.1.345", "claude:" + id}
+	if isPi {
+		args = []string{attachCmd, consoleFlagTest, "pi:" + streamtest.FakePiID}
+	}
 	if shutdown != shutdownEOF {
-		driveConsoleShutdown(t, shutdown, expected, transcript, e.repo, id, args, &pageEnd, &out, &errout)
+		driveConsoleShutdown(t, shutdown, expected, transcript, finalLine, args, &pageEnd, &out, &errout)
 	} else if err := Run(t.Context(), args, strings.NewReader(""), &out, &errout); err != nil {
 		t.Fatalf("attach --console: %v (stderr=%q)", err, errout.String())
 	}
-	if shutdown == shutdownSession && !permissionSeen.Load() {
-		t.Fatal("missing permission request")
+	if shutdown == shutdownSession && permissionSeen.Load() == isPi {
+		t.Fatalf("unexpected remote permission state for Pi=%t: forwarded=%t", isPi, permissionSeen.Load())
 	}
 	if registered.Load() == watchOnly {
 		t.Fatal("unexpected console host registration state")
@@ -483,7 +502,7 @@ func runConsoleAttach(t *testing.T, shutdown string) {
 	}
 }
 
-func driveConsoleShutdown(t *testing.T, shutdown, expected, transcript, repo, id string, args []string, pageEnd *atomic.Bool, out, errout *bytes.Buffer) {
+func driveConsoleShutdown(t *testing.T, shutdown, expected, transcript, finalLine string, args []string, pageEnd *atomic.Bool, out, errout *bytes.Buffer) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -515,7 +534,7 @@ func driveConsoleShutdown(t *testing.T, shutdown, expected, transcript, repo, id
 			}
 		}
 		// End immediately after a write, before the normal file debounce.
-		streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(repo, id, 2))
+		streamtest.AppendTo(t, transcript, finalLine)
 		if shutdown == shutdownSession || expected == "console.unavailable" {
 			if _, err := io.WriteString(writer, "{\"kind\":\"session.end\"}\n"); err != nil {
 				t.Fatal(err)

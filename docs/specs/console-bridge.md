@@ -31,7 +31,7 @@ Run `go test -race ./internal/stream/console ./internal/archtest`. Tests cover H
 
 ## Page capabilities
 
-The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Only Claude supports this complete protocol. Other agents use ordinary watch-only attach until their own adapters can safely deliver and cancel commands.
+The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Pi advertises prompt, stop, end and `/model`. Its tool decisions stay local. Other agents use watch-only attach.
 
 ## Sharing controls between adapters
 

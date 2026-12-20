@@ -79,8 +79,7 @@ Install from the marketplace or load with `claude --plugin-dir plugins/claude-co
 The plugin writes nothing to Claude's settings. It starts a child only on request.
 `/entire stream` spawns a watch-only attach. `/entire console` opens
 `entire stream attach --console claude:<id>` with a bidirectional NDJSON pipe.
-The attach command refuses `--console` for other agents before starting the
-follower. The Claude bridge lists its supported actions and native slash
+The attach command accepts `--console` only for Claude Code and Pi. The Claude bridge lists its supported actions and native slash
 commands in `agent.capabilities` on registration and subsequent state reports.
 These describe what the adapter implements. The current permission mode
 separately determines whether web controls are available. A mode change

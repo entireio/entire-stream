@@ -87,7 +87,10 @@ func attachFromEnv() (agent, id string, err error) {
 
 // Only agents with a targeted Stop and an explicit control policy can host.
 func consoleControls(agentName string) (console.Controls, bool) {
-	if agentName == claude.Name {
+	switch agentName {
+	case pi.Name:
+		return console.Controls{AllowedSlashCommands: []string{"/model"}}, true
+	case claude.Name:
 		return console.Controls{RemoteDecisions: true, AllowedSlashCommands: claude.ConsoleCommands()}, true
 	}
 	return console.Controls{}, false

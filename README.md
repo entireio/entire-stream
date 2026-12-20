@@ -116,9 +116,9 @@ entire stream init-agents            # have your agents check live sessions befo
 
 Plain attach is watch-only. The [Claude Code Console plugin](https://github.com/entireio/entire-stream/pull/112)
 starts `attach --console` with dedicated stdin and stdout pipes for web controls.
-Only Claude Code supports `--console`. For other agents use ordinary
+The bridge accepts Claude Code and Pi adapters. For other agents use ordinary
 `entire stream attach <agent>:<id>` to watch the session.
-Use the plugin from Claude Code. Running that flag in a terminal leaves the
+Use a compatible plugin inside the agent. Running that flag in a terminal leaves the
 bridge waiting for plugin messages.
 
 Quitting the agent closes the stream. Everything after `--` goes to the
