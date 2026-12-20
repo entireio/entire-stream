@@ -34,7 +34,7 @@ childProcess.spawn = (name, args, opts) => {
 	return child;
 };
 syncBuiltinESMExports();
-const { default: installed, consoleExtension: extension } = await import("../pi-extension.ts");
+const { default: extension } = await import("../pi-extension.ts");
 let command,
 	approve = false,
 	busy = false,
@@ -73,12 +73,6 @@ const pi = {
 		});
 	},
 };
-installed(pi);
-await command("console");
-assert.equal(child, undefined);
-assert.match(notes.pop(), /Usage: \/entire stream/);
-assert.equal(events.agent_start, undefined);
-await events.session_shutdown({}, ctx);
 extension(pi);
 const prompt = (seq, text, age = 5000) => frame({ kind: "cmd.prompt", seq, turn_id: String(seq).padStart(26, "0"), text, expires_at_ms: Date.now() + age });
 const end = () => {

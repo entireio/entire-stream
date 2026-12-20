@@ -2,7 +2,7 @@
 //
 // 1. Live streaming: registers `/entire stream`, `/entire stream off`, and
 //    `/entire stream status` on top of `entire stream attach pi:<id>`.
-// 2. The separate Console adapter requires a compatible host and local consent.
+// 2. Console: /entire console requires local consent and a dedicated bridge.
 // 3. Overlap check: before Pi edits or writes a file, asks entire stream which
 //    teammates' live sessions edited it (`entire stream list --live --touching
 //    <path> --json`). If one did, the user decides whether Pi goes ahead; with
@@ -154,16 +154,7 @@ function inside(p: string, root: string): boolean {
 	return rel !== "" && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
 
-// Keep the installed extension watch-only until attach supports Pi.
 export default function (pi: ExtensionAPI) {
-	register(pi, false);
-}
-
-export function consoleExtension(pi: ExtensionAPI) {
-	register(pi, true);
-}
-
-function register(pi: ExtensionAPI, enableConsole: boolean) {
 	let noted = false;
 	const checkouts = new Map<string, string[]>();
 	let active: StreamState | null = null;
@@ -244,7 +235,7 @@ function register(pi: ExtensionAPI, enableConsole: boolean) {
 		return stopStream(ctx).then(() => undefined);
 	});
 
-	const control = enableConsole ? piConsole(pi, () => active, stopStream) : undefined;
+	const control = piConsole(pi, () => active, stopStream);
 
 	const runStreamAction = async (
 		args: string,
@@ -255,8 +246,8 @@ function register(pi: ExtensionAPI, enableConsole: boolean) {
 			ctx.ui?.notify?.(msg, level);
 		};
 
-		const consoleMode = arg === "console" && control !== undefined;
-		if (control && (arg === "console status" || (arg === "status" && active?.console))) {
+		const consoleMode = arg === "console";
+		if (arg === "console status" || (arg === "status" && active?.console)) {
 			return {
 				msg: active?.console
 					? active.live
@@ -266,8 +257,8 @@ function register(pi: ExtensionAPI, enableConsole: boolean) {
 				level: "info",
 			};
 		}
-		if (control && arg === "console off" && !active?.console) return { msg: "Console is off.", level: "info" };
-		if ((control && arg === "console off") || arg === "stream off" || arg === "off" || arg === "stop") {
+		if (arg === "console off" && !active?.console) return { msg: "Console is off.", level: "info" };
+		if (arg === "console off" || arg === "stream off" || arg === "off" || arg === "stop") {
 			if (!(await stopStream(ctx))) {
 				return { msg: "This session is not currently streaming.", level: "info" };
 			}
@@ -289,10 +280,7 @@ function register(pi: ExtensionAPI, enableConsole: boolean) {
 		}
 
 		if (!consoleMode && arg !== "" && arg !== "stream" && arg !== "start") {
-			const msg = control
-				? "Usage: /entire stream, /entire console, /entire off, or /entire status"
-				: "Usage: /entire stream, /entire stream off, or /entire stream status";
-			return { msg, level: "warning" };
+			return { msg: "Usage: /entire stream, /entire console, /entire off, or /entire status", level: "warning" };
 		}
 
 		let id = ctx.sessionManager.getSessionId();
@@ -498,14 +486,12 @@ function register(pi: ExtensionAPI, enableConsole: boolean) {
 
 	if (typeof pi.registerCommand === "function") {
 		pi.registerCommand("entire", {
-			description: control ? "Entire streaming and Console (stream | console | off | status)" : "Control Entire live streaming",
+			description: "Entire streaming and Console (stream | console | off | status)",
 			getArgumentCompletions: (prefix: string) => {
 				const items = [
-					...(control ? [
-						{ value: "console", label: "console", description: "Enable web controls for this Pi session" },
-						{ value: "console off", label: "console off", description: "Disconnect Console" },
-						{ value: "console status", label: "console status", description: "Show Console status" },
-					] : []),
+					{ value: "console", label: "console", description: "Enable web controls for this Pi session" },
+					{ value: "console off", label: "console off", description: "Disconnect Console" },
+					{ value: "console status", label: "console status", description: "Show Console status" },
 					{ value: "stream", label: "stream", description: "Start streaming this session live to Entire" },
 					{ value: "stream off", label: "stream off", description: "Stop streaming this session" },
 					{ value: "stream status", label: "stream status", description: "Show live streaming status" },
@@ -585,7 +571,7 @@ function register(pi: ExtensionAPI, enableConsole: boolean) {
 		});
 	}
 	pi.on("tool_call", async (event, ctx) => {
-		const denied = await control?.checkTool(event.toolName, event.input, ctx);
+		const denied = await control.checkTool(event.toolName, event.input, ctx);
 		if (denied) return denied;
 		if (event.toolName !== "edit" && event.toolName !== "write") return;
 		const path = (event.input as { path?: unknown }).path;

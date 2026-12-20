@@ -5,10 +5,11 @@ import (
 	"testing"
 
 	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/stream/pi"
 )
 
 func TestPiConsoleRoundTrip(t *testing.T) { //nolint:paralleltest // changes process-wide redaction rules
-	api, end := runPlugin(t, "Pi", Controls{AllowedSlashCommands: []string{testModelCmd}}, "../../agentguide/testdata/pi-console.mjs", "--bridge")
+	api, end := runPlugin(t, "Pi", Controls{AllowedSlashCommands: pi.ConsoleCommands(), NoCommandArgs: true}, "../../agentguide/testdata/pi-console.mjs", "--bridge")
 	type receipt struct {
 		Seq    int64         `json:"seq"`
 		Turn   string        `json:"turn_id"`
@@ -37,4 +38,18 @@ func TestPiConsoleRoundTrip(t *testing.T) { //nolint:paralleltest // changes pro
 	api.queueCommand(t, livestream.CommandStop, livestream.StopBody{PromptSeq: seq})
 	waitFor(testTurnEnd, func(r receipt) bool { return r.Reason == "interrupted" })
 	end()
+}
+
+func TestPiRefusesModelChangesBeforeDispatch(t *testing.T) {
+	t.Parallel()
+	b := stdioBridge{
+		cfg:      StdioConfig{Controls: Controls{AllowedSlashCommands: pi.ConsoleCommands(), NoCommandArgs: true}},
+		permMode: testDefaultMode, pendingPrompts: make(map[int64]submission),
+	}
+	for _, text := range []string{"/model other", " /MODEL  other", "/model\tother", "/model\nother"} {
+		frame, why := b.reservePrompt(livestream.HostPrompt{Seq: 1, Text: text})
+		if why != livestream.PromptRefused || frame.Kind != "" || len(b.pendingPrompts) != 0 {
+			t.Fatalf("model change reached dispatch: %q", text)
+		}
+	}
 }

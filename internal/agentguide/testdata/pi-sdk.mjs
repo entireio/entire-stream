@@ -71,7 +71,7 @@ test("Pi isolates queued, interrupted and replayed prompts across reconnects", {
 	const resourceLoader = new DefaultResourceLoader({
 		cwd, agentDir, settingsManager, noExtensions: true, noSkills: true,
 		noPromptTemplates: true, noThemes: true, noContextFiles: true, extensionFactories: [delayInput, probe],
-		additionalExtensionPaths: [cwd + "/adapter.ts"],
+		additionalExtensionPaths: [cwd + "/.pi/extensions/entire-stream.ts"],
 	});
 	await resourceLoader.reload();
 	const { session } = await createAgentSession({

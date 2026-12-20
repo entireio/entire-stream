@@ -31,7 +31,7 @@ Run `go test -race ./internal/stream/console ./internal/archtest`. Tests cover H
 
 ## Page capabilities
 
-The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Only Claude supports this complete protocol. Other agents use ordinary watch-only attach until their own adapters can safely deliver and cancel commands.
+The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Pi advertises prompt, stop, end and `/model`. The bridge refuses arguments before dispatch, and tool decisions stay local. Other agents use watch-only attach.
 
 ## Sharing controls between adapters
 
@@ -61,11 +61,7 @@ supply their own IDs, including Claude Code, keep the original behavior.
 
 ## Pi extension
 
-The installed default remains watch-only. The named `consoleExtension` adapter
-is exercised against the shared bridge in tests. Its contract below applies
-only with a binary that enables Pi in `attach --console`.
-
-End interrupts only a confirmed web turn on this connection, discards any held follow-up and leaves Pi running locally.
+The extension requires a stream binary with Pi attach support. Until the host registers and confirms the session, web controls stay off. End interrupts only a confirmed web turn on this connection, discards any held follow-up and leaves Pi running locally.
 
 The user starts `/entire console` from an interactive idle session and confirms locally. The extension owns the child pipes, verifies the ready session ID, then enables the default mode with a local prompt before each web-originated tool call. A missing UI or a disconnected host denies those tools. The watch-only tool cannot start Console.
 

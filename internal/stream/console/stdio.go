@@ -38,6 +38,7 @@ const (
 // decisions require explicit opt-in.
 type Controls struct {
 	AllowedSlashCommands []string
+	NoCommandArgs        bool // query-only adapters must never receive command arguments
 	RemoteDecisions      bool
 }
 
@@ -593,7 +594,7 @@ func (b *stdioBridge) reservePrompt(p livestream.HostPrompt) (stdioOutMsg, strin
 		return stdioOutMsg{}, livestream.PromptWebOff
 	}
 	cmd, allowed := pageCommand(p.Text, b.cfg.AllowedSlashCommands)
-	if !allowed {
+	if !allowed || (b.cfg.NoCommandArgs && cmd.hasArgs) {
 		return stdioOutMsg{}, livestream.PromptRefused
 	}
 	if b.bindPromptTurns && cmd.command == "" {

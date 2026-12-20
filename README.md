@@ -116,9 +116,9 @@ entire stream init-agents            # have your agents check live sessions befo
 
 Plain attach is watch-only. The [Claude Code Console plugin](https://github.com/entireio/entire-stream/pull/112)
 starts `attach --console` with dedicated stdin and stdout pipes for web controls.
-Only Claude Code supports `--console`. For other agents use ordinary
+The bridge accepts Claude Code and Pi adapters. For other agents use ordinary
 `entire stream attach <agent>:<id>` to watch the session.
-Use the plugin from Claude Code. Running that flag in a terminal leaves the
+Use a compatible plugin inside the agent. Running that flag in a terminal leaves the
 bridge waiting for plugin messages.
 
 Quitting the agent closes the stream. Everything after `--` goes to the
@@ -250,6 +250,26 @@ does nothing until you run one of its commands or confirm its tool.
   [its README](plugins/opencode/README.md).
 - **Pi**: `entire stream init-agents --pi` (above) writes a Pi extension with
   the same three commands and an `entire_stream` tool that asks you first.
+
+### Pi Console
+
+Run `entire stream init-agents --pi` in the checkout to install or update the extension.
+Reload Pi, then run `/entire console` in a saved, idle session. Confirm locally to
+stream the conversation and enable controls in Entire Web. If a watch-only
+stream is already running, stop it with `/entire stream off` first.
+
+- Use `/entire console status` to check the connection and `/entire console off`
+  to disconnect. The Pi session remains open.
+- From the web, send a prompt, stop a web turn or end the stream.
+  Stop and End leave locally started turns running.
+  One follow-up can wait for a successful turn for up to 30 seconds. Stop
+  can withdraw it before submission. Expired prompts and follow-ups to
+  interrupted or failed turns are cancelled. Tool calls from a web turn
+  require approval in the local Pi UI.
+- Use `/model` to check the current model. Change it in Pi locally.
+  Console never writes Pi settings.
+- If delivery is unconfirmed, inspect the session before retrying. A new send
+  has a new command ID and may repeat the work.
 
 ## What is sent and who sees it
 
