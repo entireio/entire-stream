@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "01MAAHPG14G7RFQWVECTB2WE4V",
+  "session_id": "01a2770c-c600-78c0-a8e9-72a2c1555f00",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-20T20:18:43.922844Z",
+  "branch": "peyton/opencode-console",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/stream-architecture.md",
+    "internal/stream/attach_test.go",
+    "internal/stream/console/stdio.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "85bd029f9d43",
+  "checkpoint_transcript_start": 42772,
+  "transcript_lines_at_start": 42772,
+  "compact_transcript_start": 7294,
+  "token_usage": {
+    "input_tokens": 16587,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2344793,
+    "output_tokens": 4332,
+    "api_call_count": 23
+  },
+  "session_token_usage": {
+    "input_tokens": 6747425,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 756601205,
+    "output_tokens": 1208063,
+    "api_call_count": 5617
+  },
+  "redaction": {
+    "replacements": 342,
+    "layers": {
+      "betterleaks": 51,
+      "connection_string": 4,
+      "credential_key": 0,
+      "credential_value": 97,
+      "credentialed_uri": 64,
+      "entropy": 131,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 87
+  }
+}
