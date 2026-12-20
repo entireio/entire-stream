@@ -335,7 +335,9 @@ const (
 )
 
 func TestAttachConsoleStdioEndToEnd(t *testing.T) {
-	t.Run("OpenCode/"+shutdownEOF, func(t *testing.T) { runConsoleAttach(t, shutdownEOF, opencode.Name) })
+	for _, shutdown := range []string{shutdownEOF, shutdownPage} {
+		t.Run("OpenCode/"+shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown, opencode.Name) })
+	}
 	for _, shutdown := range []string{shutdownEOF, shutdownCancel, shutdownSession, shutdownPage, shutdownWatch, shutdownUnsupported} {
 		t.Run("Claude/"+shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown, claude.Name) })
 		t.Run("Pi/"+shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown, pi.Name) })
@@ -388,6 +390,57 @@ func checkLocalDecisionsHost(t *testing.T, body io.Reader, agent string) {
 	}
 }
 
+// An older page may send Stop even when the host advertises only prompt
+// and End. Require an explicit expiry and let driveConsoleShutdown verify
+// that the first frame sent to the plugin is still cmd.finish.
+func serveConsoleCommands(t *testing.T, mux *http.ServeMux, pageEnd *atomic.Bool, staleStop bool) {
+	t.Helper()
+	commands := []livestream.HostCommand{{Seq: 1, Kind: livestream.CommandEnd}}
+	if staleStop {
+		commands = []livestream.HostCommand{
+			{Seq: 1, Kind: livestream.CommandStop, Body: json.RawMessage(`{"prompt_seq":7}`)},
+			{Seq: 2, Kind: livestream.CommandEnd},
+		}
+		var expired atomic.Bool
+		t.Cleanup(func() {
+			if !expired.Load() {
+				t.Error("missing expiry for unsupported Stop")
+			}
+		})
+		mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/events", func(w http.ResponseWriter, r *http.Request) {
+			var batch struct {
+				Events []struct {
+					Kind string `json:"kind"`
+					Body struct {
+						Seq int64  `json:"seq"`
+						Why string `json:"why"`
+					} `json:"body"`
+				} `json:"events"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
+				t.Error(err)
+			}
+			for _, event := range batch.Events {
+				if event.Kind == livestream.EventCommandExpired && event.Body.Seq == 1 && event.Body.Why == livestream.CommandLate {
+					expired.Store(true)
+				}
+			}
+			if _, err := io.WriteString(w, `{"ids":[1]}`); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/commands/claim", func(w http.ResponseWriter, _ *http.Request) {
+		var batch []livestream.HostCommand
+		if pageEnd.Swap(false) {
+			batch = commands
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"cursor": len(batch), "commands": batch}); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 func runConsoleAttach(t *testing.T, shutdown, agent string) {
 	t.Helper()
 	clearCallerSessionEnvs(t)
@@ -397,12 +450,14 @@ func runConsoleAttach(t *testing.T, shutdown, agent string) {
 	const repoGroup = "repo_" + groupULID
 
 	var transcript, finalLine string
+	expectedText := "message 2"
 	bin := t.TempDir()
 	args := []string{attachCmd, consoleFlagTest}
 	switch agent {
 	case opencode.Name:
 		fc := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, "")
 		args = append(args, "opencode:"+streamtest.OpenCode1ID)
+		expectedText = "Rename the helper."
 		bin = fc.Bin
 		fc.List(t, streamtest.OpenCode1ID+"@"+e.repo+"@1000")
 		fc.ExportAs(t, streamtest.OpenCode1ID, "v1_1.json")
@@ -482,13 +537,7 @@ func runConsoleAttach(t *testing.T, shutdown, agent string) {
 	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/heartbeat/send", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/commands/claim", func(w http.ResponseWriter, _ *http.Request) {
-		if pageEnd.Swap(false) {
-			writeJSON(w, map[string]any{"cursor": 1, "commands": []livestream.HostCommand{{Seq: 1, Kind: livestream.CommandEnd}}})
-			return
-		}
-		writeJSON(w, map[string]any{"cursor": 0, "claimed": []any{}, "commands": []any{}})
-	})
+	serveConsoleCommands(t, mux, &pageEnd, agent == opencode.Name && shutdown == shutdownPage)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -525,7 +574,7 @@ func runConsoleAttach(t *testing.T, shutdown, agent string) {
 	defer mu.Unlock()
 	events := strings.Join(delivered, "\n")
 	if shutdown == shutdownSession || shutdown == shutdownPage || watchOnly {
-		if len(delivered) == 0 || !strings.HasPrefix(delivered[len(delivered)-1], streamtest.KindClose+" ") || strings.Count(events, streamtest.KindClose) != 1 || strings.Count(events, "message 2") != 1 {
+		if len(delivered) == 0 || !strings.HasPrefix(delivered[len(delivered)-1], streamtest.KindClose+" ") || strings.Count(events, streamtest.KindClose) != 1 || strings.Count(events, expectedText) != 1 {
 			t.Fatalf("want final message exactly once before close, got %s", events)
 		}
 	} else if strings.Contains(events, streamtest.KindClose) {
@@ -565,7 +614,9 @@ func driveConsoleShutdown(t *testing.T, shutdown, expected, transcript, finalLin
 			}
 		}
 		// End immediately after a write, before the normal file debounce.
-		streamtest.AppendTo(t, transcript, finalLine)
+		if transcript != "" {
+			streamtest.AppendTo(t, transcript, finalLine)
+		}
 		if shutdown == shutdownSession || expected == "console.unavailable" {
 			if _, err := io.WriteString(writer, "{\"kind\":\"session.end\"}\n"); err != nil {
 				t.Fatal(err)

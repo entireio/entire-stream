@@ -663,10 +663,7 @@ func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand) bool {
 				b.report("console: ignored malformed permission decision")
 			}
 		case livestream.CommandStop:
-			if b.cfg.DisableStop {
-				continue
-			}
-			if cmd.AgeMS > maxCommandAgeMS {
+			if b.cfg.DisableStop || cmd.AgeMS > maxCommandAgeMS {
 				b.expireCommand(cmd.Seq)
 				continue
 			}
