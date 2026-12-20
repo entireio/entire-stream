@@ -21,6 +21,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
+	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
@@ -305,6 +306,10 @@ func TestConsoleSlashCommands(t *testing.T) {
 	if !ok || cfg.RemoteDecisions || !cfg.NoCommandArgs {
 		t.Fatalf("unexpected Pi controls: %+v", cfg)
 	}
+	cfg, ok = consoleControls(opencode.Name)
+	if !ok || !cfg.DisableStop || cfg.RemoteDecisions || len(cfg.AllowedSlashCommands) != 0 {
+		t.Fatalf("unexpected OpenCode controls: %+v", cfg)
+	}
 	other, ok := consoleControls(codex.Name)
 	if got := other.AllowedSlashCommands; ok || len(got) != 0 || other.RemoteDecisions {
 		t.Fatalf("unexpected commands for another agent: %v", got)
@@ -330,9 +335,10 @@ const (
 )
 
 func TestAttachConsoleStdioEndToEnd(t *testing.T) {
+	t.Run("OpenCode/"+shutdownEOF, func(t *testing.T) { runConsoleAttach(t, shutdownEOF, opencode.Name) })
 	for _, shutdown := range []string{shutdownEOF, shutdownCancel, shutdownSession, shutdownPage, shutdownWatch, shutdownUnsupported} {
-		t.Run("Claude/"+shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown, false) })
-		t.Run("Pi/"+shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown, true) })
+		t.Run("Claude/"+shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown, claude.Name) })
+		t.Run("Pi/"+shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown, pi.Name) })
 	}
 }
 
@@ -365,7 +371,24 @@ func consoleIngest(t *testing.T, mu *sync.Mutex, delivered *[]string) http.Handl
 	}
 }
 
-func runConsoleAttach(t *testing.T, shutdown string, isPi bool) {
+func checkLocalDecisionsHost(t *testing.T, body io.Reader, agent string) {
+	t.Helper()
+	var reg livestream.HostRegister
+	if err := json.NewDecoder(body).Decode(&reg); err != nil || reg.Agent == nil || reg.Agent.Capabilities == nil {
+		t.Errorf("missing %s registration", agent)
+		return
+	}
+	name, stop, commands := "OpenCode", false, []string(nil)
+	if agent == pi.Name {
+		name, stop, commands = "Pi", true, []string{"/model"}
+	}
+	caps := reg.Agent.Capabilities
+	if reg.Agent.Name != name || !caps.Prompt || caps.Stop != stop || !caps.End || caps.Decision || !slices.Equal(caps.Commands, commands) {
+		t.Errorf("expected %s, got %s with capabilities %+v", name, reg.Agent.Name, caps)
+	}
+}
+
+func runConsoleAttach(t *testing.T, shutdown, agent string) {
 	t.Helper()
 	clearCallerSessionEnvs(t)
 	e := newListEnv(t)
@@ -374,10 +397,22 @@ func runConsoleAttach(t *testing.T, shutdown string, isPi bool) {
 	const repoGroup = "repo_" + groupULID
 
 	var transcript, finalLine string
-	if isPi {
+	bin := t.TempDir()
+	args := []string{attachCmd, consoleFlagTest}
+	switch agent {
+	case opencode.Name:
+		fc := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, "")
+		args = append(args, "opencode:"+streamtest.OpenCode1ID)
+		bin = fc.Bin
+		fc.List(t, streamtest.OpenCode1ID+"@"+e.repo+"@1000")
+		fc.ExportAs(t, streamtest.OpenCode1ID, "v1_1.json")
+		fc.TouchDB(t)
+	case pi.Name:
+		args = append(args, "pi:"+streamtest.FakePiID)
 		transcript = streamtest.WritePiSession(t, e.piHome, e.repo)
 		finalLine = strings.Replace(streamtest.PiAssistantLine, `"hi"`, `"message 2"`, 1) + "\n"
-	} else {
+	default:
+		args = append(args, "--agent-version", "2.1.345", "claude:"+id)
 		transcript = e.transcript(e.repo, id)
 		streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(e.repo, id, 1))
 		finalLine = streamtest.ClaudeLine(e.repo, id, 2)
@@ -404,13 +439,8 @@ func runConsoleAttach(t *testing.T, shutdown string, isPi bool) {
 	var pageEnd atomic.Bool
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", consoleIngest(t, &mu, &delivered))
 	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/register", func(w http.ResponseWriter, r *http.Request) {
-		if isPi {
-			var reg livestream.HostRegister
-			if err := json.NewDecoder(r.Body).Decode(&reg); err != nil || reg.Agent == nil || reg.Agent.Name != "Pi" || reg.Agent.Capabilities == nil {
-				t.Error("missing Pi agent registration")
-			} else if caps := reg.Agent.Capabilities; !caps.Prompt || !caps.Stop || !caps.End || caps.Decision || !slices.Equal(caps.Commands, []string{"/model"}) {
-				t.Errorf("unexpected Pi capabilities: %+v", caps)
-			}
+		if agent != claude.Name {
+			checkLocalDecisionsHost(t, r.Body, agent)
 		}
 		if shutdown == shutdownUnsupported {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -462,7 +492,7 @@ func runConsoleAttach(t *testing.T, shutdown string, isPi bool) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	streamtest.LiveEnv(t, e.repo, t.TempDir(), srv.URL, e.home)
+	streamtest.LiveEnv(t, e.repo, bin, srv.URL, e.home)
 
 	expected := "ready"
 	watchOnly := shutdown == shutdownWatch || shutdown == shutdownUnsupported
@@ -470,17 +500,13 @@ func runConsoleAttach(t *testing.T, shutdown string, isPi bool) {
 		expected = "console.unavailable"
 	}
 	var out, errout bytes.Buffer
-	args := []string{attachCmd, consoleFlagTest, "--agent-version", "2.1.345", "claude:" + id}
-	if isPi {
-		args = []string{attachCmd, consoleFlagTest, "pi:" + streamtest.FakePiID}
-	}
 	if shutdown != shutdownEOF {
 		driveConsoleShutdown(t, shutdown, expected, transcript, finalLine, args, &pageEnd, &out, &errout)
 	} else if err := Run(t.Context(), args, strings.NewReader(""), &out, &errout); err != nil {
 		t.Fatalf("attach --console: %v (stderr=%q)", err, errout.String())
 	}
-	if shutdown == shutdownSession && permissionSeen.Load() == isPi {
-		t.Fatalf("unexpected remote permission state for Pi=%t: forwarded=%t", isPi, permissionSeen.Load())
+	if shutdown == shutdownSession && permissionSeen.Load() != (agent == claude.Name) {
+		t.Fatalf("unexpected remote permission state for %s: forwarded=%t", agent, permissionSeen.Load())
 	}
 	if registered.Load() == watchOnly {
 		t.Fatal("unexpected console host registration state")
@@ -627,7 +653,7 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 
 func TestConsoleUnsupportedAgent(t *testing.T) {
 	t.Parallel()
-	for _, ref := range []string{"codex:abc", "opencode:abc"} {
+	for _, ref := range []string{"codex:abc", "cursor:abc"} {
 		err := Run(t.Context(), []string{attachCmd, consoleFlagTest, ref}, strings.NewReader(""), io.Discard, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "--console is not supported") {
 			t.Fatalf("%s: %v", ref, err)

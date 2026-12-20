@@ -31,7 +31,7 @@ Run `go test -race ./internal/stream/console ./internal/archtest`. Tests cover H
 
 ## Page capabilities
 
-The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Pi advertises prompt, stop, end and `/model`. The bridge refuses arguments before dispatch, and tool decisions stay local. Other agents use watch-only attach.
+The Claude bridge sends agent.capabilities on registration and state reports. It advertises prompt, stop, decision and end, plus commands from the same slash-command list the bridge enforces. These are upper bounds. The current permission mode and owner checks still apply. Pi advertises prompt, stop, end and `/model`. The bridge refuses arguments before dispatch, and tool decisions stay local. OpenCode advertises prompt and end only. Other agents use watch-only attach.
 
 ## Sharing controls between adapters
 
@@ -79,3 +79,20 @@ mode against both Pi SDK generations in separate temporary checkouts.
 Each SDK loads the extension through its own loader. An offline model
 exercises real input, abort and tool dispatch, including local approval,
 withdrawal, reconnect replay and a read-only model query during a local turn.
+
+## OpenCode terminal Console
+
+The [optional TUI module](../../plugins/opencode/README.md#optional-terminal-console)
+reuses the watch-only plugin’s child lifecycle and the same private bridge as Pi.
+The server plugin alone cannot start a Console. Each web prompt requires local
+confirmation in the original idle session and directory before its deadline.
+The adapter sends one text part, leaves tool policy to OpenCode and never
+calls the session-wide abort API. Stop, remote permission decisions and
+slash commands are unavailable. End finishes the attachment.
+
+The bridge reserves a turn ID. The TUI correlates a new user message ID with
+the same session’s user event or the assistant reply’s parent before emitting
+`prompt.read`. The adapter remembers sequences across reattachment for the
+TUI module’s lifetime. An unrelated reply or missing receipt disconnects
+without retrying or asserting rejection. A request already submitted may
+continue locally after disconnection.

@@ -87,9 +87,12 @@ func attachFromEnv() (agent, id string, err error) {
 	}
 }
 
-// Only agents with a targeted Stop and an explicit control policy can host.
+// Only agents with an explicit control policy can host.
 func consoleControls(agentName string) (console.Controls, bool) {
 	switch agentName {
+	case opencode.Name:
+		// OpenCode aborts a session, not a specific turn.
+		return console.Controls{DisableStop: true}, true
 	case pi.Name:
 		return console.Controls{AllowedSlashCommands: pi.ConsoleCommands(), NoCommandArgs: true}, true
 	case claude.Name:

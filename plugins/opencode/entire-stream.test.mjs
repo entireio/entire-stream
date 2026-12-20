@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import Console from "./console.ts";
+import { setTimeout as delay } from "node:timers/promises";
 import EntireStreamPlugin from "./entire-stream.ts";
 
 function withFakeEntire(t, script) {
@@ -316,3 +318,184 @@ while true; do sleep 0.02; done
 
   await hooks.dispose();
 });
+
+async function until(check) {
+  for (let i = 0; i < 300; i++) {
+    if (check()) return;
+    await delay(10);
+  }
+  assert.fail("Timed out waiting for " + check);
+}
+
+async function terminal(t, readyID = "ses_1") {
+  const env = withFakeEntire(t, `
+echo '{"kind":"ready","host_id":"host","session_id":"${readyID}"}'
+exec "${process.execPath}" driver.cjs
+`);
+  const file = (name) => path.join(env.dir, name);
+  writeFileSync(file("driver.cjs"), `
+    const fs = require("fs");
+    let n = fs.statSync("commands").size;
+    process.stdin.on("data", b => fs.appendFileSync("receipts", b));
+    process.stdin.on("end", () => process.exit(0));
+    setInterval(() => {
+      const data = fs.readFileSync("commands");
+      if (data.length > n) process.stdout.write(data.subarray(n));
+      n = data.length;
+    }, 5);
+  `);
+  writeFileSync(file("commands"), "");
+  writeFileSync(file("receipts"), "");
+  const receipts = () => readFileSync(file("receipts"), "utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
+  const emit = (frame) => appendFileSync(file("commands"), JSON.stringify(frame) + "\n");
+  let dispose, toggle, onClose;
+  const events = {};
+  const calls = [];
+  const toasts = [];
+  const dialog = {
+    open: false,
+    replace(render, close) { this.open = true; this.props = render(); onClose = close; },
+    clear() { this.open = false; onClose?.(); },
+  };
+  const api = {
+    command: { register(fn) { toggle = fn()[0].onSelect; return () => {}; } },
+    event: { on(name, fn) { events[name] = fn; return () => delete events[name]; } },
+    lifecycle: { signal: new AbortController().signal, onDispose(fn) { dispose = fn; } },
+    route: { current: { name: "session", params: { sessionID: "ses_1" } } },
+    state: { path: { directory: env.dir }, session: { get: () => ({ directory: env.dir }), status: () => undefined } },
+    ui: { dialog, DialogConfirm: props => props, toast: body => toasts.push(body) },
+    client: { session: { prompt: async args => {
+      calls.push(args);
+      return { data: { info: { role: "assistant", sessionID: args.sessionID, parentID: args.messageID } } };
+    } } },
+  };
+  await Console.tui(api);
+  t.after(() => dispose());
+  await toggle();
+  if (readyID === "ses_1") await until(() => receipts().length > 0);
+  const prompt = (seq, text = "hello 🌲", expires = Date.now() + 20000) =>
+    emit({ kind: "cmd.prompt", seq, turn_id: "turn" + seq, text, expires_at_ms: expires });
+  return { ...env, api, receipts, emit, prompt, calls, dialog, toggle, toasts, events };
+}
+
+test("Console uses local approval and correlates user and assistant messages, even across reattach", async t => {
+  const h = await terminal(t);
+  assert.equal(h.readArgs().trim(), "stream attach --console opencode:ses_1");
+  assert.equal(h.receipts()[0].bind_prompt_turns, true);
+  const response = Promise.withResolvers();
+  h.api.client.session.prompt = args => { h.calls.push(args); return response.promise; };
+  h.prompt(1);
+  h.prompt(1);
+  await until(() => h.dialog.open);
+  assert.equal(h.calls.length, 0);
+  h.dialog.props.onConfirm();
+  const [request] = h.calls;
+  assert.equal(request.sessionID, "ses_1");
+  assert.deepEqual(request.parts, [{ type: "text", text: "hello 🌲" }]);
+  const update = sessionID => h.events["message.updated"]({ properties: { info: { sessionID, id: request.messageID, role: "user" } } });
+  update("other");
+  h.prompt(2);
+  await until(() => h.receipts().length === 2);
+  assert.equal(h.receipts()[1].kind, "prompt.cancelled");
+  update("ses_1");
+  await until(() => h.receipts().some(f => f.kind === "prompt.read"));
+  response.resolve({ data: { info: { sessionID: "ses_1", role: "assistant", parentID: request.messageID } } });
+  await until(() => h.receipts().some(f => f.kind === "turn.end"));
+  assert.deepEqual(h.receipts().slice(2), [
+    { kind: "turn.start", turn_id: "turn1" },
+    { kind: "prompt.read", seq: 1, turn_id: "turn1" },
+    { kind: "turn.end", turn_id: "turn1", reason: "completed" },
+  ]);
+  await h.toggle();
+  await h.toggle();
+  await until(() => h.receipts().length === 6);
+  h.prompt(1);
+  await until(() => h.receipts().some(f => f.kind === "prompt.forgotten"));
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.dialog.open, false);
+});
+
+test("Console refuses stale or unsafe prompts, a changed session, denial and late approval after End", async t => {
+  const h = await terminal(t);
+  h.prompt(1, "/model");
+  h.prompt(2, "!echo");
+  h.prompt(3, "late", Date.now() - 1);
+  h.prompt(4);
+  await until(() => h.dialog.open);
+  h.api.route.current.params.sessionID = "other";
+  h.dialog.props.onConfirm();
+  h.api.route.current.params.sessionID = "ses_1";
+  h.prompt(5);
+  await until(() => h.dialog.open);
+  h.dialog.props.onCancel();
+  await until(() => h.receipts().length === 6);
+  assert.deepEqual(h.receipts().filter(f => f.kind === "prompt.cancelled").map(f => f.seq), [1,2,3,4,5]);
+  h.prompt(6);
+  await until(() => h.dialog.open);
+  h.emit({ kind: "cmd.finish" });
+  await until(() => !h.dialog.open);
+  h.dialog.props.onConfirm();
+  assert.equal(h.calls.length, 0);
+});
+
+test("Console rejects a bridge for another session", async t => {
+  const h = await terminal(t, "ses_other");
+  assert.deepEqual(h.receipts(), []);
+  assert.ok(h.toasts.some(t => t.message.includes("unavailable")));
+});
+
+test("an unrelated SDK reply disconnects without inventing a receipt", async t => {
+  const h = await terminal(t);
+  h.api.client.session.prompt = async () => ({
+    data: { info: { sessionID: "ses_1", role: "assistant", parentID: "local" } },
+  });
+  h.prompt(1);
+  await until(() => h.dialog.open);
+  h.dialog.props.onConfirm();
+  await until(() => h.toasts.some(x => x.message.includes("before retrying")));
+  assert.deepEqual(h.receipts().map(x => x.kind), ["permission.mode"]);
+});
+
+test("a web prompt can expire while awaiting local consent", async t => {
+  const h = await terminal(t);
+  h.prompt(1, "review", Date.now() + 400);
+  await until(() => h.dialog.open);
+  await until(() => !h.dialog.open);
+  h.dialog.props.onConfirm();
+  await until(() => h.receipts().length === 2);
+  assert.equal(h.receipts()[1].kind, "prompt.cancelled");
+  assert.equal(h.calls.length, 0);
+});
+
+// Optional contract check in a temporary copy with the SDK installed. No
+// OpenCode process, model provider, network connection or user config.
+if (process.env.ENTIRE_TEST_OPENCODE_SDK === "1") {
+  test("OpenCode SDK sends only the approved text to the attached session", async t => {
+    const { createOpencodeClient } = await import("@opencode-ai/sdk/v2");
+    const h = await terminal(t);
+    const requests = [];
+    h.api.client = createOpencodeClient({
+      baseUrl: "http://localhost:1",
+      fetch: async request => {
+        const body = await request.json();
+        requests.push({ url: new URL(request.url), method: request.method, body });
+        return Response.json({
+          info: { role: "assistant", sessionID: "ses_1", parentID: body.messageID },
+          parts: [],
+        });
+      },
+    });
+    h.prompt(10, "SDK test");
+    await until(() => h.dialog.open);
+    h.dialog.props.onConfirm();
+    await until(() => h.receipts().some(f => f.kind === "turn.end"));
+    assert.equal(requests.length, 1);
+    const [{ url, method, body }] = requests;
+    assert.equal(url.pathname, "/session/ses_1/message");
+    assert.equal(url.searchParams.get("directory"), h.dir);
+    assert.equal(method, "POST");
+    assert.match(body.messageID, /^msg_/);
+    assert.deepEqual(body.parts, [{ type: "text", text: "SDK test" }]);
+    assert.deepEqual(Object.keys(body).sort(), ["messageID", "parts"]);
+  });
+}
