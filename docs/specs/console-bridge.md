@@ -49,3 +49,12 @@ cursor. The separate cancellation event settles the prompt. There is no
 second success event for Stop. If submission wins, the bridge uses the accepted turn ID for Stop and
 checks the original deadline. Adapters own native submission, correlation
 and consent. An agent without a control policy stays watch-only.
+
+## Turn ownership
+
+An adapter without native turn IDs can request `bind_prompt_turns` on its
+first `permission.mode` frame. The bridge checks permissions and reserves an
+ID for each ordinary prompt under the same lock. It sends that ID in
+`cmd.prompt`. A receipt must match the reservation and the active turn before
+Stop or End can target it. Read-only queries reserve no turn. Adapters that
+supply their own IDs, including Claude Code, keep the original behavior.

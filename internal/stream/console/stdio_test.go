@@ -20,6 +20,7 @@ import (
 )
 
 const (
+	testModeFrame   = "permission.mode"
 	testTurnStart   = "turn.start"
 	testTurnEnd     = "turn.end"
 	testDefaultMode = "default"
@@ -509,9 +510,9 @@ func TestRunStdioCommandExpiryAndStop(t *testing.T) {
 	api.waitFor(t, "waiting for mode", func() bool {
 		return api.lastControl != nil && !api.lastControl.On && api.lastControl.Reason == livestream.ControlWaitingForMode
 	})
-	sendIn(stdioInMsg{Kind: "permission.mode", PermissionMode: "future-mode"})
+	sendIn(stdioInMsg{Kind: testModeFrame, PermissionMode: "future-mode"})
 	api.waitFor(t, "unknown mode", func() bool { return !api.lastControl.On && api.lastControl.Reason == livestream.ControlUnknownMode })
-	sendIn(stdioInMsg{Kind: "permission.mode", PermissionMode: testDefaultMode})
+	sendIn(stdioInMsg{Kind: testModeFrame, PermissionMode: testDefaultMode})
 	api.waitFor(t, "enabled after registration", func() bool { return api.lastControl.On })
 
 	// Late decision and late stop must be expired, not forwarded.
@@ -1120,5 +1121,55 @@ func TestLocalTurnCannotBeInterrupted(t *testing.T) {
 	var end stdioOutMsg
 	if len(b.out) != 1 || json.Unmarshal(<-b.out, &end) != nil || end.Kind != testEndMessage || end.TurnID != "" {
 		t.Fatal("local turn must survive Stop and End")
+	}
+}
+
+func TestBoundReceiptCannotClaimLocalTurn(t *testing.T) {
+	t.Parallel()
+	b := stdioBridge{
+		permMode: testDefaultMode, out: make(chan []byte, 4),
+		queue:          newCallQueue(wallClock{}, nil, nil, nil, nil, nil),
+		pendingPrompts: map[int64]submission{},
+	}
+	b.handleInMsg(stdioInMsg{Kind: testModeFrame, PermissionMode: testDefaultMode, BindPromptTurns: true})
+	claims := []livestream.HostPrompt{{Seq: 1, Text: "same"}}
+	b.handleClaimed(claims)
+	var prompt stdioOutMsg
+	if len(b.out) != 1 || json.Unmarshal(<-b.out, &prompt) != nil || prompt.TurnID == "" {
+		t.Fatal("expected a reserved turn ID")
+	}
+	b.handleClaimed(nil)
+	b.handleClaimed(claims)
+	if len(b.out) != 0 {
+		t.Fatal("reissued a pending delivery")
+	}
+	b.handleInMsg(stdioInMsg{Kind: testTurnStart, TurnID: "local-run"})
+	for _, id := range []string{"local-run", prompt.TurnID} {
+		b.handleInMsg(stdioInMsg{Kind: livestream.EventPromptRead, Seq: 1, TurnID: id})
+		if b.webTurn() != "" || len(b.pendingPrompts) != 1 {
+			t.Fatal("mismatched receipt consumed the claim or authorized local control")
+		}
+	}
+	b.handleInMsg(stdioInMsg{Kind: testTurnStart, TurnID: prompt.TurnID})
+	b.handleInMsg(stdioInMsg{Kind: livestream.EventPromptRead, Seq: 1, TurnID: prompt.TurnID})
+	if b.webTurn() != prompt.TurnID || len(b.pendingPrompts) != 0 {
+		t.Fatal("matching receipt did not establish web ownership")
+	}
+}
+
+func TestReservationUsesCurrentPermission(t *testing.T) {
+	t.Parallel()
+	b := stdioBridge{pendingPrompts: map[int64]submission{}, bindPromptTurns: true}
+	claim := livestream.HostPrompt{Seq: 1, Text: "hello"}
+	for mode, want := range map[string]string{permModeBypass: livestream.PromptBypass, "": livestream.PromptWebOff} {
+		b.permMode = mode
+		if frame, why := b.reservePrompt(claim); why != want || frame.Kind != "" || len(b.pendingPrompts) != 0 {
+			t.Fatalf("mode %q produced %q, %q", mode, frame.Kind, why)
+		}
+	}
+	b.permMode = testDefaultMode
+	frame, why := b.reservePrompt(claim)
+	if why != "" || frame.TurnID == "" || b.pendingPrompts[claim.Seq].turnID != frame.TurnID {
+		t.Fatal("enabled prompt missing its reservation")
 	}
 }
