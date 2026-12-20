@@ -29,6 +29,8 @@ const attachAbout = `Attaches to an already-running Claude, Pi, Droid, Cursor, C
 OpenCode session in this checkout and streams its transcript to Entire,
 live, without launching the agent. Plain attach and --detach are watch-only.
 Only --console accepts web controls through the invoking plugin.
+Start /entire console inside Claude Code or Pi. Pi keeps tool approval
+local and accepts /model only as a read-only query.
 Attaching uploads the
 whole session so far with built-in, repository, and user redaction rules
 applied.
@@ -87,7 +89,10 @@ func attachFromEnv() (agent, id string, err error) {
 
 // Only agents with a targeted Stop and an explicit control policy can host.
 func consoleControls(agentName string) (console.Controls, bool) {
-	if agentName == claude.Name {
+	switch agentName {
+	case pi.Name:
+		return console.Controls{AllowedSlashCommands: pi.ConsoleCommands(), NoCommandArgs: true}, true
+	case claude.Name:
 		return console.Controls{RemoteDecisions: true, AllowedSlashCommands: claude.ConsoleCommands()}, true
 	}
 	return console.Controls{}, false

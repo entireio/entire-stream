@@ -35,8 +35,6 @@ check_sdk() (
 }
 JSON
 	./node_modules/.bin/tsc
-	# Load the named adapter while the installed default stays watch-only.
-	echo 'export { consoleExtension as default } from "./.pi/extensions/entire-stream.ts";' > adapter.ts
 	PI_CODING_AGENT_DIR="$PWD/agent" PI_SDK_SCOPE="$scope" node --test pi-sdk.mjs
 )
 
