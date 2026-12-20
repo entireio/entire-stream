@@ -58,3 +58,28 @@ ID for each ordinary prompt under the same lock. It sends that ID in
 `cmd.prompt`. A receipt must match the reservation and the active turn before
 Stop or End can target it. Read-only queries reserve no turn. Adapters that
 supply their own IDs, including Claude Code, keep the original behavior.
+
+## Pi extension
+
+The installed default remains watch-only. The named `consoleExtension` adapter
+is exercised against the shared bridge in tests. Its contract below applies
+only with a binary that enables Pi in `attach --console`.
+
+End interrupts only a confirmed web turn on this connection, discards any held follow-up and leaves Pi running locally.
+
+The user starts `/entire console` from an interactive idle session and confirms locally. The extension owns the child pipes, verifies the ready session ID, then enables the default mode with a local prompt before each web-originated tool call. A missing UI or a disconnected host denies those tools. The watch-only tool cannot start Console.
+
+Pi requests [turn ownership](#turn-ownership) before accepting prompts. Update the stream binary before installing the extension, since Pi refuses unbound submissions.
+
+Pi receives a single `sendUserMessage` invocation per accepted sequence. The extension remembers the highest sequence per session for its lifetime, including reconnects. A replay from an earlier connection releases the new bridge’s pending sequence with `prompt.forgotten` without retrying or claiming delivery. Only a correlated user `message_start` reports a prompt read. A swallowed input times out and disconnects without claiming success. One follow-up can wait outside Pi until the turn succeeds or the original command expires. The bridge sends `cmd.withdraw` with the prompt sequence when Stop races delivery. A withdrawn prompt reports `prompt.cancelled` with reason `stopped`. If Pi already accepted it, Stop targets the correlated agent run by ID. Ending the web session leaves Pi open.
+
+The read-only `/model` command works during a turn without entering Pi’s input queue. It returns the current model ID or `unavailable` when it cannot be represented by the API. Pi's selection API persists a default, so the adapter refuses arguments and never invokes it.
+
+Each web turn retains its delivery (connection and prompt sequence) until agent end. Pi requires extension-sourced input, the same async invocation at agent start and user message start, and the reserved turn ID. Until confirmed, a candidate turn cannot use tools or be interrupted from the web. A missing match while a submission is pending blocks tools. A timed-out or disconnected submission can still resume inside Pi, so the extension requires local approval for unattributed tools in that session until reload. A known disconnected web turn cannot use tools.
+
+Run `mise run test:pi-console` to check the Go round trip and the installed
+extension. CI uses the same task. It type-checks the extension in strict
+mode against both Pi SDK generations in separate temporary checkouts.
+Each SDK loads the extension through its own loader. An offline model
+exercises real input, abort and tool dispatch, including local approval,
+withdrawal, reconnect replay and a read-only model query during a local turn.

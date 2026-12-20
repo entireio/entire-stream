@@ -22,6 +22,8 @@ jobs:
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
       - name: Unit tests
         run: mise run test:ci
+      - name: Pi Console protocol and SDK isolation
+        run: mise run test:pi-console
       - name: OpenCode plugin tests
         run: mise exec node@22.18.0 -- node --test plugins/opencode/entire-stream.test.mjs
 

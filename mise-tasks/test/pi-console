@@ -1,0 +1,44 @@
+#!/bin/sh
+#MISE description="Exercise Pi Console over stdio and in a temporary Pi SDK session"
+#MISE tools={ node = "24.12.0" }
+set -eu
+
+# Check the runtime up front so the Go fixtures cannot silently skip in CI.
+node --experimental-strip-types -e 'if (+process.versions.node.split(".")[0] < 24) process.exit(1)'
+go test -race -count=1 -run '^TestPiConsole(Protocol|RoundTrip)$' ./internal/agentguide ./internal/stream/console
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+go build -o "$work/entire-stream" ./cmd/entire-stream
+
+# Keep the two generations isolated so neither can resolve the other's types.
+check_sdk() (
+	scope=$1
+	version=$2
+	echo "Testing $scope/pi-coding-agent@$version"
+	mkdir "$work/$version"
+	cp internal/agentguide/testdata/pi-sdk.mjs "$work/$version/"
+	cd "$work/$version"
+	git init -q
+	"$work/entire-stream" init-agents --pi
+	npm install --prefix "$PWD" --ignore-scripts --no-audit --no-fund --no-save --no-package-lock \
+		typescript@5.9.3 @types/node@24.10.1 "$scope/pi-coding-agent@$version" "$scope/pi-ai@$version"
+	# The installed extension retains its historical type-only import.
+	cat >tsconfig.json <<JSON
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "skipLibCheck": true,
+    "module": "NodeNext", "target": "ES2022", "types": ["node"],
+    "paths": { "@mariozechner/pi-coding-agent": ["./node_modules/$scope/pi-coding-agent/dist/index.d.ts"] }
+  },
+  "files": [".pi/extensions/entire-stream.ts"]
+}
+JSON
+	./node_modules/.bin/tsc
+	# Load the named adapter while the installed default stays watch-only.
+	echo 'export { consoleExtension as default } from "./.pi/extensions/entire-stream.ts";' > adapter.ts
+	PI_CODING_AGENT_DIR="$PWD/agent" PI_SDK_SCOPE="$scope" node --test pi-sdk.mjs
+)
+
+check_sdk @mariozechner 0.70.2
+check_sdk @earendil-works 1.10.0
