@@ -412,7 +412,7 @@ func TestRunStdioEndToEnd(t *testing.T) {
 	const dangling = "req-at-turn-end"
 	ask := stdioInMsg{Kind: permissionAsk, RequestID: dangling, Tool: "Read", Summary: "README.md"}
 	sendIn(ask)
-	sendIn(stdioInMsg{Kind: testTurnEnd, TurnID: "t1", Reason: "completed"})
+	sendIn(stdioInMsg{Kind: testTurnEnd, TurnID: "t1", Reason: testCompleted})
 	api.waitFor(t, "turn end expires pending permission", func() bool { return api.resolved[dangling] == expiredTurnEnd })
 	sendIn(stdioInMsg{Kind: permissionResolved, RequestID: dangling, Expired: expiredTurnEnd})
 	api.waitFor(t, "idle phase", func() bool {

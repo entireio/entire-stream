@@ -3,7 +3,7 @@ import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import Console from "./console.ts";
+import { fakeTerminal } from "./fake-terminal.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import EntireStreamPlugin from "./entire-stream.ts";
 
@@ -348,28 +348,7 @@ exec "${process.execPath}" driver.cjs
   writeFileSync(file("receipts"), "");
   const receipts = () => readFileSync(file("receipts"), "utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
   const emit = (frame) => appendFileSync(file("commands"), JSON.stringify(frame) + "\n");
-  let dispose, toggle, onClose;
-  const events = {};
-  const calls = [];
-  const toasts = [];
-  const dialog = {
-    open: false,
-    replace(render, close) { this.open = true; this.props = render(); onClose = close; },
-    clear() { this.open = false; onClose?.(); },
-  };
-  const api = {
-    command: { register(fn) { toggle = fn()[0].onSelect; return () => {}; } },
-    event: { on(name, fn) { events[name] = fn; return () => delete events[name]; } },
-    lifecycle: { signal: new AbortController().signal, onDispose(fn) { dispose = fn; } },
-    route: { current: { name: "session", params: { sessionID: "ses_1" } } },
-    state: { path: { directory: env.dir }, session: { get: () => ({ directory: env.dir }), status: () => undefined } },
-    ui: { dialog, DialogConfirm: props => props, toast: body => toasts.push(body) },
-    client: { session: { prompt: async args => {
-      calls.push(args);
-      return { data: { info: { role: "assistant", sessionID: args.sessionID, parentID: args.messageID } } };
-    } } },
-  };
-  await Console.tui(api);
+  const { api, toggle, dispose, calls, dialog, toasts, events } = await fakeTerminal(env.dir, "ses_1");
   t.after(() => dispose());
   await toggle();
   if (readyID === "ses_1") await until(() => receipts().length > 0);

@@ -13,6 +13,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/claude"
 )
 
+const testCompleted = "completed"
 const testModelCmd = "/model"
 
 // Run the shipped plugin hooks against the real stdio bridge. Only the
@@ -56,7 +57,7 @@ func TestPluginRoundTrip(t *testing.T) { //nolint:paralleltest // changes proces
 		t.Fatalf("unexpected model acknowledgement: %s", api.events[8].Body)
 	}
 	// The API accepts completed/interrupted/failed, not Claude's reason names.
-	for index, reason := range map[int]string{1: "completed", 6: "interrupted"} {
+	for index, reason := range map[int]string{1: testCompleted, 6: "interrupted"} {
 		var body struct {
 			Reason string `json:"reason"`
 		}
@@ -184,5 +185,38 @@ func TestMalformedCommandResultKeepsReceipt(t *testing.T) {
 	var msg stdioInMsg
 	if err := json.Unmarshal([]byte(`{"kind":"prompt.read","seq":8,"command_result":{"kind":"usage","tokens":"bad"}}`), &msg); err != nil || msg.Seq != 8 {
 		t.Fatalf("lost receipt for invalid measurement: %v", err)
+	}
+}
+
+func TestOpenCodeConsoleRoundTrip(t *testing.T) { //nolint:paralleltest // changes process-wide redaction rules
+	api, end := runPlugin(t, "OpenCode", Controls{DisableStop: true}, "testdata/opencode.mjs")
+	seq := api.queuePrompt("from web")
+	api.waitFor(t, "OpenCode completion", func() bool {
+		return len(api.events) >= 3
+	})
+	end()
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	want := []string{testTurnStart, livestream.EventPromptRead, testTurnEnd}
+	if len(api.events) != len(want) {
+		t.Fatalf("unexpected events: %+v", api.events)
+	}
+	var turn string
+	for i, event := range api.events {
+		var body struct {
+			Seq    int64  `json:"seq"`
+			Turn   string `json:"turn_id"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(event.Body, &body); err != nil || event.Kind != want[i] || body.Turn == "" || (i > 0 && turn != body.Turn) {
+			t.Fatalf("unexpected OpenCode event %d: %+v", i, event)
+		}
+		turn = body.Turn
+		if event.Kind == livestream.EventPromptRead && body.Seq != seq {
+			t.Fatalf("read wrong prompt: %d", body.Seq)
+		}
+		if event.Kind == testTurnEnd && body.Reason != testCompleted {
+			t.Fatalf("unexpected end: %s", body.Reason)
+		}
 	}
 }

@@ -63,7 +63,7 @@ temporary copy with the SDK on its module path.
 
 ```sh
 work=$(mktemp -d)
-cp plugins/opencode/*.ts plugins/opencode/entire-stream.test.mjs "$work/"
+cp plugins/opencode/*.ts plugins/opencode/*.mjs "$work/"
 npm install --prefix "$work" --ignore-scripts --no-save --no-package-lock @opencode-ai/sdk@1.18.30
 ENTIRE_TEST_OPENCODE_SDK=1 node --test "$work/entire-stream.test.mjs"
 ```
