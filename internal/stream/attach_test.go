@@ -21,7 +21,6 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
-	"github.com/entireio/entire-stream/internal/stream/console"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
@@ -297,14 +296,12 @@ func TestAttachAllOtherAgents(t *testing.T) {
 }
 
 func TestConsoleSlashCommands(t *testing.T) {
-	var cfg console.StdioConfig
-	configureConsoleCommands(claude.Name, &cfg)
-	if got := cfg.AllowedSlashCommands; !slices.Equal(got, []string{"/compact", "/cost", "/model", "/usage"}) {
+	cfg, ok := consoleControls(claude.Name)
+	if got := cfg.AllowedSlashCommands; !ok || !cfg.RemoteDecisions || !slices.Equal(got, []string{"/compact", "/cost", "/model", "/usage"}) {
 		t.Fatalf("unexpected Claude console commands: %v", got)
 	}
-	var other console.StdioConfig
-	configureConsoleCommands(codex.Name, &other)
-	if got := other.AllowedSlashCommands; len(got) != 0 || other.FilterCommandResult != nil {
+	other, ok := consoleControls(codex.Name)
+	if got := other.AllowedSlashCommands; ok || len(got) != 0 || other.RemoteDecisions {
 		t.Fatalf("unexpected commands for another agent: %v", got)
 	}
 }
@@ -528,8 +525,8 @@ func driveConsoleShutdown(t *testing.T, shutdown, expected, transcript, repo, id
 			var reply struct {
 				Kind string `json:"kind"`
 			}
-			if err := json.NewDecoder(reader).Decode(&reply); err != nil || reply.Kind != "cmd.end" {
-				t.Fatalf("expected cmd.end, got %v (%v)", reply, err)
+			if err := json.NewDecoder(reader).Decode(&reply); err != nil || reply.Kind != "cmd.finish" {
+				t.Fatalf("expected cmd.finish, got %v (%v)", reply, err)
 			}
 		}
 	}
@@ -591,17 +588,22 @@ func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
 	if ids := e.in.StreamIDs(id); len(ids) != 1 || ids[0] != first {
 		t.Fatalf("restarted %v", ids)
 	}
-	wire := bytes.Join(e.in.Received(), nil)
+	// Cancellation can race a reply and cause a legitimate HTTP retry.
+	// Count the events the ingest actually stored for this stream.
+	stored, err := json.Marshal(e.in.Events(id))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, text := range []string{"message 1", "message 2", "message 3"} {
-		if bytes.Count(wire, []byte(text)) != 1 {
-			t.Fatalf("wrong number of %s: %s", text, wire)
+		if bytes.Count(stored, []byte(text)) != 1 {
+			t.Fatalf("wrong number of %s: %s", text, stored)
 		}
 	}
 }
 
 func TestConsoleUnsupportedAgent(t *testing.T) {
 	t.Parallel()
-	for _, ref := range []string{"pi:abc", "opencode:abc"} {
+	for _, ref := range []string{"codex:abc", "opencode:abc"} {
 		err := Run(t.Context(), []string{attachCmd, consoleFlagTest, ref}, strings.NewReader(""), io.Discard, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "--console is not supported") {
 			t.Fatalf("%s: %v", ref, err)

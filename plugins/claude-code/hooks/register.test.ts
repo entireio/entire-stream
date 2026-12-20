@@ -575,14 +575,14 @@ test("console mode starts, submits prompts, stops turns, and ends cleanly", asyn
   await $.turn.start({ text: "then run tests", turnId: "t-2" });
   expect(c.sent.some((m) => m.kind === "prompt.read")).toBe(false);
 
-  // Web stop -> $.turn.abort.
+  // Even an exact ID cannot authorize interrupting an unstamped turn.
   c.pushStdout({ kind: "cmd.stop", turn_id: "t-2" });
   await clock.settle();
-  expect(c.aborted).toEqual(["t-2"]);
+  expect(c.aborted).toEqual([]);
 
-  // Web end -> aborts active turn, closes bridge, clears status, logs notice.
-  c.pushStdout({ kind: "cmd.end" });
+  c.pushStdout({ kind: "cmd.finish", turn_id: "t-2" });
   await clock.settle();
+  expect(c.aborted).toEqual([]);
   expect(c.closed).toBe(true);
   expect(w.statuses.at(-1)).toBeUndefined();
   expect(w.logs.some((l) => l.includes("console ended from entire.com"))).toBe(true);
@@ -954,6 +954,7 @@ test("legacy Stop cannot abort an identical unstamped turn", async ($, on) => {
   await entire($, "console");
   c.pushStdout({ kind: "cmd.prompt", seq: 42, text: "run checks" });
   c.pushStdout({ kind: "cmd.stop_prompt", seq: 42 });
+  c.pushStdout({ kind: "cmd.withdraw", seq: 42, expires_at_ms: 5000 });
   await clock.settle();
   await $.turn.start({ text: "native", turnId: "local" });
   expect(c.aborted).toEqual([]);
@@ -1196,6 +1197,27 @@ test("off cancels a web prompt waiting on a busy turn", async ($, on) => {
   expect(c.submitted).toEqual([]);
 });
 
+test("withdraw only cancels a queued prompt before its deadline", async ($, on) => {
+  const w = world(on, [], SID);
+  const c = consoleWorld(on, w, [{ kind: "ready", session_id: SID, host_id: "h" }]);
+  const clock = mock.clock(on);
+  await entire($, "console");
+  await $.turn.start({ text: "local", turnId: "local" });
+  c.pushStdout({ kind: "cmd.prompt", seq: 1, text: "withdraw me" });
+  c.pushStdout({ kind: "cmd.prompt", seq: 2, text: "keep me" });
+  await clock.advance(100);
+  c.pushStdout({ kind: "cmd.withdraw", seq: 2, expires_at_ms: 50 });
+  c.pushStdout({ kind: "cmd.withdraw", seq: 1, expires_at_ms: 5000 });
+  c.pushStdout({ kind: "cmd.withdraw", seq: 1, expires_at_ms: 5000 });
+  await clock.settle();
+  await $.turn.complete({ turnId: "local", answer: "", durationMs: 100, isAborted: false, reason: "answer" });
+  await clock.advance(200);
+  expect(c.submitted).toEqual(["keep me"]);
+  expect(c.aborted).toEqual([]);
+  expect(c.sent.filter((m) => m.seq === 1)).toEqual([{ kind: "prompt.cancelled", seq: 1, why: "stopped" }]);
+  await entire($, "off");
+});
+
 test("the bridge deadline expires a busy claim and accepts a fresh idle claim", async ($, on) => {
   const w = world(on, [], SID);
   const c = consoleWorld(on, w, [{ kind: "ready", session_id: SID, host_id: "h" }]);
@@ -1287,4 +1309,23 @@ test("ignores a page command before the bridge is ready", async ($, on) => {
   await clock.settle();
   expect(c.submitted).toEqual([]);
   await entire($, "off");
+});
+
+test("End interrupts only the plugin-stamped web turn", async ($, on) => {
+  const w = world(on, [], SID);
+  const c = consoleWorld(on, w, [{ kind: "ready", session_id: SID, host_id: "h" }]);
+  const clock = mock.clock(on);
+  mock.session(on);
+  await entire($, "console");
+  c.pushStdout({ kind: "cmd.prompt", seq: 1, text: "from web" });
+  await clock.settle();
+  await $.session.append({
+    uuid: SID, door: "prompt", origin: { kind: "plugin", name: "entire-stream" },
+    message: { type: "user", content: [{ type: "text", text: "from web" }] },
+  });
+  await $.turn.start({ text: "from web", turnId: "web" });
+  c.pushStdout({ kind: "cmd.finish", turn_id: "web" });
+  await clock.settle();
+  expect(c.aborted).toEqual(["web"]);
+  expect(c.closed).toBe(true);
 });

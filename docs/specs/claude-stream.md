@@ -1549,6 +1549,9 @@ attach are watch-only. Only a plugin explicitly starting `--console` opens
 the control bridge. The API authenticates the session owner before accepting
 page commands. The bridge rejects shell-mode input beginning with `!` and
 checks commands against the current host, turn and permission requests.
+Claude withdraws a prompt still waiting for idle by sequence. Once submitted,
+only a matching turn ID can be stopped. See the [bridge contract](console-bridge.md)
+for the acknowledgement and deadline rules.
 
 - With `<agent>:<session-id>` (from `entire stream list --unstreamed` or
   `entire stream list`), it validates the reference via `parseRef` and
@@ -1651,7 +1654,9 @@ An optional Claude Code plugin module registers `/entire` with `/entire stream`,
   reports `prompt.read` only when Claude stamps a main user row with this
   plugin's origin and the next main turn matches the submitted text or the
   exact attributed row Claude appended for that submission.
-- A Stop expires after 30 seconds and must name the current turn to abort it.
+- A Stop expires after 30 seconds. Stop and End may interrupt only the current
+  turn matched to a stamped web submission. End still closes the attachment
+  when the active turn is local or its origin is unknown.
   Independently, the plugin tracks an accepted prompt for up to five minutes
   so a later turn can still report it read. Losing this association releases
   the queue slot without claiming cancellation or extending Stop.
