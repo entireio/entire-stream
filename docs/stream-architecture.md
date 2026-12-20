@@ -79,7 +79,7 @@ Install from the marketplace or load with `claude --plugin-dir plugins/claude-co
 The plugin writes nothing to Claude's settings. It starts a child only on request.
 `/entire stream` spawns a watch-only attach. `/entire console` opens
 `entire stream attach --console claude:<id>` with a bidirectional NDJSON pipe.
-The attach command accepts `--console` only for Claude Code and Pi. The Claude bridge lists its supported actions and native slash
+The attach command accepts `--console` for Claude Code, Pi and OpenCode. The Claude bridge lists its supported actions and native slash
 commands in `agent.capabilities` on registration and subsequent state reports.
 These describe what the adapter implements. The current permission mode
 separately determines whether web controls are available. A mode change
@@ -123,6 +123,11 @@ local tool approval and keeps one follow-up outside its input queue until
 the current turn succeeds. See the [Pi adapter contract](specs/console-bridge.md#pi-extension).
 
 `plugins/opencode/` is the matching optional OpenCode 1.x plugin (copied to `~/.config/opencode/plugins/entire-stream.ts` or `.opencode/plugins/entire-stream.ts`): it registers `/entire` (`stream`, `stream off`, `stream status`) via `config` and `command.execute.before`, spawns `entire stream attach opencode:<id>` via `node:child_process`, tracks streams per session ID, and stops the full process tree on `/entire stream off`, `session.deleted`, `server.instance.disposed`, or `dispose()`.
+
+The separate [OpenCode TUI module](specs/console-bridge.md#opencode-terminal-console)
+shares that child lifecycle and the Go Console bridge. It gates web prompts
+on local review and supports End. It cannot safely interrupt a single turn,
+so the bridge disables Stop and expires unsupported requests from older pages.
 
 ### Protocol: `livestream`
 

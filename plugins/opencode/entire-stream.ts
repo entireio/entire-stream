@@ -120,6 +120,7 @@ function signalTree(child: ChildProcess, sig: "SIGTERM" | "SIGKILL", sync = fals
 }
 
 type PluginOptions = {
+	connectConsole?: (state: StreamState, ready: () => void, disconnect: () => void) => void;
 	startTimeoutMs?: number;
 	stopWaitMs?: number;
 };
@@ -133,6 +134,9 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 		typeof options?.stopWaitMs === "number" && options.stopWaitMs > 0
 			? options.stopWaitMs
 			: STOP_WAIT_MS;
+	// Only the separate terminal UI module supplies a function. Server plugin
+	// configuration and slash command arguments cannot opt into control.
+	const connect = typeof options?.connectConsole === "function" ? options.connectConsole : undefined;
 	const streams = new Map<string, StreamState>();
 	const stopping = new Map<string, Promise<void>>();
 	const generations = new Map<string, number>();
@@ -254,12 +258,12 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 			};
 		}
 
-		const child = spawn("entire", ["stream", "attach", `opencode:${sessionId}`], {
+		const child = spawn("entire", ["stream", "attach", ...(connect ? ["--console"] : []), `opencode:${sessionId}`], {
 			cwd: directory,
 			shell: false,
 			detached: !IS_WIN,
 			windowsHide: true,
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: [connect ? "pipe" : "ignore", "pipe", "pipe"],
 		});
 		const state: StreamState = { child, sessionId, live: false, link: null, stopped: false, failed: false };
 		streams.set(sessionId, state);
@@ -292,8 +296,15 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 				finishStart({ ok: true, link: parsed.url });
 			}
 		};
-		child.stdout?.on("data", onChunk);
-		child.stderr?.on("data", onChunk);
+		if (connect) {
+			connect(state, () => finishStart({ ok: true, link: state.link }), () => {
+				if (streams.get(sessionId) === state) void stopSession(sessionId);
+			});
+			child.stderr?.resume();
+		} else {
+			child.stdout?.on("data", onChunk);
+			child.stderr?.on("data", onChunk);
+		}
 
 		child.on("error", (err: NodeJS.ErrnoException) => {
 			state.failed = true;
@@ -316,6 +327,12 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 				streams.delete(sessionId);
 			}
 			if (state.failed) return;
+			if (connect && !state.stopped) {
+				const msg = "Console disconnected. Check Entire and the server, then retry /entire-console.";
+				if (!settled) finishStart({ ok: false, msg });
+				else void toast(msg, "warning");
+				return;
+			}
 			if (!settled) {
 				finishStart({
 					ok: false,
@@ -333,6 +350,10 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 
 		const res = await started;
 		if ("timeout" in res) {
+			if (connect) {
+				if (streams.get(sessionId) === state) await stopSession(sessionId);
+				return { message: "Console startup timed out.", variant: "error" };
+			}
 			return {
 				message:
 					"Still starting the stream in the background (starting with the conversation so far; with built-in, repository, and user redaction rules applied). Run /entire stream status to check, or /entire stream off to stop.",
@@ -340,6 +361,7 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 			};
 		}
 		if (res.ok) {
+			if (connect) return { message: "Console connected. " + (res.link ?? ""), variant: "success" };
 			return {
 				message: res.link
 					? `Streaming to Entire (starting with the conversation so far; with built-in, repository, and user redaction rules applied): ${res.link}. Run /entire stream off to stop.`
@@ -385,6 +407,17 @@ const EntireStreamPlugin = async ({ directory, client }: PluginInput, options?: 
 	};
 
 	return {
+		...(connect && {
+			toggleConsole: async (id: string) => {
+				if (streams.has(id)) {
+					await stopSession(id);
+					await toast("Console disconnected.");
+				} else {
+					const result = await startSession(id);
+					await toast(result.message, result.variant);
+				}
+			},
+		}),
 		config: async (cfg: PluginConfig) => {
 			cfg.command ??= {};
 			cfg.command.entire = {

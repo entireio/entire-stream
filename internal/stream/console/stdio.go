@@ -39,6 +39,7 @@ const (
 type Controls struct {
 	AllowedSlashCommands []string
 	NoCommandArgs        bool // query-only adapters must never receive command arguments
+	DisableStop          bool // adapter cannot interrupt a specific turn
 	RemoteDecisions      bool
 }
 
@@ -255,7 +256,7 @@ func RunStdio(ctx context.Context, cfg StdioConfig, in io.Reader, out io.Writer)
 	initCtrl := controlForMode(initMode)
 
 	agentInfo := &livestream.HostAgent{Name: cfg.AgentName, Version: cfg.AgentVersion,
-		Capabilities: &livestream.HostCapabilities{Prompt: true, Stop: true, Decision: cfg.RemoteDecisions, End: true, Commands: cfg.AllowedSlashCommands},
+		Capabilities: &livestream.HostCapabilities{Prompt: true, Stop: !cfg.DisableStop, Decision: cfg.RemoteDecisions, End: true, Commands: cfg.AllowedSlashCommands},
 	}
 	reg, err := registerHostWithWait(ctx, cfg.Client, cfg.SessionID, livestream.HostRegister{
 		HostID:  hostID,
@@ -662,7 +663,7 @@ func (b *stdioBridge) handleCommands(cmds []livestream.HostCommand) bool {
 				b.report("console: ignored malformed permission decision")
 			}
 		case livestream.CommandStop:
-			if cmd.AgeMS > maxCommandAgeMS {
+			if b.cfg.DisableStop || cmd.AgeMS > maxCommandAgeMS {
 				b.expireCommand(cmd.Seq)
 				continue
 			}

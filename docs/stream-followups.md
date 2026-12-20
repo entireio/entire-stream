@@ -1579,3 +1579,11 @@ Edge cases, checks and tidying.
   checks that neither connection claims a receipt for the delayed turn.
   Repeat through staging login and the web UI when the host registration and
   Console event routes are deployed (both returned HTTP 404).
+
+- **172. Verify OpenCode Console on staging.** _(Integration tests)_
+  Once staging serves host registration, check terminal command discovery,
+  local review, web delivery, reconnect and End in a manual session. The fake
+  executable and SDK HTTP tests cannot establish terminal focus or staging
+  behavior. Keep automated tests independent of a real OpenCode installation.
+  Revisit Stop in `plugins/opencode/console.ts` when OpenCode can interrupt a
+  specific turn without risking a subsequent local turn.
