@@ -367,3 +367,59 @@ func TestAttachAllOtherAgents(t *testing.T) {
 		verifyAttach(t, e.in, "opencode:"+id, id, "OpenCode")
 	})
 }
+
+func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	path := e.transcript(e.repo, id)
+	run := func(want string) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var out, errout streamtest.SyncBuffer
+		done := make(chan error, 1)
+		go func() { done <- Run(ctx, []string{attachCmd, "claude:" + id}, strings.NewReader(""), &out, &errout) }()
+		streamtest.WaitFor(t, want, func() bool {
+			for _, body := range e.in.Events(id) {
+				if bytes.Contains(body, []byte(want)) {
+					return true
+				}
+			}
+			return false
+		})
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("%v %s", err, errout.String())
+		}
+	}
+	streamtest.AppendTo(t, path, streamtest.ClaudeLine(e.repo, id, 1))
+	run("message 1")
+	state := filepath.Join(e.repo, agentrun.StreamsDir, id+".json")
+	data, err := os.ReadFile(state)
+	if err != nil || !bytes.Contains(data, []byte("claude/3")) {
+		t.Fatalf("missing saved format: %v", err)
+	}
+	// The initial user-only transcript is identical under either parser.
+	if err := os.WriteFile(state, bytes.ReplaceAll(data, []byte("claude/3"), []byte("claude/2")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := e.in.StreamIDs(id)[0]
+	// On a resumed legacy stream the original text must still be emitted,
+	// not the plugin text which a fresh claude/3 parser would substitute.
+	row := strings.Replace(streamtest.ClaudeLine(e.repo, id, 2), `"message":`,
+		`"origin":{"kind":"plugin","name":"entire-stream"},"pluginPrompt":{"name":"entire-stream","text":"unwrapped"},"message":`, 1)
+	streamtest.AppendTo(t, path, row)
+	run("message 2")
+	streamtest.AppendTo(t, path, streamtest.ClaudeLine(e.repo, id, 3))
+	run("message 3")
+	if ids := e.in.StreamIDs(id); len(ids) != 1 || ids[0] != first {
+		t.Fatalf("restarted %v", ids)
+	}
+	wire := bytes.Join(e.in.Received(), nil)
+	for _, text := range []string{"message 1", "message 2", "message 3"} {
+		if bytes.Count(wire, []byte(text)) != 1 {
+			t.Fatalf("wrong number of %s: %s", text, wire)
+		}
+	}
+}

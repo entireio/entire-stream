@@ -320,13 +320,15 @@ func (f *follower) start(t *tracked) {
 	}
 	st, name := t.store, t.name
 	tr := sessionsource.Transcript{
-		SessionID:  t.id,
-		Agent:      AgentName,
-		CWD:        f.cfg.Repo,
-		NewAdapter: NewAdapter,
-		Open:       func() (*os.File, error) { return st.openRead(name) },
-		Edits:      f.edits,
-		FormatTag:  formatQueued,
+		SessionID:          t.id,
+		Agent:              AgentName,
+		CWD:                f.cfg.Repo,
+		NewAdapter:         NewAdapter,
+		Open:               func() (*os.File, error) { return st.openRead(name) },
+		Edits:              f.edits,
+		FormatTag:          formatQueued,
+		PreviousFormatTag:  "claude/2",
+		NewPreviousAdapter: newQueuedOnlyAdapter,
 	}
 	if t.child {
 		tr.ParentSessionID = f.root.id

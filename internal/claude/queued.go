@@ -10,27 +10,36 @@ import (
 )
 
 // formatQueued is the stream format's tag (Transcript.FormatTag) of a
-// Claude session whose queued prompts are sent as user messages. A stream
-// recorded before (no tag) starts again once from seq 1: resumed, its
-// later events would otherwise be renumbered.
-const formatQueued = "claude/2"
+// Claude session whose queued prompts are sent as user messages and whose
+// entire-stream pluginPrompt wrappers are unwrapped. Open claude/2 streams keep their original parser.
+const formatQueued = "claude/3"
 
-// queuedMarker is in every line that holds a queued_command attachment; a
-// byte search for it skips the other lines without parsing them.
-var queuedMarker = []byte("queued_command")
+// queuedMarker is in every line that holds a queued_command attachment;
+// pluginPromptMarker is in every line written from a plugin-submitted prompt.
+// A byte search skips other lines without parsing them.
+var (
+	queuedMarker       = []byte("queued_command")
+	pluginPromptMarker = []byte("pluginPrompt")
+)
 
 // adapter is the CLI's Claude adapter, fed each prompt Claude took from
 // its queue mid-turn as the user entry it would otherwise have been.
 type adapter struct {
-	inner   *transcript.JSONLAdapter
-	partial []byte // an incomplete line, held until its newline is fed
+	inner     *transcript.JSONLAdapter
+	normalize func([]byte) []byte
+	partial   []byte // an incomplete line, held until its newline is fed
 }
 
 // NewAdapter returns the adapter of a Claude transcript: the CLI's
 // transcript.NewClaudeAdapter, with each queued prompt (queuedAsUser) a
 // user message where Claude took it.
 func NewAdapter() sessionsource.Adapter {
-	return &adapter{inner: transcript.NewClaudeAdapter()}
+	return &adapter{inner: transcript.NewClaudeAdapter(), normalize: normalizeLine}
+}
+
+// newQueuedOnlyAdapter reproduces claude/2, including any original plugin wrapper.
+func newQueuedOnlyAdapter() sessionsource.Adapter {
+	return &adapter{inner: transcript.NewClaudeAdapter(), normalize: queuedAsUser}
 }
 
 // Feed reads chunk's complete lines (sessionsource feeds one at a time) and
@@ -50,7 +59,7 @@ func (a *adapter) Feed(chunk []byte) []transcript.Record {
 			line = append(a.partial, line...)
 			a.partial = nil
 		}
-		out = append(out, a.inner.Feed(queuedAsUser(line))...)
+		out = append(out, a.inner.Feed(a.normalize(line))...)
 	}
 	return out
 }
@@ -59,14 +68,18 @@ func (a *adapter) Feed(chunk []byte) []transcript.Record {
 // it: transcript.Convert of it is the fold of the adapter's records of src
 // (stream-replay --check compares the server's snapshot with it).
 func Export(src []byte) []byte {
-	if !bytes.Contains(src, queuedMarker) {
+	if !bytes.Contains(src, queuedMarker) && !bytes.Contains(src, pluginPromptMarker) {
 		return src
 	}
 	out := make([]byte, 0, len(src))
 	for line := range bytes.Lines(src) {
-		out = append(out, queuedAsUser(line)...)
+		out = append(out, normalizeLine(line)...)
 	}
 	return out
+}
+
+func normalizeLine(line []byte) []byte {
+	return unwrapPluginPrompt(queuedAsUser(line))
 }
 
 // queuedEntry is what queuedAsUser reads of a transcript line.
