@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TGiTgpUkBBf5BBCsipTCjX",
+  "agent_id": "a2e409522ceb0b423",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-api 1288 host routes",
+  "token_usage": {
+    "input_tokens": 96,
+    "cache_creation_tokens": 219193,
+    "cache_read_tokens": 7426327,
+    "output_tokens": 32778,
+    "api_call_count": 48
+  },
+  "started_at": "2026-12-18T16:19:15.491829+01:00",
+  "completed_at": "2026-12-18T16:27:39.173563+01:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01WcBzNdn2gaZXTnjraiq7bw",
+  "agent_id": "ad5630c6ed17b2597",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-web 5298 console",
+  "token_usage": {
+    "input_tokens": 156,
+    "cache_creation_tokens": 224174,
+    "cache_read_tokens": 12661386,
+    "output_tokens": 40395,
+    "api_call_count": 78
+  },
+  "started_at": "2026-12-18T16:19:15.480764+01:00",
+  "completed_at": "2026-12-18T16:28:36.530615+01:00"
+}

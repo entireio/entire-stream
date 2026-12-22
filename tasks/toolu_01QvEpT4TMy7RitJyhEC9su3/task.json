@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QvEpT4TMy7RitJyhEC9su3",
+  "agent_id": "ad1933bebef03aa7a",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-api 1350 store",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 136655,
+    "cache_read_tokens": 2740367,
+    "output_tokens": 21902,
+    "api_call_count": 26
+  },
+  "started_at": "2026-12-16T20:54:08.112762+01:00",
+  "completed_at": "2026-12-16T20:58:43.844827+01:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XDhhKsW9FG1a6kUNBBP3UR",
+  "agent_id": "a51ce5afea9c9ea15",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-web 5303 control",
+  "token_usage": {
+    "input_tokens": 98,
+    "cache_creation_tokens": 202179,
+    "cache_read_tokens": 7381436,
+    "output_tokens": 34677,
+    "api_call_count": 49
+  },
+  "started_at": "2026-12-18T16:19:15.49831+01:00",
+  "completed_at": "2026-12-18T16:26:19.590001+01:00"
+}

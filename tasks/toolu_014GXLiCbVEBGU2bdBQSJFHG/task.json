@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_014GXLiCbVEBGU2bdBQSJFHG",
+  "agent_id": "a7385161f6183566a",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-stream 110 bridge",
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 144852,
+    "cache_read_tokens": 3402053,
+    "output_tokens": 21527,
+    "api_call_count": 29
+  },
+  "started_at": "2026-12-16T20:54:08.119664+01:00",
+  "completed_at": "2026-12-16T21:00:11.310888+01:00"
+}

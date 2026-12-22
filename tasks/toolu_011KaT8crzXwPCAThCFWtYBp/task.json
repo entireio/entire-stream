@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011KaT8crzXwPCAThCFWtYBp",
+  "agent_id": "a57357f2d165054db",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-web 5340 prompts",
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 154042,
+    "cache_read_tokens": 2957612,
+    "output_tokens": 18902,
+    "api_call_count": 25
+  },
+  "started_at": "2026-12-16T20:54:08.12316+01:00",
+  "completed_at": "2026-12-16T20:57:41.090233+01:00"
+}

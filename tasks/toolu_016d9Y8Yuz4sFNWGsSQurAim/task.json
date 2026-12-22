@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016d9Y8Yuz4sFNWGsSQurAim",
+  "agent_id": "ae3723c017a8ffd8f",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-stream #130 and #133",
+  "token_usage": {
+    "input_tokens": 102,
+    "cache_creation_tokens": 191515,
+    "cache_read_tokens": 7080820,
+    "output_tokens": 32861,
+    "api_call_count": 50
+  },
+  "started_at": "2026-12-18T16:19:15.491962+01:00",
+  "completed_at": "2026-12-18T16:29:54.339927+01:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013fajUxWFb2rrxae9qjCKSE",
+  "agent_id": "afccc833a580f045d",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-stream PR 140",
+  "token_usage": {
+    "input_tokens": 76,
+    "cache_creation_tokens": 162619,
+    "cache_read_tokens": 4691880,
+    "output_tokens": 28701,
+    "api_call_count": 38
+  },
+  "started_at": "2026-12-21T20:51:25.244642+01:00",
+  "completed_at": "2026-12-21T20:57:50.656567+01:00"
+}

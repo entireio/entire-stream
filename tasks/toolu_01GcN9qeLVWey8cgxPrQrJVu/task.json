@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GcN9qeLVWey8cgxPrQrJVu",
+  "agent_id": "afd6d1c1ebac4f694",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-stream 112 plugin",
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 140223,
+    "cache_read_tokens": 3288518,
+    "output_tokens": 17479,
+    "api_call_count": 30
+  },
+  "started_at": "2026-12-16T20:54:08.142723+01:00",
+  "completed_at": "2026-12-16T20:58:57.667248+01:00"
+}

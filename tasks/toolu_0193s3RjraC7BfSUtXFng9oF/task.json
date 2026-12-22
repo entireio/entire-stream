@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0193s3RjraC7BfSUtXFng9oF",
+  "agent_id": "afdbcfbc64435223c",
+  "subagent_type": "general-purpose",
+  "task_description": "Review entire-api 1292 control",
+  "token_usage": {
+    "input_tokens": 40,
+    "cache_creation_tokens": 165992,
+    "cache_read_tokens": 2508877,
+    "output_tokens": 30542,
+    "api_call_count": 20
+  },
+  "started_at": "2026-12-16T20:54:08.118947+01:00",
+  "completed_at": "2026-12-16T20:59:34.858632+01:00"
+}
