@@ -23,6 +23,9 @@ var validRequestID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,256}$`)
 // (livestream.EventCommandExpired) and dropped.
 const maxCommandAgeMS int64 = 30_000
 
+// pollWait is how long a commands poll may wait on the server.
+const pollWait = 15 * time.Second
+
 const (
 	expiredTurnEnd     = "turn_end"
 	permissionAsk      = "permission.ask"
@@ -482,11 +485,12 @@ func (b *stdioBridge) heartbeatLoop(ctx context.Context) {
 
 func (b *stdioBridge) pollLoop(ctx context.Context) error {
 	delay := 2 * time.Second
+	wait := pollWait
 	var cursor int64
 	var hasAfter bool
 	var invalidCursorStreak int
 	for ctx.Err() == nil {
-		res, err := b.cfg.Client.PollCommands(ctx, b.cfg.SessionID, b.hostID, cursor, hasAfter, 15*time.Second)
+		res, err := b.cfg.Client.PollCommands(ctx, b.cfg.SessionID, b.hostID, cursor, hasAfter, wait)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -525,10 +529,15 @@ func (b *stdioBridge) pollLoop(ctx context.Context) error {
 			case <-time.After(delay):
 				delay = min(time.Minute, delay*2)
 			}
+			// The lost answer may have claimed prompts. The server lists them
+			// again but only a new claim ends its wait early, so ask at once:
+			// they are refused at maxCommandAgeMS.
+			wait = 0
 			continue
 		}
 		invalidCursorStreak = 0
 		delay = 2 * time.Second
+		wait = pollWait
 		cursor = res.Cursor
 		hasAfter = true
 		b.handleClaimed(res.Claimed)

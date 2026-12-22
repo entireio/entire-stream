@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -774,6 +775,56 @@ func TestRunStdioInvalidCursorBackoffAndSupersession(t *testing.T) {
 	defer mu.Unlock()
 	if ctx.Err() != nil || len(polls) != 4 || polls[3].Sub(polls[2]) < 2*time.Second {
 		t.Fatalf("unexpected poll times or shutdown: %v, %v", polls, ctx.Err())
+	}
+}
+
+// A poll after a lost answer does not wait: the answer may have carried
+// claims, which the server lists again but does not cut a wait short for.
+// The poll after an answer waits as before.
+func TestRunStdioPollsAtOnceAfterALostAnswer(t *testing.T) {
+	t.Parallel()
+	_, api := newFakeConsoleAPI(t)
+	var mu sync.Mutex
+	var waits []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/commands/claim") {
+			api.Config.Handler.ServeHTTP(w, r)
+			return
+		}
+		var req struct {
+			Wait int `json:"wait"`
+		}
+		decodeTestJSON(t, r, &req)
+		mu.Lock()
+		defer mu.Unlock()
+		waits = append(waits, req.Wait)
+		switch len(waits) {
+		case 1:
+			w.WriteHeader(http.StatusBadGateway)
+		case 2:
+			writeTestJSON(t, w, livestream.HostCommands{})
+		default:
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusConflict)
+			writeTestJSON(t, w, struct {
+				Code string `json:"code"`
+			}{livestream.CodeHostSuperseded})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client := livestream.NewClient(livestream.Config{Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken}, StateDir: t.TempDir()})
+	t.Cleanup(client.Close)
+	in, writer := io.Pipe()
+	defer writer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := RunStdio(ctx, StdioConfig{Client: client, SessionID: "sess-lost", Machine: testMachine, AgentName: testAgentName}, in, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if ctx.Err() != nil || !slices.Equal(waits, []int{15, 0, 15}) {
+		t.Fatalf("poll waits %v (%v), want 15, 0, 15", waits, ctx.Err())
 	}
 }
 
