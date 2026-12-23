@@ -142,6 +142,7 @@ var layers = []layer{
 	{pkg: module + "/internal/stream", allowed: []string{
 		module + "/internal/agentguide",
 		module + "/internal/stream/agentrun",
+		module + "/internal/stream/console",
 		module + "/internal/stream/claude",
 		module + "/internal/stream/pi",
 		module + "/internal/stream/droid",

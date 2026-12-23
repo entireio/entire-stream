@@ -49,7 +49,7 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach`, `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, `stream/console`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension (`.pi/extensions/entire-stream.ts`) that adds `/entire stream` / `off` / `status`, the confirmation-gated `entire_stream` tool, and the pre-edit overlap check | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, redaction config via `entire redaction-config --json`, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `github.com/entireio/cli/redact`, `spf13/cobra` | any agent |
@@ -840,8 +840,9 @@ root package, `internal/stream`, is the cobra root (it does nothing itself,
 so it lists the subcommands), `attach`, `list`, which gathers every agent's
 sessions, and `version`. A new agent is a new package next to them, added
 to the root's commands, `attach` and `list`. `entire stream attach` follows
-an already-running session in the checkout without launching or controlling
-its agent (so it cannot carry downstream messages, follow-up 114).
+an already-running session in the checkout. Ordinary and detached attach
+only observe. A plugin can explicitly opt into `attach --console` to exchange
+control messages over its private pipes. The bridge never launches an agent.
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
@@ -926,11 +927,25 @@ its agent (so it cannot carry downstream messages, follow-up 114).
 - `entire stream <agent>:<id> [flags] [-- args…]` (`ref.go`): rewritten,
   before cobra, as `entire stream <agent> [flags] -- <agent>.ResumeArgs(id)
   [args…]`; the agent's command does the rest.
-- `entire stream attach [--detach] [--context NAME] [<agent>:<id>]` (`attach.go`):
+- `entire stream attach [--detach | --console] [--context NAME] [<agent>:<id>]` (`attach.go`):
   dispatches to the agent package's `Attach`, which locates the existing
   session in this checkout, claims it via `agentrun.StartStreaming`, prints
-  the live link, and follows it via `agentrun.Attach` until interrupted
-  (leaving the stream open so re-attaching resumes from the last ack). With
+  the live link (unless `--console` owns stdout), and follows the transcript.
+  With `--console` (mutually exclusive with `--detach`), `attach.go` also
+  keeps the user's existing agent and terminal in charge of the session.
+  The plugin starts a child for that session and owns its stdin/stdout pipes.
+  A second headless agent could compete for the same transcript. A shared
+  socket would require another way to select the session and authorize local
+  clients. The pipes tie the bridge lifetime to the invoking plugin.
+  Attach runs `console.RunStdio` concurrently over stdin/stdout NDJSON, connecting
+  an external native-TUI plugin to `entire-api`'s `/api/v1` console host
+  routes (`internal/livestream/host.go`: `RegisterHost`, `Heartbeat`,
+  `PostHostState`, `PostHostEvents`, `OpenPermission`, `ResolvePermission`,
+  `PollCommands`) with `callQueue` retries, shared user and repository redaction, 30 s command-age
+  expiry, open-permission `request_id` validation, `bypassPermissions`
+  watch-only gating, and a per-agent fail-closed slash-command allowlist.
+  Explicit End signals the follower to flush final transcript lines and close.
+  An interrupted attach leaves the stream open for resume from its last ack. With
   `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
   its startup line on stdout, prints the link and PID, and returns at once.
   With no reference given, reads the caller's session-ID environment

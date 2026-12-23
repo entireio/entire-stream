@@ -3,11 +3,16 @@ package stream
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -287,6 +292,239 @@ func TestAttachAllOtherAgents(t *testing.T) {
 		fc.TouchDB(t)
 		verifyAttach(t, e.in, "opencode:"+id, id, "OpenCode")
 	})
+}
+
+func TestAttachConsoleRejectsDetach(t *testing.T) {
+	var out, errout bytes.Buffer
+	err := Run(t.Context(), []string{attachCmd, "--console", "--detach", "claude:abc"}, strings.NewReader(""), &out, &errout)
+	if err == nil || !strings.Contains(err.Error(), "--console cannot be combined with --detach") {
+		t.Fatalf("err = %v, want --console/--detach conflict", err)
+	}
+}
+
+const (
+	shutdownEOF         = "EOF"
+	shutdownCancel      = "cancel"
+	shutdownSession     = "session.end"
+	shutdownPage        = "page End"
+	shutdownWatch       = "registration timeout"
+	shutdownUnsupported = "server without console routes"
+)
+
+func TestAttachConsoleStdioEndToEnd(t *testing.T) {
+	for _, shutdown := range []string{shutdownEOF, shutdownCancel, shutdownSession, shutdownPage, shutdownWatch, shutdownUnsupported} {
+		t.Run(shutdown, func(t *testing.T) { runConsoleAttach(t, shutdown) })
+	}
+}
+
+func consoleIngest(t *testing.T, mu *sync.Mutex, delivered *[]string) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
+		var batch struct {
+			Events []struct {
+				Seq  int             `json:"seq"`
+				Kind string          `json:"kind"`
+				Body json.RawMessage `json:"body"`
+			} `json:"events"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&batch); err != nil || len(batch.Events) == 0 {
+			t.Errorf("invalid batch: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, ev := range batch.Events {
+			if ev.Seq != len(*delivered)+1 {
+				t.Errorf("non-contiguous event %d after %d", ev.Seq, len(*delivered))
+			}
+			*delivered = append(*delivered, ev.Kind+" "+string(ev.Body))
+		}
+		if err := json.NewEncoder(w).Encode(map[string]int{"ack": len(*delivered)}); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func runConsoleAttach(t *testing.T, shutdown string) {
+	t.Helper()
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	const groupULID = "01JTESTGR00000000000000000"
+	const repoGroup = "repo_" + groupULID
+
+	transcript := e.transcript(e.repo, id)
+	streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(e.repo, id, 1))
+
+	writeJSON := func(w http.ResponseWriter, v any) {
+		if err := json.NewEncoder(w).Encode(v); err != nil {
+			t.Errorf("encode json: %v", err)
+		}
+	}
+
+	var registered, ended atomic.Bool
+	if shutdown == shutdownSession {
+		t.Setenv("ENTIRE_TEST_REDACTION_CONFIG", `{"scanners":{"betterleaks":true},"inline":{"repo":"PROJECT-[0-9]{6}"},"user_rules":[{"label":"personal","pattern":"PRIVATE-[0-9]{6}"}],"user_rules_checked":true}`)
+	}
+	var permissionSeen atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/repos/{repo}", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]string{"id": repoGroup, "repo_group_id": groupULID})
+	})
+	var mu sync.Mutex
+	var delivered []string
+	var attempts atomic.Int32
+	var pageEnd atomic.Bool
+	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", consoleIngest(t, &mu, &delivered))
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/register", func(w http.ResponseWriter, _ *http.Request) {
+		if shutdown == shutdownUnsupported {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if shutdown == shutdownWatch {
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if attempts.Add(1) == 1 && shutdown == shutdownEOF {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		registered.Store(true)
+		writeJSON(w, map[string]any{"web": true})
+	})
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/permissions", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Open livestream.PermissionOpen `json:"open"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		summary := request.Open.Summary
+		if !strings.Contains(summary, "safe") || strings.Contains(summary, "PROJECT-") || strings.Contains(summary, "PRIVATE-") || !request.Open.SummaryRedacted {
+			t.Error("permission summary did not apply both shared rule sets")
+		}
+		permissionSeen.Store(true)
+		writeJSON(w, map[string]string{"state": "pending"})
+	})
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/state/report", func(w http.ResponseWriter, r *http.Request) {
+		var st livestream.HostState
+		if json.NewDecoder(r.Body).Decode(&st) == nil && st.Phase == "ended" {
+			ended.Store(true)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/heartbeat/send", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /api/v1/repos/{repo}/stream/sessions/{session}/host/commands/claim", func(w http.ResponseWriter, _ *http.Request) {
+		if pageEnd.Swap(false) {
+			writeJSON(w, map[string]any{"cursor": 1, "commands": []livestream.HostCommand{{Seq: 1, Kind: livestream.CommandEnd}}})
+			return
+		}
+		writeJSON(w, map[string]any{"cursor": 0, "claimed": []any{}, "commands": []any{}})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	streamtest.LiveEnv(t, e.repo, t.TempDir(), srv.URL, e.home)
+
+	expected := "ready"
+	watchOnly := shutdown == shutdownWatch || shutdown == shutdownUnsupported
+	if watchOnly {
+		expected = "console.unavailable"
+	}
+	var out, errout bytes.Buffer
+	args := []string{attachCmd, "--console", "--agent-version", "2.1.345", "claude:" + id}
+	if shutdown != shutdownEOF {
+		driveConsoleShutdown(t, shutdown, expected, transcript, e.repo, id, args, &pageEnd, &out, &errout)
+	} else if err := Run(t.Context(), args, strings.NewReader(""), &out, &errout); err != nil {
+		t.Fatalf("attach --console: %v (stderr=%q)", err, errout.String())
+	}
+	if shutdown == shutdownSession && !permissionSeen.Load() {
+		t.Fatal("missing permission request")
+	}
+	if registered.Load() == watchOnly {
+		t.Fatal("unexpected console host registration state")
+	}
+	if ended.Load() == watchOnly {
+		t.Fatal("unexpected final console host state")
+	}
+	if strings.Contains(out.String(), "entire stream:") {
+		t.Fatalf("stdout must contain only NDJSON in --console mode, got %q", out.String())
+	}
+	if !strings.Contains(out.String(), `"kind":"`+expected+`"`) {
+		t.Fatalf("expected ready NDJSON on stdout, got %q", out.String())
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	events := strings.Join(delivered, "\n")
+	if shutdown == shutdownSession || shutdown == shutdownPage || watchOnly {
+		if len(delivered) == 0 || !strings.HasPrefix(delivered[len(delivered)-1], streamtest.KindClose+" ") || strings.Count(events, streamtest.KindClose) != 1 || strings.Count(events, "message 2") != 1 {
+			t.Fatalf("want final message exactly once before close, got %s", events)
+		}
+	} else if strings.Contains(events, streamtest.KindClose) {
+		t.Fatalf("disconnect closed a resumable session: %s", events)
+	}
+}
+
+func driveConsoleShutdown(t *testing.T, shutdown, expected, transcript, repo, id string, args []string, pageEnd *atomic.Bool, out, errout *bytes.Buffer) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	in, writer := io.Pipe()
+	defer writer.Close()
+	defer in.Close()
+	reader, stdout := io.Pipe()
+	defer reader.Close()
+	done := make(chan error, 1)
+	go func() {
+		err := Run(ctx, args, in, io.MultiWriter(out, stdout), errout)
+		_ = stdout.Close()
+		done <- err
+	}()
+	var ready struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.NewDecoder(reader).Decode(&ready); err != nil || ready.Kind != expected {
+		t.Fatalf("expected ready before cancellation: %v, %v", ready, err)
+	}
+	if shutdown == shutdownCancel {
+		cancel()
+	} else {
+		if shutdown == shutdownSession {
+			if _, err := io.WriteString(writer, `{"kind":"permission.mode","permission_mode":"default"}
+{"kind":"permission.ask","request_id":"private","tool":"Read","summary":"safe PROJECT-151525 PRIVATE-785364"}
+`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// End immediately after a write, before the normal file debounce.
+		streamtest.AppendTo(t, transcript, streamtest.ClaudeLine(repo, id, 2))
+		if shutdown == shutdownSession || expected == "console.unavailable" {
+			if _, err := io.WriteString(writer, "{\"kind\":\"session.end\"}\n"); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			pageEnd.Store(true)
+			var reply struct {
+				Kind string `json:"kind"`
+			}
+			if err := json.NewDecoder(reader).Decode(&reply); err != nil || reply.Kind != "cmd.end" {
+				t.Fatalf("expected cmd.end, got %v (%v)", reply, err)
+			}
+		}
+	}
+	select {
+	case err := <-done:
+		if err != nil && (shutdown != shutdownCancel || !errors.Is(err, context.Canceled)) {
+			t.Fatalf("shutdown: %v (%s)", err, errout.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("attach blocked during shutdown")
+	}
 }
 
 func TestLegacyResumeFromClaudeJSONL(t *testing.T) {
