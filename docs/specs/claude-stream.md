@@ -1563,11 +1563,29 @@ and cloud sessions, and long-running sessions).
   an updated CLI.
 - With `--detach`, it starts a detached copy of `entire stream attach`
   (`agentrun.DetachAttach`), waits up to 60 s for `StartStreaming` to claim
-  the session and return the live link on stdout, prints the live link and
-  `kill <pid>` stop hint, and exits 0 immediately so an agent asked in chat
-  ("stream this to Entire") or a slash-command plugin can return the link
-  and continue the session. The detached worker ignores `SIGHUP` and stops
-  cleanly on `SIGTERM`.
+  the session and return the live link on stdout, and prints the live link.
+  It then waits up to 20 s for the worker's `streaming` line (written on
+  the same pipe when the server has acked the session, as below) and prints
+  `streaming in the background (pid …)` with the stop hint. Past 20 s, or
+  when the command is interrupted (Ctrl-C, `SIGTERM`) after the link, it
+  prints `started in the background (pid …), still sending the session to
+  Entire` with the stop hint instead and leaves the worker running (an
+  interrupt before the link kills it). A worker that exits first is an
+  error (non-zero exit), with the `error <why>` line it wrote if any. The
+  worker exits at once, writing why, when the attached session's stream
+  ends for good before the server acked its content so far (the server
+  refused it, credentials failed, or the transcript could not be read):
+  `LinkStarter`'s `failed`, a `Flush` error that is not a stop by the run
+  or the agent's restart (`livestream.ErrStopped`). Temporary failures
+  (5xx, 429, network) keep it retrying, so they end in "still sending",
+  which says the worker keeps trying and that its log says when Entire has
+  the session or why it stopped: a refusal after the 20 s (5xx, then 403)
+  still stops the worker, its `error` line unread, the reason in its log.
+  Otherwise, streaming or still sending, it exits 0 without waiting for the
+  worker, so an agent asked in chat ("stream this to Entire") can return
+  the link and continue the session (the plugins run foreground attach).
+  On Unix the detached worker ignores `SIGHUP` and `SIGPIPE` (its parent
+  may have stopped reading); it stops cleanly on `SIGTERM`.
 - Without `--detach`, it locates the session in this checkout, claims the
   session's stream lock via `agentrun.StartStreaming` (refusing
   already-streamed sessions with `*agentrun.SessionStreamedError`), prints
@@ -1583,13 +1601,19 @@ and cloud sessions, and long-running sessions).
   again). The live line means the link is ready; the streaming line means
   the session is delivered. Content acked by an earlier run counts: a
   resumed session with nothing new says streaming without a request.
-  OpenCode's stream starts on an empty log that its first export then
-  fills, so it can say streaming before that export is sent (follow-up 174).
+  OpenCode's attach sets `opencode.Config.Claimed` (it claims the session
+  through `StartStreaming` before following), so the session is exported
+  into its log before its stream starts, and that first `Flush` waits for
+  the conversation, not `session.open` alone; once the stream starts, that
+  export is the first look's, not a second one. A launch leaves it off and
+  starts its stream first, as before (a launch prints no streaming line; a
+  new session isn't claimed until its stream opens). If that first export
+  fails, the stream still starts on the log as it was, so streaming can be
+  said on `session.open` alone (follow-up 174).
   The starting line tells the plugins this build prints the streaming
   line: without it (an older `entire-stream`) they take the live line as
   streaming. Nothing is printed after the run's summary. A detached worker
-  only logs it: its stdout is closed once its parent read the `ok` line
-  (follow-up 173).
+  writes a bare `streaming` line on its startup pipe instead (and logs it).
 - `Ctrl-C` (`SIGINT`), `SIGTERM` or `SIGHUP` (foreground) stops following
   and exits without closing the stream on the server (the agent may still
   be running); attaching again resumes from the last acked event with no

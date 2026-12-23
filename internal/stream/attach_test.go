@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -185,6 +186,53 @@ func TestAttachSaysStreamingOnlyOnceTheServerAcks(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("attach: %v (stderr=%q)", err, errOut.String())
+	}
+}
+
+// OpenCode's attach says streaming only once the server acked the
+// conversation, not session.open alone: its log is filled before its stream
+// starts. The fake's export is slow, so a stream started on an empty log
+// would have session.open acked long before the conversation is exported.
+func TestAttachOpenCodeSaysStreamingOnceTheConversationIsAcked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake opencode is a shell script")
+	}
+	clearCallerSessionEnvs(t)
+	e := newListEnv(t)
+	id := streamtest.OpenCode1ID
+	fc := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, "")
+	streamtest.LiveEnv(t, e.repo, fc.Bin, e.api, e.home)
+	fc.List(t, id+"@"+e.repo+"@1000")
+	fc.ExportAs(t, id, "v1_1.json")
+	fc.TouchDB(t)
+	fc.SlowExports(t, "0.8")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var out, errOut streamtest.SyncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, []string{attachCmd, "opencode:" + id}, strings.NewReader(""), &out, &errOut)
+	}()
+	streamtest.WaitFor(t, "streaming line", func() bool {
+		select {
+		case err := <-done:
+			t.Fatalf("attach exited early: %v (stdout=%q, stderr=%q)", err, out.String(), errOut.String())
+		default:
+		}
+		return strings.Contains(out.String(), agentrun.StreamingLine+"\n")
+	})
+	// What the server had acked when attach said streaming: the whole
+	// conversation, everything the run delivers (nothing changes after).
+	atStreaming := e.in.Stored(id)
+	if len(atStreaming) < 2 {
+		t.Fatalf("stored kinds = %v when attach said streaming, want the conversation too", atStreaming)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("attach: %v (stderr=%q)", err, errOut.String())
+	}
+	if final := e.in.Stored(id); len(final) != len(atStreaming) {
+		t.Fatalf("stored kinds = %v when attach said streaming, %v in the end: want all of it at streaming", atStreaming, final)
 	}
 }
 

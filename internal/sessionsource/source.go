@@ -92,8 +92,10 @@ var ErrTranscriptShrunk = fmt.Errorf("sessionsource: transcript shrank or was re
 // livestream.ErrSourceChanged: there is nothing to start a new stream from.
 var ErrTranscriptGone = errors.New("sessionsource: the transcript was deleted or moved away, so its stream stops")
 
-// errStopped reports a reset after the session stopped.
-var errStopped = errors.New("sessionsource: session stopped")
+// errStopped reports a reset after the session stopped. It is a
+// livestream.ErrStopped: a stream whose resync or restart ends with it was
+// stopped, not failed (the attached session's failed hook tells them apart).
+var errStopped = fmt.Errorf("sessionsource: session stopped: %w", livestream.ErrStopped)
 
 // Event kinds.
 const (

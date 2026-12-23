@@ -1118,24 +1118,17 @@ Missing features, gaps for less common options, and robustness.
     leave it unstarted, said once, unless its file grew since), with
     `livestream` telling a closed saved stream (`ReadSaved` has it).
 
-- **173. `--detach` returns before the first ack.** _(Command shape)_ What:
-    have `DetachAttach` wait, bounded, for the worker's first ack (the
-    worker writes a second line on its startup pipe before closing it), or
-    reword its message to "started in the background". Why: foreground
-    attach now says `entire stream: streaming` only once the server has
-    the session (cli#3392), but the agent guide's `attach --detach` still
-    reports success at the `ok` line, before any ack; the worker only logs
-    it. Where: `stream/agentrun` (`Attach`, `DetachAttach`),
-    `internal/agentguide` (the guide's wording).
-
-- **174. OpenCode can say streaming before its first export is sent.**
-    _(OpenCode)_ What: start OpenCode's root stream after its first export
-    has filled the log, or have the delivered `Flush` wait for it. Why:
-    `opencode` `follower.open` creates an empty log and starts the stream,
-    and only then `exportTracked` exports into it, so on a first attach the
-    first `Flush` can resolve on `session.open` alone; the plugins show
-    `streaming` about one export early. Where: `internal/opencode`
-    (`follow.go`: `start`, `open`, `exportTracked`).
+- **174. OpenCode attach says streaming early when its first export
+    fails.** _(OpenCode)_ What: for a claimed session (attach) whose first
+    export fails or can't be read, don't start its stream until an export
+    succeeds, or have attach's delivered check wait for one. Why: attach
+    now writes the first export to the log before the stream starts, so
+    streaming waits for the conversation; but when that export fails
+    ("database is locked", a cut-short export), the stream starts on the
+    log as it was and its first `Flush` resolves on `session.open` alone.
+    The export is retried and the conversation still delivered; only the
+    streaming line comes early. Where: `internal/opencode` (`follow.go`:
+    `start`, `prefill`).
 
 ## Low
 
@@ -1583,8 +1576,14 @@ Edge cases, checks and tidying.
     good (a refusal, a stream stopped by an error), print `entire stream:
     not streaming: <why>` on foreground stdout and show it in the plugins.
     Why: the plugins now stay `● streaming (starting)` honestly, but say
-    nothing about why until the child exits. Where: `stream/agentrun`
-    (`LinkStarter`, `Attach`), the three plugins.
+    nothing about why until the child exits (`attach --detach` already
+    reports a failed first send: its worker exits on
+    `LinkStarter.failed`). Also, in both: an attached session whose stream
+    cannot start at all (`Starter.Start` fails, e.g. the stream state
+    cannot be opened) is only logged ("cannot start its stream"), so
+    `--detach` still says "still sending". Where: `stream/agentrun`
+    (`Attach`, using `LinkStarter.failed` in the foreground too, and
+    calling it on a failed `Start` of `deliverID`), the three plugins.
 
 - **176. Foreground attach dies on SIGPIPE if its reader is gone.**
     _(Command shape)_ What: ignore SIGPIPE in foreground attach too, or

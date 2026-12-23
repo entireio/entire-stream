@@ -709,7 +709,10 @@ file and the migration undone for good; the answer must be one absolute
 path without control characters (it is printed); else `$OPENCODE_DB`,
 relative to `DataDir`; else `DataDir`'s `opencode.db`, each fallback
 reported, with why and the file watched; `:memory:` is refused),
-`Report` and `FinalFlush`. OpenCode names the file by `OPENCODE_DB` and by
+`Report`, `FinalFlush` and `Claimed` (the caller, attach, holds the
+session's stream state lock: its log is written from the first export
+before its stream starts, so the stream starts with the conversation, not
+an empty log). OpenCode names the file by `OPENCODE_DB` and by
 the release channel built into the binary (`opencode-<channel>.db` outside
 the release channels), so only `opencode` can say which it is; the command
 warns, before `opencode` starts, when the file isn't there. Refusals wrap `ErrInvalidID`,
@@ -764,8 +767,9 @@ drop line (`{"entireStreamDrop":"<message id>"}`); the log is read back on
 start, so a restart writes nothing twice and drops what was removed while
 no run streamed; the stream reads the log with an adapter that feeds
 snapshots to `transcript.NewOpenCodeAdapter` and turns a drop line into its
-`Drop`; that the stream starts (taking the session's lock) before the
-first write, so one writer appends at a time. A new session is the one new
+`Drop`; that the session's lock is held before the first write (attach's
+Claim, else the stream's start, which takes it), so one writer appends at
+a time. A new session is the one new
 session of the launch folder; two at once are both refused, and new ones
 elsewhere are reported once. Edits (`edits.go`): `Transcript.Edits` names
 OpenCode's `edit`, `write` and `multiedit` (`Tools`: `filePath`, absolute;
@@ -937,7 +941,13 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   `Start` of the attached session (`deliverID`) until one returns nil, and
   calls `delivered`; subagents' streams don't count. With
   `--detach`, `agentrun.DetachAttach` starts a detached worker, waits for
-  its startup line on stdout, prints the link and PID, and returns at once.
+  its startup line on stdout and prints the link, then waits (up to
+  `detachAckTimeout`) for its `streaming` line, the server's ack of the
+  attached session's content so far, and
+  prints the PID with "streaming" or "still sending", and returns without
+  waiting for the worker. A worker whose attached stream ended for good
+  before its first ack (`LinkStarter.failed`) exits with an `error <why>`
+  line, which `DetachAttach` returns as an error.
   With no reference given, reads the caller's session-ID environment
   variable (`claude.SessionEnv`, `codex.SessionEnv`, `opencode.SessionEnv`,
   `pi.SessionEnv`, or `cursor.SessionEnv`) when unambiguous.

@@ -39,6 +39,9 @@ func Attach(ctx context.Context, o agentrun.Options, id string, out, errout io.W
 	if err != nil {
 		return fmt.Errorf("the OpenCode session to attach: %w", err)
 	}
+	// agentrun.Attach claims the session (StartStreaming) before it
+	// follows: its log is written before its stream starts.
+	cfg.Claimed = true
 	return agentrun.Attach(ctx, agentrun.AttachConfig{
 		Options: o, Project: project, Agent: agent.AgentName, Program: openCodeBinName,
 		SessionID: session.ID, Out: out, Status: status,
