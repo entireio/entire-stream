@@ -1,0 +1,19 @@
+# Console bridge contract
+
+`internal/stream/console.RunStdio` connects one local plugin to one session through the authenticated host client. Importing the package starts nothing. Its caller must opt in, supply dedicated input and output pipes, configure redaction, and own the transcript follower. The bridge opens no listener. Diagnostics go to the reporting callback. Only NDJSON belongs on the output pipe.
+
+## Registration and identity
+
+The service authenticates the owner and binds the active host to a session. The local child reports the session ID in its startup message. A plugin should check it against the session it launched before processing commands. The pipes do not prove web ownership.
+
+Registration uses the same host ID across temporary failures and a 15-second budget. A missing route or a retry beyond that budget yields `console.unavailable`. The caller can keep streaming while controls remain local. An ownership refusal fails startup. A permanent command poll refusal ends the bridge. Host supersession stops reporting for the old host.
+
+## Ordering and shutdown
+
+The bridge keeps the current state, permission requests and events in an ordered queue. It retains up to 1,000 waiting events and reports dropped events after recovery. The 2,048-call limit bounds the whole queue. Overflow disconnects the bridge. The plugin must resolve local permissions when the pipe disappears.
+
+An explicit End signals the follower to finish. Losing input detaches without closing the transcript. The bridge allows up to three seconds for pending API reports and up to a second for output to drain. A caller must let both the follower and the bridge return before closing their shared client.
+
+## Verification
+
+Run `go test -race ./internal/stream/console ./internal/archtest`. Tests cover HTTP refusals and retry budgets, command expiry, permission correlation, concurrent Stop, queue limits and stalled pipes. The API routes, command integration and native plugin have separate tests.
