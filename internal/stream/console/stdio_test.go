@@ -828,6 +828,52 @@ func TestRunStdioPollsAtOnceAfterALostAnswer(t *testing.T) {
 	}
 }
 
+// A throttled poll waits out the server's Retry-After, not the shorter first backoff.
+func TestRunStdioPollHonorsRetryAfter(t *testing.T) {
+	t.Parallel()
+	const retryAfter = 3 * time.Second
+	_, api := newFakeConsoleAPI(t)
+	var mu sync.Mutex
+	var polls []time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/commands/claim") {
+			api.Config.Handler.ServeHTTP(w, r)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		polls = append(polls, time.Now())
+		if len(polls) == 1 {
+			w.Header().Set("Retry-After", "3")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusConflict)
+		writeTestJSON(t, w, struct {
+			Code string `json:"code"`
+		}{livestream.CodeHostSuperseded})
+	}))
+	t.Cleanup(srv.Close)
+	client := livestream.NewClient(livestream.Config{Credentials: staticCreds{apiURL: srv.URL, repoID: testGroupULID, token: testToken}, StateDir: t.TempDir()})
+	t.Cleanup(client.Close)
+	in, writer := io.Pipe()
+	defer writer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if err := RunStdio(ctx, StdioConfig{Client: client, SessionID: "sess-throttled", Machine: testMachine, AgentName: testAgentName}, in, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(polls) != 2 {
+		t.Fatalf("%d polls (%v), want 2", len(polls), ctx.Err())
+	}
+	if gap := polls[1].Sub(polls[0]); gap < retryAfter {
+		t.Fatalf("polled again after %v, want at least %v", gap, retryAfter)
+	}
+}
+
 func TestPermissionGateAndCapacity(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())

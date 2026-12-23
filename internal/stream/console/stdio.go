@@ -526,7 +526,7 @@ func (b *stdioBridge) pollLoop(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return nil
-			case <-time.After(delay):
+			case <-time.After(max(delay, hostRetryAfter(err))):
 				delay = min(time.Minute, delay*2)
 			}
 			// The lost answer may have claimed prompts. The server lists them
