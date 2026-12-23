@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
 )
 
 // detachedEnv marks a child process started by DetachAttach so it reports
@@ -38,16 +40,30 @@ type AttachConfig struct {
 	Out       io.Writer
 	Status    *Status
 	Follow    func(ctx context.Context, s *Streaming, end <-chan struct{}) error
+	// Quit, when set, is closed with the follow's end at the first Ctrl-C:
+	// the follow closes the session now rather than waiting on (Codex's
+	// drain of a turn still running, which attach doesn't own). A follow
+	// whose wind-down is short anyway leaves it nil.
+	Quit chan struct{}
 }
 
 // Attach claims an existing session, prints its live link, and follows it in
-// the foreground until ctx ends, Follow returns, or the process receives
-// SIGINT, SIGTERM or SIGHUP (detached workers ignore SIGHUP). Stopping leaves
-// the stream open on the server so attaching again (or resuming) picks up
-// from the last ack without closing a session the agent may still be using.
+// the foreground until ctx ends, Follow returns, or a signal stops it. As
+// after a launched agent quits (windDown), the first Ctrl-C (SIGINT) closes
+// the session: the follow's end closes (and Quit), its last lines are read,
+// and session.close is sent and flushed; a Ctrl-C within InterruptGrace of
+// it is the same press doubled. A later Ctrl-C, a SIGTERM or a SIGHUP
+// (detached workers ignore SIGHUP) stops at once and leaves the stream open,
+// so attaching again (or resuming) picks up from the last ack: what
+// `/entire stream off` sends. With Options.HostPID (--host-pid), that
+// process's exit closes the session as that first Ctrl-C does: the plugin's
+// host quit, crashed or was killed.
 func Attach(ctx context.Context, c AttachConfig) error {
 	detached := IsDetached()
-	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, "entire stream attach")
+	if pid := c.Options.HostPID; pid != 0 && !processRunning(pid) {
+		return fmt.Errorf("--host-pid %d: no such process", pid)
+	}
+	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, AttachHolder)
 	if err != nil {
 		return err
 	}
@@ -59,21 +75,37 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	if err := c.Status.toLog(logPath); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
-	if c.Out != nil {
-		if detached {
-			fmt.Fprintf(c.Out, "ok %s (%s)\n", s.Link(c.SessionID), c.Agent)
-		} else {
-			fmt.Fprintln(c.Out, StartingLine)
-			fmt.Fprintf(c.Out, "entire stream: %s (%s)\n", s.Link(c.SessionID), c.Agent)
-			fmt.Fprintln(c.Out, "entire stream: press Ctrl-C to stop (the session keeps running; attach again to resume)")
-		}
+	// The signals before the link is out: a Ctrl-C may come at once.
+	signals := make(chan os.Signal, 4)
+	defer signal.Stop(signals)
+	if detached {
+		ignoreDetachedSignals()
+		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	} else {
+		signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	}
+
 	// The live line names the link; streaming says the server has the
 	// session's content so far. A detached worker's stdout is closed once
 	// its parent read the ok line, so only its log says so. Nothing is
 	// printed once the run has stopped (its summary is the last word).
 	var outMu sync.Mutex
 	stopped := false
+	var say func(string) // the detached worker's stdout is the startup pipe, gone after the link
+	if c.Out != nil {
+		if detached {
+			fmt.Fprintf(c.Out, "ok %s (%s)\n", s.Link(c.SessionID), c.Agent)
+		} else {
+			say = func(msg string) {
+				outMu.Lock()
+				defer outMu.Unlock()
+				fmt.Fprintln(c.Out, "entire stream: "+msg)
+			}
+			fmt.Fprintln(c.Out, StartingLine)
+			fmt.Fprintf(c.Out, "entire stream: %s (%s)\n", s.Link(c.SessionID), c.Agent)
+			fmt.Fprintln(c.Out, "entire stream: press Ctrl-C to close the session's stream (the agent keeps running); a second Ctrl-C stops at once and leaves it open to resume")
+		}
+	}
 	s.Starter.deliverID = c.SessionID
 	s.Starter.delivered = func() {
 		outMu.Lock()
@@ -89,33 +121,61 @@ func Attach(ctx context.Context, c AttachConfig) error {
 	followCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	signals := make(chan os.Signal, 2)
-	if detached {
-		ignoreDetachedSignals()
-		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	} else {
-		signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	// ended closes at the first of: the host gone (--host-pid) or a close
+	// request; either winds the session up as a first Ctrl-C does. A stop
+	// request stops at once, the stream left open.
+	ended := make(chan struct{})
+	closing, stopping := watchRequests(followCtx, c.Project.Repo, c.SessionID, livestream.RunID(), requestPoll)
+	var hostGone <-chan struct{} // nil, never closed, without --host-pid
+	if c.Options.HostPID > 0 {
+		hostGone = watchHost(followCtx, c.Options.HostPID, hostPoll)
 	}
-	defer signal.Stop(signals)
-
+	go func() {
+		var why string
+		select {
+		case <-followCtx.Done():
+			return
+		case <-hostGone:
+			why = "its host exited"
+		case <-closing:
+			why = "entire stream stop --close"
+		case <-stopping:
+			c.Status.Line("entire stream stop: stopping the stream without closing it")
+			cancel()
+			return
+		}
+		c.Status.Line(why + ":")
+		close(ended)
+		select {
+		case <-followCtx.Done():
+		case <-stopping:
+			cancel()
+		}
+	}()
+	go endBound(followCtx, ended, cancel)
+	end := make(chan struct{})
 	observed := make(chan error, 1)
-	go func() { observed <- c.Follow(followCtx, s, nil) }()
-
+	go func() { observed <- c.Follow(followCtx, s, end) }()
+	windUp := func() {
+		close(end)
+		if c.Quit != nil {
+			close(c.Quit)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- windDown(signals, ended, observed, time.Time{}, windUp, cancel, c.Status, say) }()
 	var followErr error
 	select {
-	case followErr = <-observed:
-	case sig := <-signals:
-		c.Status.Printf("%v: stopping the stream without closing it; attach again to resume", sig)
-		cancel()
-		followErr = <-observed
+	case followErr = <-done:
 	case <-ctx.Done():
 		cancel()
-		followErr = <-observed
+		followErr = <-done
 	}
 	outMu.Lock()
 	stopped = true
 	outMu.Unlock()
 	s.Client.Close()
+	c.Status.resumer = "attaching again"
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
 	return followErr
 }
@@ -136,6 +196,7 @@ const (
 type DetachAttachConfig struct {
 	Bin     string        // executable to run; defaults to os.Executable()
 	Args    []string      // arguments for the detached worker (never including --detach)
+	Ref     string        // the session's <agent>:<id>, for the stop command printed
 	Out     io.Writer     // where the live link and stop instructions are printed
 	Timeout time.Duration // startup timeout; defaults to detachStartTimeout
 }
@@ -209,7 +270,7 @@ func DetachAttach(ctx context.Context, c DetachAttachConfig) error {
 		if link, ok := strings.CutPrefix(res.line, "ok "); ok {
 			if c.Out != nil {
 				fmt.Fprintf(c.Out, "entire stream: %s\n", link)
-				fmt.Fprintf(c.Out, "entire stream: streaming in the background (pid %d); to stop: %s\n", pid, stopHint(pid))
+				fmt.Fprintf(c.Out, "entire stream: streaming in the background (pid %d); to stop: entire stream stop %s (--close: and close its stream)\n", pid, c.Ref)
 			}
 			return nil
 		}

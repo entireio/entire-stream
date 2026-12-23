@@ -171,7 +171,8 @@ Once the guide is in place, you can ask in plain language:
 | --- | --- |
 | `entire stream <agent> [-- agent-args…]` | Runs the agent here and streams its session. |
 | `entire stream <agent>:<session-id>` | Resumes a session `list` shows and streams it. |
-| `entire stream attach [--detach] [<agent>:<session-id>]` | Streams a session already running in this checkout, without launching or controlling the agent. `--detach`: in the background. |
+| `entire stream attach [--detach] [--host-pid PID] [<agent>:<session-id>]` | Streams a session already running in this checkout, without launching or controlling the agent. `--detach`: in the background. `--host-pid`: closes the stream when that process exits (the agent plugins pass their agent's). |
+| `entire stream stop [--close] <agent>:<session-id>` | Stops the attach streaming a session (the stream stays open, to resume); `--close` closes it. |
 | `entire stream list` | This checkout's streamed sessions, newest first, with whether each is still streaming and up to date. Needs no login. |
 | `entire stream list --unstreamed` | This checkout's agent sessions that were never streamed (the ones you can resume and stream). |
 | `entire stream list --live [--touching [paths…]] [--json]` | The repo's live sessions in Entire; with `--touching` (experimental), only those that edited the given files (or, with none given, the files changed in your working tree). |
@@ -211,22 +212,30 @@ the agent:
 
 ```sh
 entire stream list --unstreamed           # find its <agent>:<id>
-entire stream attach codex:<id>           # stream it until Ctrl-C
+entire stream attach codex:<id>           # stream it until Ctrl-C, which closes the stream
 entire stream attach --detach codex:<id>  # or in the background: prints the live link and the stop command
+entire stream stop codex:<id>             # stop a background attach (--close: and close the stream)
 ```
 
 Attaching sends the conversation so far, then each new message live. It
-doesn't own the agent, so it doesn't close the stream when the agent exits:
-stop it with Ctrl-C or the printed stop command. Attaching again picks up
-from the last acknowledged event. With no `<agent>:<id>`, attach uses the
+doesn't own the agent, so it doesn't close the stream when the agent exits.
+Ctrl-C (or `entire stream stop --close`) closes it, and the agent keeps
+running; a second Ctrl-C, `entire stream stop` or the printed stop command
+stops at once and leaves it open, and attaching again picks up from the last
+acknowledged event. With `--host-pid <pid>`, attach also closes the stream
+when that process exits (the plugins below pass their agent's). With no `<agent>:<id>`, attach uses the
 session of the agent it runs inside (from `CLAUDE_CODE_SESSION_ID`,
 `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`, `PI_SESSION_ID` or
 `CURSOR_CONVERSATION_ID`; Droid sets none).
 
 ### `/entire stream` inside the agent
 
-These start and stop `entire stream attach` for the session you're in. Each
-does nothing until you run one of its commands or confirm its tool.
+These start `entire stream attach --detach` for the session you're in, and
+stop it with `entire stream stop`. Each does nothing until you run one of its
+commands or confirm its tool. `/entire stream off` stops the stream and
+leaves it open, to pick up again; the session's end (`/clear`, `/resume`, a
+deleted or switched session) closes it, and so does the agent quitting,
+crashing or being killed.
 
 - **Claude Code**: install the plugin with
   `claude plugin marketplace add entireio/entire-stream` and
@@ -243,6 +252,7 @@ does nothing until you run one of its commands or confirm its tool.
   [its README](plugins/opencode/README.md).
 - **Pi**: `entire stream init-agents --pi` (above) writes a Pi extension with
   the same three commands and an `entire_stream` tool that asks you first.
+  Run it again to update an extension written by an earlier version.
 
 ## What is sent and who sees it
 
