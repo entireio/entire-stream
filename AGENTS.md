@@ -25,7 +25,10 @@ streams.
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs; it knows no
-  agent), `internal/claude` (agent: finds and follows
+  agent), `internal/stream/console` (the private-pipe host bridge, ordered
+  call queue and permission redaction described in
+  [the bridge contract](docs/specs/console-bridge.md)),
+  `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's
