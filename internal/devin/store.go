@@ -61,6 +61,32 @@ func openLogDir(repo string) (*os.Root, error) {
 	return dir, nil
 }
 
+// readLogDir lists the folder of the session logs, creating nothing: a
+// missing folder is an empty one, and one behind a symbolic link is refused.
+func readLogDir(repo string) ([]fs.DirEntry, error) {
+	dir, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the checkout: %w", err)
+	}
+	for name := range strings.SplitSeq(LogFolder, "/") {
+		child, err := localfs.Child(dir, name)
+		_ = dir.Close()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err //nolint:wrapcheck // the caller wraps it
+		}
+		dir = child
+	}
+	defer dir.Close()
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return nil, fmt.Errorf("list them: %w", err)
+	}
+	return entries, nil
+}
+
 // openLogRead opens session id's log read-only, for the stream.
 func openLogRead(repo, id string) (*os.File, error) {
 	dir, err := openLogDir(repo)

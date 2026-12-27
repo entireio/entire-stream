@@ -2,7 +2,10 @@ package devin
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,7 +39,8 @@ const (
 // changes, are not streamed; the command keeps those lines for its summary.
 const NotStreaming = "Not streaming Devin session"
 
-// Follow streams session s until ctx ends (the stream is stopped and stays
+// Follow streams session s (for a new one of Expect, once Devin created it:
+// the one session new in its folder; two are refused for good) until ctx ends (the stream is stopped and stays
 // open) or end is closed (once the database settled, the session is read a
 // last time, ended and flushed within Config.FinalFlush). A nil end never
 // closes.
@@ -51,7 +55,7 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	if err := checkConfig(cfg); err != nil {
 		return err
 	}
-	if !ValidID(s.ID) {
+	if !ValidID(s.ID) && (s.ID != "" || s.known == nil) {
 		return fmt.Errorf("devin: %.40q is not a Devin session ID", s.ID)
 	}
 	if cfg.Report == nil {
@@ -71,7 +75,7 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	if err := watch.Watch(&trigger.Folder{Home: filepath.Dir(cfg.Database)}, func(n string) bool { return slices.Contains(names, n) }); err != nil {
 		return fmt.Errorf("devin: watch Devin's database: %w", err)
 	}
-	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s, files: names, reported: map[string]bool{}}
+	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s, files: names, known: maps.Clone(s.known), reported: map[string]bool{}}
 	defer f.stop()
 	f.look(true)
 	ticks := time.NewTicker(poll)
@@ -111,7 +115,8 @@ type follower struct {
 	cfg      Config
 	starter  Starter
 	s        Session
-	files    []string // the database files whose changes count
+	files    []string        // the database files whose changes count
+	known    map[string]bool // the sessions not to look at again; nil looks for none
 	reported map[string]bool
 
 	lastRead string    // the files as they were before the last read that worked
@@ -121,6 +126,8 @@ type follower struct {
 	sess   sessionsource.Session // nil until the stream started
 	log    *sessionLog
 	failed bool // the last read failed
+	// refused: the new session can't be told or used. None is streamed.
+	refused bool
 }
 
 // reportOnce reports msg the first time it is seen (bounded).
@@ -151,7 +158,7 @@ func (f *follower) fingerprint() string {
 // (force: always), starting its stream first.
 func (f *follower) look(force bool) {
 	now := f.fingerprint() // before the read: a change during it is read next time
-	if !force && now == f.lastRead {
+	if f.refused || !force && now == f.lastRead {
 		return
 	}
 	defer func() { f.last = time.Now() }()
@@ -161,7 +168,7 @@ func (f *follower) look(force bool) {
 	}
 	f.failed = err != nil
 	if err != nil {
-		f.reportOnce("Cannot read Devin session " + f.s.ID + " (tried again): " + err.Error())
+		f.reportOnce("Cannot read " + strings.TrimSpace("Devin session "+f.s.ID) + " (tried again): " + err.Error())
 		return
 	}
 	f.lastRead = now
@@ -169,11 +176,19 @@ func (f *follower) look(force bool) {
 
 // read appends what changed in the session to its log.
 func (f *follower) read() error {
+	if f.s.ID == "" {
+		if _, err := os.Stat(f.cfg.Database); errors.Is(err, fs.ErrNotExist) {
+			return nil // Devin's first run hasn't created it yet
+		}
+	}
 	db, err := openDatabase(f.ctx, f.cfg.Database)
 	if err != nil {
 		return err
 	}
 	defer db.close()
+	if err := f.discover(db); err != nil || f.s.ID == "" {
+		return err
+	}
 	messages, whole, err := db.conversation(f.ctx, f.s.ID, &f.seen)
 	if err != nil {
 		return err
@@ -193,6 +208,62 @@ func (f *follower) read() error {
 		f.sess.Changed()
 	}
 	return err
+}
+
+// discover looks at the sessions Devin created in the session's folder since
+// the launch. A new session is the one there once it has a message; were
+// there two by then, another Devin runs in the folder and neither is taken.
+// Those that appear when the session is known already are reported.
+func (f *follower) discover(db *database) error {
+	if f.known == nil {
+		return nil
+	}
+	all, err := db.sessions(f.ctx)
+	if err != nil {
+		return err
+	}
+	here, inside := sameDir(f.s.Dir), newCheckout(f.cfg.Repo)
+	var found []string
+	started := false
+	for _, s := range all {
+		switch {
+		case f.known[s.id] || s.id == f.s.ID || s.hidden:
+		case f.s.ID != "" && !s.started: // nothing to miss yet
+		case here(s.dir):
+			found = append(found, s.id)
+			started = started || s.started
+		default:
+			f.known[s.id] = true
+			if inside.contains(s.dir) && ValidID(s.id) {
+				f.reportOnce("Skipping new Devin session " + s.id + ": it runs in another folder of this checkout. To stream it too: entire stream attach devin:" + s.id)
+			}
+		}
+	}
+	slices.Sort(found)
+	switch {
+	case !started:
+	case f.s.ID != "":
+		for _, id := range found {
+			f.known[id] = true
+			if ValidID(id) {
+				f.reportOnce(NotStreaming + " " + id + ", started in the same folder since. To stream it too: entire stream attach devin:" + id)
+			}
+		}
+	case len(found) > 1:
+		f.refused = true
+		names := make([]string, 0, len(found))
+		for _, id := range found {
+			names = append(names, fmt.Sprintf("%.40q", id))
+		}
+		f.cfg.Report(NotStreaming + ": " + strings.Join(names, " and ") + " appeared together in " + f.s.Dir +
+			", so which one is this run's can't be told. To stream one: entire stream attach devin:<session-id>")
+	case !ValidID(found[0]):
+		f.refused = true
+		f.cfg.Report(NotStreaming + fmt.Sprintf(": %.40q is not a session ID that can be streamed", found[0]))
+	default:
+		f.s.ID = found[0]
+	}
+	return nil
 }
 
 // start starts the stream of the session's log, creating the log first (the
@@ -227,6 +298,17 @@ func (f *follower) start() error {
 
 // finish ends and flushes the session, or says why there is none.
 func (f *follower) finish() {
+	switch {
+	case f.refused:
+		f.cfg.Report("The Devin session was refused (see above); nothing was streamed.")
+		return
+	case f.s.ID == "" && !f.failed:
+		f.cfg.Report("No new Devin session appeared in " + f.s.Dir + "; nothing was streamed.")
+		return
+	case f.s.ID == "":
+		f.cfg.Report(NotStreaming + ": Devin's database can't be read (see above).")
+		return
+	}
 	name := "Devin session " + f.s.ID
 	if f.failed {
 		f.cfg.Report(NotStreaming + " " + f.s.ID + "'s last changes: its last read failed (see above).")
