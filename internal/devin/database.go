@@ -6,16 +6,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite" // the "sqlite" driver, in pure Go
 )
 
 // busyMillis is how long a read waits for Devin's own write.
 const busyMillis = 2000
+
+// createGrace is how long a database not in write-ahead mode is left alone.
+const createGrace = 3 * time.Second
 
 // errNoSession: the database has no session of the ID.
 var errNoSession = errors.New("no such session in Devin's database")
@@ -45,6 +51,29 @@ func openDatabase(ctx context.Context, path string) (*database, error) {
 		return nil, fmt.Errorf("open Devin's database: %w", err)
 	}
 	return &database{db: db, tx: tx}, nil
+}
+
+// errBeingCreated: Devin's first run hasn't finished creating the database.
+var errBeingCreated = errors.New("Devin's database is being created")
+
+// beingCreated reports whether the database at path isn't there yet, or was
+// written just now and isn't in write-ahead mode. Devin's switch to that mode
+// fails while anyone reads the database, so entire stream must not be the
+// first to open it. One that stays in another mode, as Devin's does on a
+// network file system, is read once it was left alone for createGrace.
+func beingCreated(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	defer f.Close()
+	// Byte 18 of SQLite's file header, the write version: 2 is write-ahead.
+	version := make([]byte, 1)
+	if _, err := f.ReadAt(version, 18); err == nil && version[0] == 2 {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && time.Since(info.ModTime()) < createGrace
 }
 
 func (d *database) close() {

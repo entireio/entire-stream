@@ -1151,7 +1151,8 @@ Missing features, gaps for less common options, and robustness.
 
 - **178. What the Devin stream leaves out.** _(Devin)_ What: subagents as
     child sessions; edits by `notebook_edit` and `apply_patch`;
-    `DEVIN_SESSION_STORE=files`; following `/new` without a second attach;
+    `DEVIN_SESSION_STORE=files`; following `/new` or `/resume` without a second attach (the run says so when
+    it ends);
     `list` telling that a streamed session changed since its last run; and
     `stream-replay --check`, which needs a Devin adapter in the CLI. Why: none
     was recorded, or the CLI has no counterpart. Where: `internal/devin`.

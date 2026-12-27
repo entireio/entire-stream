@@ -84,10 +84,11 @@ func storedSessions(ctx context.Context, cfg Config) ([]storedSession, error) {
 	return db.sessions(ctx)
 }
 
-func idsOf(all []storedSession) map[string]bool {
-	known := make(map[string]bool, len(all))
+// activityOf is when each session was last active (Session.known).
+func activityOf(all []storedSession) map[string]int64 {
+	known := make(map[string]int64, len(all))
 	for _, s := range all {
-		known[s.id] = true
+		known[s.id] = s.active
 	}
 	return known
 }
@@ -103,7 +104,7 @@ func Expect(ctx context.Context, cfg Config, dir string) (Session, error) {
 	if !newCheckout(cfg.Repo).contains(dir) {
 		return Session{}, fmt.Errorf("devin: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
-	return Session{Dir: filepath.Clean(dir), known: idsOf(all)}, nil
+	return Session{Dir: filepath.Clean(dir), known: activityOf(all)}, nil
 }
 
 // Locate finds session id, which must have run at the checkout root or
@@ -123,7 +124,7 @@ func Locate(ctx context.Context, cfg Config, id string) (Session, error) {
 	if !newCheckout(cfg.Repo).contains(all[i].dir) {
 		return Session{}, fmt.Errorf("devin: %w: session %s ran in %q, outside %q", ErrOutsideCheckout, id, all[i].dir, cfg.Repo)
 	}
-	return Session{ID: id, Dir: all[i].dir, known: idsOf(all)}, nil
+	return Session{ID: id, Dir: all[i].dir, known: activityOf(all)}, nil
 }
 
 // Latest is the session last active of those that ran in dir. Devin's own
@@ -152,7 +153,7 @@ func Latest(ctx context.Context, cfg Config, dir string) (Session, error) {
 	case len(found) > 1 && found[0].active == found[1].active:
 		return Session{}, fmt.Errorf("devin: %w in %q: %s and %s were last active at the same time", ErrAmbiguous, dir, found[0].id, found[1].id)
 	}
-	return Session{ID: found[0].id, Dir: found[0].dir, known: idsOf(all)}, nil
+	return Session{ID: found[0].id, Dir: found[0].dir, known: activityOf(all)}, nil
 }
 
 func newestFirst(a, b storedSession) int {

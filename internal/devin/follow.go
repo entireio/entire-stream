@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -110,13 +109,19 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	}
 }
 
+// done, as a session's last activity, says not to look at it again.
+const done = -1
+
+// subagentTool is the tool Devin starts a subagent with.
+const subagentTool = "run_subagent"
+
 type follower struct {
 	ctx      context.Context
 	cfg      Config
 	starter  Starter
 	s        Session
-	files    []string        // the database files whose changes count
-	known    map[string]bool // the sessions not to look at again; nil looks for none
+	files    []string         // the database files whose changes count
+	known    map[string]int64 // Session.known, and done with those reported
 	reported map[string]bool
 
 	lastRead string    // the files as they were before the last read that worked
@@ -166,6 +171,9 @@ func (f *follower) look(force bool) {
 	if f.ctx.Err() != nil {
 		return // stopped: not a failure of the read
 	}
+	if errors.Is(err, errBeingCreated) {
+		return // looked at again: lastRead stays
+	}
 	f.failed = err != nil
 	if err != nil {
 		f.reportOnce("Cannot read " + strings.TrimSpace("Devin session "+f.s.ID) + " (tried again): " + err.Error())
@@ -177,8 +185,8 @@ func (f *follower) look(force bool) {
 // read appends what changed in the session to its log.
 func (f *follower) read() error {
 	if f.s.ID == "" {
-		if _, err := os.Stat(f.cfg.Database); errors.Is(err, fs.ErrNotExist) {
-			return nil // Devin's first run hasn't created it yet
+		if beingCreated(f.cfg.Database) {
+			return errBeingCreated
 		}
 	}
 	db, err := openDatabase(f.ctx, f.cfg.Database)
@@ -203,6 +211,11 @@ func (f *follower) read() error {
 		// Those sent before may still be there: nothing is taken back.
 		f.reportOnce("Devin session " + f.s.ID + ": some of its messages can't be read from Devin's database")
 	}
+	if slices.ContainsFunc(shown, func(s snapshot) bool {
+		return slices.ContainsFunc(s.Tools, func(t toolCall) bool { return t.Name == subagentTool })
+	}) {
+		f.reportOnce(NotStreaming + " " + f.s.ID + "'s subagents: only what they report back to it is sent")
+	}
 	changed, err := f.log.update(shown, missing || !whole)
 	if changed {
 		f.sess.Changed()
@@ -213,7 +226,9 @@ func (f *follower) read() error {
 // discover looks at the sessions Devin created in the session's folder since
 // the launch. A new session is the one there once it has a message; were
 // there two by then, another Devin runs in the folder and neither is taken.
-// Those that appear when the session is known already are reported.
+// Those that appear when the session is known already, and those there before
+// that are used again, are reported: the user may have changed to one inside
+// Devin (/new, /resume), where only the session's own messages tell.
 func (f *follower) discover(db *database) error {
 	if f.known == nil {
 		return nil
@@ -226,14 +241,19 @@ func (f *follower) discover(db *database) error {
 	var found []string
 	started := false
 	for _, s := range all {
+		before, known := f.known[s.id]
 		switch {
-		case f.known[s.id] || s.id == f.s.ID || s.hidden:
+		case s.id == f.s.ID || s.hidden || before == done:
+		case known:
+			if s.active != before && here(s.dir) {
+				f.notFollowed(s.id)
+			}
 		case f.s.ID != "" && !s.started: // nothing to miss yet
 		case here(s.dir):
 			found = append(found, s.id)
 			started = started || s.started
 		default:
-			f.known[s.id] = true
+			f.known[s.id] = done
 			if inside.contains(s.dir) && ValidID(s.id) {
 				f.reportOnce("Skipping new Devin session " + s.id + ": it runs in another folder of this checkout. To stream it too: entire stream attach devin:" + s.id)
 			}
@@ -244,10 +264,7 @@ func (f *follower) discover(db *database) error {
 	case !started:
 	case f.s.ID != "":
 		for _, id := range found {
-			f.known[id] = true
-			if ValidID(id) {
-				f.reportOnce(NotStreaming + " " + id + ", started in the same folder since. To stream it too: entire stream attach devin:" + id)
-			}
+			f.notFollowed(id)
 		}
 	case len(found) > 1:
 		f.refused = true
@@ -264,6 +281,14 @@ func (f *follower) discover(db *database) error {
 		f.s.ID = found[0]
 	}
 	return nil
+}
+
+// notFollowed says, once, that session id of the same folder isn't streamed.
+func (f *follower) notFollowed(id string) {
+	f.known[id] = done
+	if ValidID(id) {
+		f.cfg.Report(NotStreaming + " " + id + ", used in the same folder since: this run doesn't follow a change of session inside Devin (/new, /resume), nor another devin. To stream it: entire stream attach devin:" + id)
+	}
 }
 
 // start starts the stream of the session's log, creating the log first (the
@@ -303,7 +328,7 @@ func (f *follower) finish() {
 		f.cfg.Report("The Devin session was refused (see above); nothing was streamed.")
 		return
 	case f.s.ID == "" && !f.failed:
-		f.cfg.Report("No new Devin session appeared in " + f.s.Dir + "; nothing was streamed.")
+		f.cfg.Report("No new Devin session appeared in " + f.s.Dir + "; nothing was streamed. (Sessions kept in files, with DEVIN_SESSION_STORE=files, or in another folder can't be found; DEVIN_* variables reach entire stream only with ENTIRE_PLUGIN_ENV='DEVIN_*'.)")
 		return
 	case f.s.ID == "":
 		f.cfg.Report(NotStreaming + ": Devin's database can't be read (see above).")

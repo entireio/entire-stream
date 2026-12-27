@@ -216,11 +216,18 @@ func TestFollowTakesTheNewSession(t *testing.T) {
 	// One started later in the same terminal is said, not streamed.
 	d.session("second", d.cfg.Repo, 3, false)
 	waitFor(t, "the second session", func() bool { return strings.Contains(d.reports.String(), "attach devin:second") })
+	// So is one from before, once it is used again.
+	d.exec(`UPDATE sessions SET last_activity_at = 9 WHERE id = 'before'`)
+	waitFor(t, "the session used again", func() bool { return strings.Contains(d.reports.String(), "attach devin:before") })
+	d.exec(`UPDATE sessions SET last_activity_at = 10 WHERE id IN ('before', 'second')`)
 	end()
+	if n := strings.Count(d.reports.String(), NotStreaming); n != 2 {
+		t.Errorf("said %d times, want once each:\n%s", n, d.reports)
+	}
 	if got := st.started(); !slices.Equal(got, []string{"mine"}) {
 		t.Errorf("streamed %v, want mine", got)
 	}
-	if strings.Contains(d.reports.String(), "elsewhere") || strings.Contains(d.reports.String(), "before") {
+	if strings.Contains(d.reports.String(), "devin:elsewhere") {
 		t.Errorf("names sessions that are none of this run's:\n%s", d.reports)
 	}
 }
@@ -256,6 +263,46 @@ func TestFollowRefusesANewSessionItCannotName(t *testing.T) {
 	if len(st.started()) != 0 || strings.Contains(d.reports.String(), "\x1b") {
 		t.Errorf("streamed %v, reported %q", st.started(), d.reports)
 	}
+}
+
+// Reading a database Devin is creating would make its switch to write-ahead
+// mode fail. One that stays in another mode is read all the same.
+func TestBeingCreated(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	if beingCreated(d.cfg.Database) {
+		t.Error("a database in write-ahead mode is taken for a new one")
+	}
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	if !beingCreated(path) {
+		t.Error("a missing database is not taken for a new one")
+	}
+	old := time.Now().Add(-time.Minute)
+	for _, content := range [][]byte{nil, append([]byte("SQLite format 3\x00\x10\x00\x01\x01"), make([]byte, 80)...)} {
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !beingCreated(path) {
+			t.Errorf("%d bytes written just now are not taken for a new database", len(content))
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		if beingCreated(path) {
+			t.Errorf("%d bytes left alone are still waited for", len(content))
+		}
+	}
+}
+
+func TestFollowSaysSubagentsAreLeftOut(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	head := int64(2)
+	d.store(testID, []row{msg(1, -1, userMessage("u", "go")), msg(2, 1,
+		`{"message_id":"a","role":"assistant","content":"","tool_calls":[{"id":"c","name":"run_subagent","arguments":{}}]}`)}, &head)
+	_, end := d.follow(Session{ID: testID, Dir: d.cfg.Repo})
+	waitFor(t, "the line", func() bool { return strings.Contains(d.reports.String(), testID+"'s subagents") })
+	end()
 }
 
 func TestFollowSaysWhenNoSessionAppeared(t *testing.T) {

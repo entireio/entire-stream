@@ -49,10 +49,11 @@ type Session struct {
 	ID  string // "" until a new session is found
 	Dir string // the folder it runs in
 
-	// known are the sessions Devin had before: one new in Dir since is this
-	// session's, or, once it is known, reported as not streamed. Nil when
-	// they were not noted.
-	known map[string]bool
+	// known are the sessions Devin had before, with when each was last
+	// active: one new in Dir since is this session's, or, once it is known,
+	// reported as not streamed, as is one used again. Nil when they were not
+	// noted.
+	known map[string]int64
 }
 
 // sessionIDPattern is what this package takes as a Devin session ID: Devin
