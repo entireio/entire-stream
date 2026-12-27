@@ -33,7 +33,8 @@ streams.
   session's saved rollout files, and its subagents' rollouts as child
   sessions, through the CLI's response_item adapter), `internal/opencode` (agent: finds an
   OpenCode session and follows it through `opencode`'s exports into a
-  redacted session log), `internal/sessionsource`
+  redacted session log), `internal/devin` (agent: reads a Devin CLI
+  session from Devin's database, read only), `internal/sessionsource`
   (transcript), `internal/trigger` (when to look again: debounced file
   notifications and the end settle, for every agent package),
   `internal/livestream` (protocol), `internal/entireapi` (credentials),

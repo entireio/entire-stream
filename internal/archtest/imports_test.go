@@ -85,6 +85,10 @@ var layers = []layer{
 		// The session log holds each exported message redacted.
 		"github.com/entireio/cli/redact",
 	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/devin", allowed: []string{
+		module + "/internal/sessionsource",
+		"github.com/entireio/cli/transcript",
+	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/selfupdate", stdlibOnly: true},
 	{pkg: module + "/internal/stream/agentrun", allowed: []string{
@@ -173,6 +177,7 @@ var final = []string{
 	module + "/internal/cursor",
 	module + "/internal/codex",
 	module + "/internal/opencode",
+	module + "/internal/devin",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
