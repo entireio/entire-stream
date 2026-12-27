@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
@@ -18,7 +19,6 @@ const (
 	firstTurn = "first-turn.json"
 	resumed   = "resumed.json"
 	exitZero  = "0"
-	cliFolder = "cli" // of Devin CLI's database
 )
 
 // TestMain hides an installed devin: no test may run the real one. Whole
@@ -45,6 +45,9 @@ type env struct {
 	term streamtest.SyncBuffer
 }
 
+// long is a time before every launch.
+var long = time.Unix(1767225600, 0)
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	repo, err := filepath.EvalSymlinks(streamtest.Checkout(t))
@@ -52,7 +55,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	in, api := streamtest.NewIngest(t)
-	d := streamtest.NewFakeDevin(t, cliFolder)
+	d := streamtest.NewFakeDevin(t)
 	sessions := os.Getenv(sessionsDirEnv)
 	streamtest.LiveEnv(t, repo, d.Bin, api, filepath.Join(t.TempDir(), "home"))
 	t.Setenv(sessionsDirEnv, sessions)
@@ -112,9 +115,9 @@ func (e *env) refuses(want string, args ...string) {
 func TestNewSessionStreams(t *testing.T) {
 	e := newEnv(t)
 	quit := e.start("--", "--model", "m", "--", "go")
-	e.Store(t, streamtest.DevinID, e.repo, 5, firstTurn)
+	e.Store(t, streamtest.DevinID, e.repo, 5, firstTurn, time.Now(), time.Now())
 	e.waitSent(streamtest.DevinID, "PROBE-DONE-ONE")
-	e.Store(t, streamtest.DevinID, e.repo, 6, resumed)
+	e.Store(t, streamtest.DevinID, e.repo, 6, resumed, time.Now(), time.Now())
 	if err := quit(exitZero); err != nil {
 		t.Fatalf("%v\n%s", err, e.term.String())
 	}
@@ -138,38 +141,42 @@ func TestNewSessionStreams(t *testing.T) {
 	}
 }
 
-// Resuming, by ID or as the latest, streams that session on, in the folder it
-// ran in, on the stream it had.
+// Resuming, by ID or as the latest, streams what is said from then on, in the
+// folder the session ran in and on the stream it had. What was said before
+// the first run may be another repository's: it is never sent.
 func TestResumedSessionStreamsOn(t *testing.T) {
 	e := newEnv(t)
 	sub := filepath.Join(e.repo, "sub")
 	if err := os.Mkdir(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	e.Store(t, "other-one", e.repo, 9, firstTurn)
-	e.Store(t, streamtest.DevinID, sub, 5, firstTurn)
+	e.Store(t, "other-one", e.repo, 9, firstTurn, long, long)
+	e.Store(t, streamtest.DevinID, sub, 5, firstTurn, long, long)
 	quit := e.start("--", resumeOption, streamtest.DevinID)
-	e.waitSent(streamtest.DevinID, "PROBE-DONE-ONE")
+	e.Store(t, streamtest.DevinID, sub, 6, resumed, long, time.Now())
+	e.waitSent(streamtest.DevinID, "PROBE-DONE-TWO")
 	if err := quit("7"); !isExit(err, 7) {
 		t.Fatalf("err = %v, want devin's exit code 7\n%s", err, e.term.String())
 	}
 	if ran, err := os.ReadFile(e.RanIn); err != nil || strings.TrimSpace(string(ran)) != sub {
 		t.Errorf("devin ran in %s (%v), want %s", ran, err, sub)
 	}
+	if !strings.Contains(e.term.String(), "so it is left out") {
+		t.Errorf("doesn't say that the first turn is left out:\n%s", e.term.String())
+	}
 
 	again := newRun(t, e)
 	t.Chdir(sub)
 	quit = again.start("--", continueOption, "-p", "go on")
-	e.Store(t, streamtest.DevinID, sub, 6, resumed)
-	e.waitSent(streamtest.DevinID, "PROBE-DONE-TWO")
 	if err := quit(exitZero); err != nil {
 		t.Fatalf("%v\n%s", err, again.term.String())
 	}
 	if got := again.AgentArgs(t); !slices.Equal(got, []string{resumeOption, streamtest.DevinID, "-p", "go on"}) {
 		t.Errorf("devin ran with %q", got)
 	}
-	if n := strings.Count(e.sent(streamtest.DevinID), "Create hello.txt containing PROBE-ONE"); n != 1 {
-		t.Errorf("the first prompt was sent %d times", n)
+	sent := e.sent(streamtest.DevinID)
+	if n := strings.Count(sent, "Edit a.txt so it says PROBE-TWO"); n != 1 || strings.Contains(sent, "PROBE-ONE") {
+		t.Errorf("the second prompt was sent %d times, or the first turn was sent:\n%s", n, sent)
 	}
 	if got := e.in.IDs(); !slices.Equal(got, []string{streamtest.DevinID}) {
 		t.Errorf("streamed %v", got)
@@ -185,7 +192,7 @@ func isExit(err error, code int) bool {
 func newRun(t *testing.T, e *env) *env {
 	t.Helper()
 	dir := os.Getenv(sessionsDirEnv)
-	d := streamtest.NewFakeDevin(t, cliFolder)
+	d := streamtest.NewFakeDevin(t)
 	t.Setenv(sessionsDirEnv, dir)
 	t.Setenv("PATH", filepath.Dir(d.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return &env{FakeDevin: d, t: t, repo: e.repo, in: e.in}
@@ -193,9 +200,9 @@ func newRun(t *testing.T, e *env) *env {
 
 func TestRefusals(t *testing.T) {
 	e := newEnv(t)
-	e.Store(t, "one", e.repo, 5, firstTurn)
-	e.Store(t, "two", e.repo, 5, firstTurn)
-	e.Store(t, "elsewhere", filepath.Dir(e.repo), 9, firstTurn)
+	e.Store(t, "one", e.repo, 5, firstTurn, long, long)
+	e.Store(t, "two", e.repo, 5, firstTurn, long, long)
+	e.Store(t, "elsewhere", filepath.Dir(e.repo), 9, firstTurn, long, long)
 	e.refuses("one and two were last active at the same time", "--", continueOption)
 	e.refuses("not in this checkout", "--", resumeOption, "elsewhere")
 	e.refuses("no such Devin session", "--", resumeOption, "nobody")
@@ -213,8 +220,8 @@ func TestTwoNewSessionsStreamNothing(t *testing.T) {
 	e := newEnv(t)
 	quit := e.start()
 	e.AtOnce(t, func() {
-		e.Store(t, "one", e.repo, 5, firstTurn)
-		e.Store(t, "two", e.repo, 5, firstTurn)
+		e.Store(t, "one", e.repo, 5, firstTurn, long, long)
+		e.Store(t, "two", e.repo, 5, firstTurn, long, long)
 	})
 	if err := quit(exitZero); err != nil {
 		t.Fatal(err)
@@ -227,7 +234,7 @@ func TestTwoNewSessionsStreamNothing(t *testing.T) {
 // A session log committed to the repository is never streamed as a session.
 func TestRefusesPlantedLogs(t *testing.T) {
 	e := newEnv(t)
-	e.Store(t, "one", e.repo, 5, firstTurn)
+	e.Store(t, "one", e.repo, 5, firstTurn, long, long)
 	planted := filepath.Join(".entire", "tmp", "devin", "one.redacted.jsonl")
 	if err := os.MkdirAll(filepath.Dir(planted), 0o700); err != nil {
 		t.Fatal(err)
@@ -239,9 +246,6 @@ func TestRefusesPlantedLogs(t *testing.T) {
 		t.Fatalf("%s %v", out, err)
 	}
 	e.refuses("git tracks", "--", resumeOption, "one")
-	if err := Attach(t.Context(), agentrun.Options{}, "one", &e.term, &e.term); err == nil || !strings.Contains(err.Error(), "git tracks") {
-		t.Errorf("attach: %v", err)
-	}
 	if rows, err := List(t.Context(), e.repo); err == nil || len(rows) != 0 {
 		t.Errorf("listed %v, %v", rows, err)
 	}

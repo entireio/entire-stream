@@ -155,6 +155,9 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 // follow runs Follow until the returned function ends it.
 func (d *fakeDevin) follow(s Session) (st *fakeStarter, end func()) {
 	d.t.Helper()
+	if s.Launched.IsZero() {
+		s.Launched = time.Unix(1, 0) // before every message here
+	}
 	st = &fakeStarter{}
 	closed, done := make(chan struct{}), make(chan error, 1)
 	go func() { done <- Follow(d.t.Context(), d.cfg, s, st, closed) }()
@@ -233,7 +236,7 @@ func TestFollowRefusesPathsAsIDs(t *testing.T) {
 	t.Parallel()
 	d := newFakeDevin(t)
 	for _, id := range []string{"", "../x", "a/b", "-r", ".x", "a\x1b[2J", strings.Repeat("a", 129)} {
-		if err := Follow(t.Context(), d.cfg, Session{ID: id}, &fakeStarter{}, nil); err == nil {
+		if err := Follow(t.Context(), d.cfg, Session{ID: id, Launched: time.Unix(1, 0)}, &fakeStarter{}, nil); err == nil {
 			t.Errorf("%q was followed", id)
 		}
 	}

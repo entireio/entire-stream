@@ -48,6 +48,9 @@ type Config struct {
 type Session struct {
 	ID  string // "" until a new session is found
 	Dir string // the folder it runs in
+	// Launched is when the devin this run started for it was started: only
+	// what is said from then on is streamed (belonging).
+	Launched time.Time
 
 	// known are the sessions Devin had before, with when each was last
 	// active: one new in Dir since is this session's, or, once it is known,

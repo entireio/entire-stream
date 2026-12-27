@@ -817,19 +817,27 @@ after a last export.
 
 ### Agent: `devin`
 
-**Does:** finds a session of Devin CLI (or, to attach, Devin Desktop) and
-follows it as Devin's database changes. `Expect(ctx, cfg, dir)` is a new
-session about to be launched in `dir`: Devin names it, so Expect notes the
-sessions there are, and Follow takes the one new session of `dir` once it has
-a message. Two there by then are refused for good: another Devin runs in the
-folder, and nothing in the database says which session is whose. One that
-appears later (`/new`, or another Devin) is reported as not streamed.
-`Locate(ctx, cfg, id)` is a session that ran in the checkout, `Latest(ctx,
-cfg, dir)` the one last active in `dir` (two last active at the same time are
-refused), `List(repo)` the sessions with a log here and `Unstreamed(ctx, cfg)`
-the database's others. `Follow(ctx, cfg, session, sessions, end)` has
-`claude`'s start, retry and final-flush semantics. Refusals wrap
-`ErrInvalidID`, `ErrUnknownSession`, `ErrOutsideCheckout` or `ErrAmbiguous`.
+**Does:** finds a session of Devin CLI and follows it as Devin's database
+changes. `Expect(ctx, cfg, dir)` is a new session about to be launched in
+`dir`: Devin names it, so Expect notes the sessions there are, and Follow takes
+the one new session of `dir` once it has a message. Two there by then are
+refused for good: another Devin runs in the folder, and nothing in the database
+says which session is whose. One used in the folder later (`/new`, `/resume`,
+or another Devin) is reported as not streamed. `Locate(ctx, cfg, id)` is a
+session that ran in the checkout last, `Latest(ctx, cfg, dir)` the one last
+active in `dir` (two last active at the same time are refused), `List(repo)`
+the sessions with a log here and `Unstreamed(ctx, cfg)` the database's others.
+`Follow(ctx, cfg, session, sessions, end)` has `claude`'s start, retry and
+final-flush semantics. Refusals wrap `ErrInvalidID`, `ErrUnknownSession`,
+`ErrOutsideCheckout` or `ErrAmbiguous`.
+
+**Leaves out what may be another repository's:** Devin can carry a session from
+one repository to another, and its database has only the folder the session ran
+in last. So a turn is sent only when the user's message was sent between the
+launch (`Session.Launched`) and devin's exit, with the folder in the checkout
+at every look, or when it is in the session's log already (`belong.go`). A
+folder outside the checkout ends the stream before anything of that read is
+written. A run that didn't start devin has no launch, so there is no attach.
 
 **Hides:** that Devin keeps sessions in SQLite (`sessions.db`, with a
 write-ahead log), and no command of its prints one while it runs. The database
@@ -843,7 +851,7 @@ summary (`conversation.go`, adapted from external-agents'
 it left the conversation; the package's own adapter reads that log (the CLI
 has none for Devin). Devin's own prompts, its thinking and pictures are left
 out. `files.edited` comes from `edit` and `write`. As for OpenCode, the
-command refuses to run, attach or list when git tracks a file of the log
+command refuses to run or list when git tracks a file of the log
 folder.
 
 **Not proven:** it was built on sessions recorded from Devin CLI 3000.18.13

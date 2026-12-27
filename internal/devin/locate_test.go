@@ -215,10 +215,10 @@ func TestFollowTakesTheNewSession(t *testing.T) {
 	waitFor(t, "the session", func() bool { return st.says(t) == "user: hello from mine" })
 	// One started later in the same terminal is said, not streamed.
 	d.session("second", d.cfg.Repo, 3, false)
-	waitFor(t, "the second session", func() bool { return strings.Contains(d.reports.String(), "attach devin:second") })
+	waitFor(t, "the second session", func() bool { return strings.Contains(d.reports.String(), "entire stream devin:second") })
 	// So is one from before, once it is used again.
 	d.exec(`UPDATE sessions SET last_activity_at = 9 WHERE id = 'before'`)
-	waitFor(t, "the session used again", func() bool { return strings.Contains(d.reports.String(), "attach devin:before") })
+	waitFor(t, "the session used again", func() bool { return strings.Contains(d.reports.String(), "entire stream devin:before") })
 	d.exec(`UPDATE sessions SET last_activity_at = 10 WHERE id IN ('before', 'second')`)
 	end()
 	if n := strings.Count(d.reports.String(), NotStreaming); n != 2 {

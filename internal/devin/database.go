@@ -54,7 +54,7 @@ func openDatabase(ctx context.Context, path string) (*database, error) {
 }
 
 // errBeingCreated: Devin's first run hasn't finished creating the database.
-var errBeingCreated = errors.New("Devin's database is being created")
+var errBeingCreated = errors.New("the database is being created")
 
 // beingCreated reports whether the database at path isn't there yet, or was
 // written just now and isn't in write-ahead mode. Devin's switch to that mode
@@ -62,7 +62,7 @@ var errBeingCreated = errors.New("Devin's database is being created")
 // first to open it. One that stays in another mode, as Devin's does on a
 // network file system, is read once it was left alone for createGrace.
 func beingCreated(path string) bool {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // Devin's database, read by SQLite the same
 	if err != nil {
 		return errors.Is(err, fs.ErrNotExist)
 	}
@@ -79,6 +79,20 @@ func beingCreated(path string) bool {
 func (d *database) close() {
 	_ = d.tx.Rollback() //nolint:errcheck // nothing was written
 	_ = d.db.Close()
+}
+
+// folder is the folder Devin last ran session id in: it changes when the
+// session goes on in another one.
+func (d *database) folder(ctx context.Context, id string) (string, error) {
+	var dir string
+	err := d.tx.QueryRowContext(ctx, `SELECT working_directory FROM sessions WHERE id = ?`, id).Scan(&dir)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errNoSession
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the session's folder: %w", err)
+	}
+	return dir, nil
 }
 
 // conversation is session id's conversation (forest.conversation), up to the

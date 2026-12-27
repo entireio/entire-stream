@@ -151,6 +151,9 @@ func openLog(repo, id string) (*sessionLog, error) {
 	return l, nil
 }
 
+// has reports whether message id was ever written to the log.
+func (l *sessionLog) has(id string) bool { return l.ordered[id] }
+
 func (l *sessionLog) close() { _ = l.f.Close() }
 
 // load reads the log written so far, if any.

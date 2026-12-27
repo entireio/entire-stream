@@ -228,7 +228,8 @@ stop it with Ctrl-C or the printed stop command. Attaching again picks up
 from the last acknowledged event. With no `<agent>:<id>`, attach uses the
 session of the agent it runs inside (from `CLAUDE_CODE_SESSION_ID`,
 `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`, `PI_SESSION_ID` or
-`CURSOR_CONVERSATION_ID`; Droid and Devin set none).
+`CURSOR_CONVERSATION_ID`; Droid sets none). Devin sessions can't be attached
+to; see [Limits](#limits).
 
 ### `/entire stream` inside the agent
 
@@ -309,6 +310,11 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
   `entire stream attach <agent>:<new-id>`.
 - Subagents are followed for Claude Code, Codex and OpenCode (of a Codex
   subagent, only its first saved file: not the turns of a resumed one).
+- Devin: only what is said while `entire stream devin` runs. Devin can carry a
+  session from one repository to another without saying where its messages were
+  written, so what was said before a resume is left out (unless an earlier run
+  here streamed it), streaming stops when the session goes on outside the
+  checkout, and a running session can't be attached to.
 - Devin: only sessions of this machine, not cloud sessions; no subagents; and
   not with `DEVIN_SESSION_STORE=files`, which keeps sessions out of the
   database entire stream reads. Entire passes plugins no `DEVIN_*` variable

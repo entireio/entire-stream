@@ -6,14 +6,22 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite" // the "sqlite" driver
 )
 
 // DevinID is the session of the recorded fixtures (FakeDevin.Store).
 const DevinID = "snapdragon-layer"
+
+// recordedTime is a time in the fixtures, whose second turn starts at
+// secondTurn.
+var recordedTime = regexp.MustCompile(`2026-12-27T01:1\d:[\d.]+Z`)
+
+const secondTurn = "2026-12-27T01:12:0"
 
 // devinSessionsDirEnv moves the folder of Devin's databases.
 const devinSessionsDirEnv = "DEVIN_SESSIONS_DIR"
@@ -31,9 +39,8 @@ type FakeDevin struct {
 
 // NewFakeDevin is a fake devin that records its arguments and where it runs,
 // then runs until Quit. Devin's data folder is moved into a test folder
-// (DEVIN_SESSIONS_DIR), never the developer's own; product is the folder of
-// its database there: "cli", or Devin Desktop's "cli-next".
-func NewFakeDevin(t *testing.T, product string) *FakeDevin {
+// (DEVIN_SESSIONS_DIR), never the developer's own.
+func NewFakeDevin(t *testing.T) *FakeDevin {
 	t.Helper()
 	base := t.TempDir()
 	d := &FakeDevin{RanIn: filepath.Join(base, "pwd"), quit: filepath.Join(base, "quit")}
@@ -47,7 +54,7 @@ while [ ! -s '`+d.quit+`' ]; do
 done
 exit "$(cat '`+d.quit+`')"
 `)
-	folder := filepath.Join(base, "sessions", product)
+	folder := filepath.Join(base, "sessions", "cli")
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -99,8 +106,9 @@ func (d *FakeDevin) Quit(t *testing.T, code string) {
 
 // Store writes session id, run in dir and last active at active, as recorded
 // in fixture of the internal/devin package's testdata ("first-turn.json",
-// "resumed.json"). Rows stored before stay.
-func (d *FakeDevin) Store(t *testing.T, id, dir string, active int64, fixture string) {
+// "resumed.json"), but with its first turn sent at first and its second at
+// second. Rows stored before stay.
+func (d *FakeDevin) Store(t *testing.T, id, dir string, active int64, fixture string, first, second time.Time) {
 	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
@@ -125,8 +133,15 @@ func (d *FakeDevin) Store(t *testing.T, id, dir string, active int64, fixture st
 	d.exec(t, `INSERT INTO sessions (id, working_directory, created_at, last_activity_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT DO UPDATE SET last_activity_at = excluded.last_activity_at`, id, dir, active, active)
 	for _, n := range recorded.Nodes {
+		message := recordedTime.ReplaceAllStringFunc(string(n.Message), func(at string) string {
+			sent := first
+			if at >= secondTurn {
+				sent = second
+			}
+			return sent.UTC().Format(time.RFC3339Nano)
+		})
 		d.exec(t, `INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT DO NOTHING`, id, n.ID, n.Parent, string(n.Message), n.Created)
+			ON CONFLICT DO NOTHING`, id, n.ID, n.Parent, message, n.Created)
 	}
 	d.exec(t, `UPDATE sessions SET main_chain_id = ? WHERE id = ?`, recorded.Head, id)
 }

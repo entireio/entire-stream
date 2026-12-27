@@ -1139,20 +1139,24 @@ Missing features, gaps for less common options, and robustness.
 
 - **177. Prove the Devin stream with Devin itself.** _(Devin)_ What: with a
     Devin login, run `entire stream devin` (new, `--resume`, `--continue`,
-    `--print`) and `entire stream attach devin:<id>` on Linux, macOS and
-    Windows, see the stream on entire.com, and add a contract test
-    (`internal/devin/contract_test.go`). To check: the folder recorded for a
+    `--print`) on Linux, macOS and Windows, see the stream on
+    entire.com, and add a contract test (`internal/devin/contract_test.go`). To check: the folder recorded for a
     session launched in a subfolder or through a link; the unit of
     `sessions.last_activity_at`; a compacted session; `/new`, `/fork` and a
-    revert; the background daemon, which may write after `devin` exits.
+    revert; when Devin changes the folder of a session resumed in another
+    repository, before or after its first message there; the
+    background daemon, which may write after `devin` exits.
     Why: everything was built on two recorded turns and tested with a
     stand-in. Until then the README says experimental. Where:
     `internal/devin`, `internal/stream/devin`.
 
-- **178. What the Devin stream leaves out.** _(Devin)_ What: subagents as
+- **178. What the Devin stream leaves out.** _(Devin)_ What: attaching to a
+    running session and what was said before a resume, which need proof of
+    where each message was written (as entire-agent-devin gets from the
+    repository's hooks); Devin Desktop's sessions; subagents as
     child sessions; edits by `notebook_edit` and `apply_patch`;
-    `DEVIN_SESSION_STORE=files`; following `/new` or `/resume` without a second attach (the run says so when
-    it ends);
+    `DEVIN_SESSION_STORE=files`; following `/new` or `/resume` within a run (it says
+    so when it ends);
     `list` telling that a streamed session changed since its last run; and
     `stream-replay --check`, which needs a Devin adapter in the CLI. Why: none
     was recorded, or the CLI has no counterpart. Where: `internal/devin`.

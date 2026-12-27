@@ -204,7 +204,7 @@ func msg(id int64, parent int64, message string) row {
 }
 
 func userMessage(id, text string) string {
-	return `{"message_id":"` + id + `","role":"user","content":"` + text + `","metadata":{"is_user_input":true}}`
+	return `{"message_id":"` + id + `","role":"user","content":"` + text + `","metadata":{"is_user_input":true,"created_at":"2026-12-27T01:11:56Z"}}`
 }
 
 func TestAdapterResultsAndDrops(t *testing.T) {

@@ -1,0 +1,194 @@
+package devin
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// saidOurs is a stream of the prompt "ours" alone.
+const saidOurs = "user: ours"
+
+// clock is a time n seconds into the test's day, as Devin writes it.
+func clock(n int) time.Time { return time.Date(2026, 12, 27, 0, 0, n, 0, time.UTC) }
+
+func said(role, id string, at int) string {
+	return `{"message_id":"` + id + `","role":"` + role + `","content":"` + id +
+		`","metadata":{"is_user_input":true,"created_at":"` + clock(at).Format(time.RFC3339Nano) + `"}}`
+}
+
+func prompt(id string, at int) string { return said("user", id, at) }
+func answer(id string, at int) string { return said("assistant", id, at) }
+
+// say stores messages, one after the other, as all of the session's so far.
+func (d *fakeDevin) say(messages ...string) {
+	d.t.Helper()
+	rows := make([]row, 0, len(messages))
+	for i, m := range messages {
+		rows = append(rows, msg(int64(i+1), int64(i), m))
+	}
+	rows[0].parent = nil
+	head := int64(len(messages))
+	d.store(testID, rows, &head)
+}
+
+func (d *fakeDevin) moveTo(dir string) {
+	d.t.Helper()
+	d.exec(`UPDATE sessions SET working_directory = ? WHERE id = ?`, dir, testID)
+}
+
+// resume follows the session as a run that started devin at launched.
+func (d *fakeDevin) resume(launched time.Time) (*fakeStarter, func()) {
+	d.t.Helper()
+	s, err := Locate(d.t.Context(), d.cfg, testID)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	s.Launched = launched
+	return d.follow(s)
+}
+
+func (d *fakeDevin) reported(what string) func() bool {
+	return func() bool { return strings.Contains(d.reports.String(), what) }
+}
+
+func TestBelonging(t *testing.T) {
+	t.Parallel()
+	shown := func(role, id string, at int) snapshot {
+		return snapshot{ID: id, Role: role, TS: clock(at).Format(time.RFC3339Nano)}
+	}
+	all := []snapshot{
+		shown(roleAssistant, "before-any-prompt", 11),
+		shown(roleUser, "old", 1),
+		shown(roleAssistant, "late-answer-to-old", 12), // of a turn begun elsewhere
+		shown(roleUser, "logged", 2),
+		shown(roleAssistant, "after-logged", 12), // maybe continued elsewhere
+		shown(roleUser, "ours", 10),
+		shown(roleAssistant, "skewed-answer", 9), // the turn counts, not its clock
+		{ID: "undated", Role: roleUser},
+		shown(roleAssistant, "after-undated", 13),
+		shown(roleUser, "last", 20),
+		shown(roleAssistant, "last-answer", 22),
+		shown(roleUser, "after-exit", 21),
+		shown(roleAssistant, "after-exit-answer", 21),
+	}
+	ours, others := belonging(all, func(id string) bool { return id == "logged" }, clock(10), clock(20))
+	want := []string{"logged", "ours", "skewed-answer", "last", "last-answer"}
+	if !slices.Equal(ids(ours), want) || others != len(all)-len(want) {
+		t.Errorf("belong: %v, %d left out; want %v", ids(ours), others, want)
+	}
+	if ours, _ := belonging(all, func(string) bool { return false }, clock(10), time.Time{}); !slices.Contains(ids(ours), "after-exit") {
+		t.Errorf("a prompt while devin runs is left out: %v", ids(ours))
+	}
+}
+
+// Begun in another repository and resumed here: only what is said here is
+// written, also by the runs after.
+func TestFollowASessionBegunElsewhere(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	elsewhere := []string{prompt("theirs", 1), answer("their-answer", 2)}
+	d.say(elsewhere...)
+	here := append(slices.Clone(elsewhere), prompt("ours", 11), answer("our-answer", 12))
+	st, end := d.resume(clock(10))
+	waitFor(t, "the notice", d.reported("so it is left out"))
+	d.say(here...)
+	waitFor(t, "our turn", func() bool { return st.says(t) == "user: ours\nassistant: our-answer" })
+	end()
+
+	// Between the runs it went on elsewhere again.
+	d.say(append(here, prompt("theirs-again", 21), answer("their-second", 22), prompt("ours-again", 31))...)
+	st, end = d.resume(clock(30))
+	waitFor(t, "the second run", func() bool {
+		return st.says(t) == "user: ours\nassistant: our-answer\nuser: ours-again"
+	})
+	end()
+	if strings.Contains(string(st.log(t)), "their") {
+		t.Errorf("the log has the other repository's messages:\n%s", st.log(t))
+	}
+}
+
+// Moving to another repository ends the stream before anything said there is
+// written, and coming back during the run doesn't start it again.
+func TestFollowASessionThatMovesAwayAndBack(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	d.say(prompt("ours", 11))
+	st, end := d.resume(clock(10))
+	waitFor(t, "our turn", func() bool { return st.says(t) == saidOurs })
+	d.exec(`BEGIN`) // Devin's two writes, seen at once
+	d.moveTo(filepath.Join(filepath.Dir(d.cfg.Repo), "other"))
+	d.say(prompt("ours", 11), prompt("theirs", 12))
+	d.exec(`COMMIT`)
+	waitFor(t, "the stop", d.reported("went on outside this checkout"))
+	d.moveTo(d.cfg.Repo)
+	d.say(prompt("ours", 11), prompt("theirs", 12), prompt("back", 13))
+	time.Sleep(minGap + poll)
+	end()
+	if s := st.says(t); s != saidOurs {
+		t.Errorf("streamed:\n%s", s)
+	}
+	if got := st.session.calls.String(); got != "ended\nflush\nstop" {
+		t.Errorf("the stream was %q, want it ended", got)
+	}
+}
+
+// Open in both places: whichever folder Devin noted at a look decides, and
+// the first look that finds the other one is the last.
+func TestFollowASessionOpenInTwoRepositories(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	d.say(prompt("ours", 11))
+	d.moveTo(d.subfolder()) // inside this checkout: still ours
+	st, end := d.resume(clock(10))
+	waitFor(t, "our turn", func() bool { return st.says(t) == saidOurs })
+	d.moveTo("/other/repository")
+	for i := range 3 {
+		d.say([]string{prompt("ours", 11), answer("theirs-1", 12), prompt("theirs-2", 13), prompt("theirs-3", 14)}[:i+2]...)
+		time.Sleep(minGap / 2)
+	}
+	end()
+	if s := string(st.log(t)); strings.Contains(s, "theirs") {
+		t.Errorf("logged:\n%s", s)
+	}
+}
+
+// Found in another folder at the first look, nothing starts.
+func TestFollowASessionThatMovedBeforeTheFirstLook(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	d.say(prompt("ours", 11))
+	s, err := Locate(t.Context(), d.cfg, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Launched = clock(10)
+	d.moveTo("/other/repository")
+	st, end := d.follow(s)
+	end()
+	if got := st.started(); len(got) != 0 {
+		t.Errorf("streamed %v", got)
+	}
+}
+
+// A new session that Devin filled with an older one's messages (a fork).
+func TestFollowANewSessionWithOldMessages(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	s := d.expect(d.cfg.Repo)
+	s.Launched = clock(10)
+	st, end := d.follow(s)
+	d.say(prompt("copied", 1), answer("copied-answer", 2), prompt("ours", 11))
+	waitFor(t, "our turn", func() bool { return st.says(t) == saidOurs })
+	end()
+}
+
+func TestFollowNeedsALaunch(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	if err := Follow(t.Context(), d.cfg, Session{ID: testID, Dir: d.cfg.Repo}, &fakeStarter{}, nil); err == nil {
+		t.Error("followed a session no run started")
+	}
+}

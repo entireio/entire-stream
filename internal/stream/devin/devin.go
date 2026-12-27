@@ -1,5 +1,5 @@
-// Package devin is entire stream devin, and attach and list for Devin
-// sessions (devin:<id>): which session devin's arguments choose (args.go),
+// Package devin is entire stream devin, and list for Devin sessions
+// (devin:<id>): which session devin's arguments choose (args.go),
 // and following it with internal/devin.
 package devin
 
@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -55,6 +56,12 @@ opens Devin Desktop) and subcommands aren't supported. Devin keeps its sessions
 in a database, which is only read; the redacted messages are logged to
 .entire/tmp/devin/<session-id>.redacted.jsonl. Subagents aren't streamed.
 
+Devin can carry a session from one repository to another without saying where
+its messages were written. So only what is said while this command runs is
+sent: resuming a session leaves out what was said before (unless an earlier
+run here streamed it), and streaming stops when the session goes on outside
+this checkout. A session already running can't be attached to.
+
 Don't start another devin in the same folder until the new session has its
 first message: when two appear together, neither is streamed.
 
@@ -67,22 +74,22 @@ Examples:
 Log: .entire/tmp/logs/devin-<session-id>.log
 `
 
-// databases are the session databases of Devin CLI and of Devin Desktop,
-// where Devin keeps them. They may not exist.
-func databases() (cli, desktop string, err error) {
+// databaseFile is Devin CLI's session database, which may not exist yet.
+func databaseFile() (string, error) {
 	if os.Getenv(sessionStoreEnv) == filesStore {
-		return "", "", fmt.Errorf("%s=%s keeps Devin's sessions out of its database, the only place entire stream reads them from", sessionStoreEnv, filesStore)
+		return "", fmt.Errorf("%s=%s keeps Devin's sessions out of its database, the only place entire stream reads them from", sessionStoreEnv, filesStore)
 	}
 	dir := os.Getenv(sessionsDirEnv)
 	if dir == "" {
+		var err error
 		if dir, err = dataFolder(); err != nil {
-			return "", "", err
+			return "", err
 		}
 	}
 	if !filepath.IsAbs(dir) {
-		return "", "", fmt.Errorf("the folder of Devin's sessions, %q, must be an absolute path", dir)
+		return "", fmt.Errorf("the folder of Devin's sessions, %q, must be an absolute path", dir)
 	}
-	return filepath.Join(dir, "cli", "sessions.db"), filepath.Join(dir, "cli-next", "sessions.db"), nil
+	return filepath.Join(dir, "cli", "sessions.db"), nil
 }
 
 // dataFolder is Devin's data folder unless DEVIN_SESSIONS_DIR is set.
@@ -121,7 +128,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err != nil {
 		return fmt.Errorf("find devin on PATH: %w", err)
 	}
-	database, _, err := databases()
+	database, err := databaseFile()
 	if err != nil {
 		return err
 	}
@@ -177,6 +184,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 			return fmt.Errorf("the Devin session to launch: %w", err)
 		}
 	}
+	chosen.Launched = time.Now()
 	label := cmp.Or(chosen.ID, "(new)")
 	err = agentrun.Launch(ctx, agentrun.LaunchConfig{
 		Bin: bin, Args: devinArgs, Dir: dir, In: in, Out: out, Errout: errout,
@@ -210,44 +218,21 @@ func prepare(ctx context.Context) (*agentrun.Checkout, error) {
 	return project, nil
 }
 
-// Attach follows an existing session of Devin CLI or Devin Desktop in this
-// checkout without launching or controlling Devin.
-func Attach(ctx context.Context, o agentrun.Options, id string, out, errout io.Writer) error {
-	cli, desktop, err := databases()
-	if err != nil {
-		return err
+// Attach refuses: a session is streamed only by the run that starts its
+// devin, which is what shows that its messages were written in this checkout
+// (internal/devin, belonging).
+func Attach(id string) error {
+	if !agent.ValidID(id) {
+		return fmt.Errorf("the Devin session to attach: %.40q is %w", id, agent.ErrInvalidID)
 	}
-	project, err := prepare(ctx)
-	if err != nil {
-		return err
-	}
-	status := agentrun.NewStatus(errout, agent.AgentName, Name, agent.NotStreaming)
-	cfg := agent.Config{Repo: project.Repo, Database: cli, Report: status.Line}
-	session, err := agent.Locate(ctx, cfg, id)
-	if errors.Is(err, agent.ErrUnknownSession) {
-		cfg.Database = desktop
-		session, err = agent.Locate(ctx, cfg, id)
-	}
-	if err != nil {
-		return fmt.Errorf("the Devin session to attach: %w", err)
-	}
-	return agentrun.Attach(ctx, agentrun.AttachConfig{
-		Options: o, Project: project, Agent: agent.AgentName, Program: Name,
-		SessionID: session.ID, Out: out, Status: status,
-		Follow: func(ctx context.Context, s *agentrun.Streaming, end <-chan struct{}) error {
-			if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {
-				return fmt.Errorf("follow Devin session %s: %w", session.ID, err)
-			}
-			return nil
-		},
-	})
+	return fmt.Errorf("can't attach to a Devin session: it can move between repositories, and nothing shows in which one its messages were written, so another repository's could be sent here. Quit it in Devin and run: entire stream devin:%s, which resumes it and streams what is said from then on", id)
 }
 
 // List is the checkout's Devin sessions, as rows: those that have a session
 // log here (were streamed from it), with the log's size and time, since the
-// log is what the stream reads, then the others in Devin's databases, whose
+// log is what the stream reads, then the others in Devin's database, whose
 // size isn't known. Devin isn't run. When git tracks a file of the logs'
-// folder, none is listed (refuseTrackedLogs); when a database can't be read,
+// folder, none is listed (refuseTrackedLogs); when the database can't be read,
 // the sessions found are listed with the error.
 func List(ctx context.Context, repo string) ([]agentrun.Listed, error) {
 	if err := refuseTrackedLogs(ctx, repo); err != nil {
@@ -257,19 +242,17 @@ func List(ctx context.Context, repo string) ([]agentrun.Listed, error) {
 	if err != nil {
 		return nil, err //nolint:wrapcheck // its errors name Devin
 	}
-	cli, desktop, failed := databases()
+	database, failed := databaseFile()
 	if failed == nil {
-		for _, database := range []string{cli, desktop} {
-			more, err := agent.Unstreamed(ctx, agent.Config{Repo: repo, Database: database})
-			failed = errors.Join(failed, err)
-			found = append(found, more...)
-		}
+		var more []agent.Listed
+		more, failed = agent.Unstreamed(ctx, agent.Config{Repo: repo, Database: database})
+		found = append(found, more...)
 	}
 	rows := make([]agentrun.Listed, 0, len(found))
 	for _, l := range found {
 		rows = append(rows, agentrun.Listed{Ref: Name + ":" + l.ID, ID: l.ID, Modified: l.Modified, Size: l.Size})
 	}
-	return rows, failed
+	return rows, failed //nolint:wrapcheck // its errors name Devin
 }
 
 // maxTrackedNamed bounds the tracked files an error names.
