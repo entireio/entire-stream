@@ -114,7 +114,7 @@ func snapshots(messages []node) (shown []snapshot, missing bool) {
 		case roleTool:
 			if p, ok := open[m.ToolCallID]; ok {
 				delete(open, m.ToolCallID)
-				shown[p.message].Tools[p.tool].Result = toolResult(text, m.Metadata.Extensions.Result.Success)
+				shown[p.message].Tools[p.tool].Result = toolResult(shown[p.message].Tools[p.tool].Name, text, m.Metadata.Extensions.Result.Success)
 			}
 			continue
 		default:
@@ -139,11 +139,15 @@ func snapshots(messages []node) (shown []snapshot, missing bool) {
 // output and, once the command ended, its exit code.
 var shellResult = regexp.MustCompile(`(?s)\AOutput from command in shell [^\n]*:\n.*\nExit code: (-?\d+)\s*\z`)
 
-// toolResult is a tool's result: its text as Devin stores it. It failed
+// shellTool is the tool Devin runs shell commands with. Any other's text (a
+// file it read) may look like a shellResult.
+const shellTool = "exec"
+
+// toolResult is the result of tool: its text as Devin stores it. It failed
 // when Devin says so (success), or its command's exit code does.
-func toolResult(text string, success *bool) *transcript.ToolResult {
+func toolResult(tool, text string, success *bool) *transcript.ToolResult {
 	r := &transcript.ToolResult{Output: text, Status: transcript.ToolStatusSuccess}
-	if m := shellResult.FindStringSubmatch(text); m != nil {
+	if m := shellResult.FindStringSubmatch(text); m != nil && tool == shellTool {
 		if code, err := strconv.Atoi(m[1]); err == nil {
 			r.ExitCode = &code
 		}

@@ -74,6 +74,12 @@ func readLogDir(repo string) ([]fs.DirEntry, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
+		if err == nil {
+			if _, gitErr := child.Lstat(gitEntry); gitErr == nil {
+				_ = child.Close()
+				return nil, fmt.Errorf("%s is a git repository of its own, so its logs aren't this user's", name)
+			}
+		}
 		if err != nil {
 			return nil, err //nolint:wrapcheck // the caller wraps it
 		}
@@ -128,6 +134,10 @@ type sessionLog struct {
 	written map[string][sha256.Size]byte
 	order   []string
 	ordered map[string]bool // in order
+	// checked is the digest, before redaction, of each message whose last
+	// written line is still what it gives: redacting is what a look costs
+	// most. It is this process's only, as are the redaction rules.
+	checked map[string][sha256.Size]byte
 	// partial: the log ends in part of a line (a write cut short), to end
 	// before the next one.
 	partial bool
@@ -141,7 +151,7 @@ func openLog(repo, id string) (*sessionLog, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	l := &sessionLog{written: map[string][sha256.Size]byte{}, ordered: map[string]bool{}}
+	l := &sessionLog{written: map[string][sha256.Size]byte{}, checked: map[string][sha256.Size]byte{}, ordered: map[string]bool{}}
 	if err := l.load(dir, logName(id)); err != nil {
 		return nil, fmt.Errorf("read the session log: %w", err)
 	}
@@ -246,6 +256,10 @@ func (l *sessionLog) update(shown []snapshot, keep bool) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("encode a message: %w", err)
 		}
+		raw := sha256.Sum256(line)
+		if _, ok := l.written[s.ID]; ok && l.checked[s.ID] == raw {
+			continue
+		}
 		r, err := redact.JSONLBytes(line)
 		if err != nil {
 			return false, fmt.Errorf("not written, redaction failed: %w", err)
@@ -259,6 +273,9 @@ func (l *sessionLog) update(shown []snapshot, keep bool) (bool, error) {
 		digest := sha256.Sum256(line)
 		if last, ok := l.written[s.ID]; !ok || last != digest {
 			add(s.ID, &digest, line)
+			delete(l.checked, s.ID) // until a look finds it written
+		} else {
+			l.checked[s.ID] = raw
 		}
 	}
 	for _, id := range l.order {

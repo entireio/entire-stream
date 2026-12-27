@@ -829,7 +829,8 @@ active in `dir` (two last active at the same time are refused), `List(repo)`
 the sessions with a log here and `Unstreamed(ctx, cfg)` the database's others.
 `Follow(ctx, cfg, session, sessions, end)` has `claude`'s start, retry and
 final-flush semantics. Refusals wrap `ErrInvalidID`, `ErrUnknownSession`,
-`ErrOutsideCheckout` or `ErrAmbiguous`.
+`ErrOutsideCheckout` or `ErrAmbiguous`. A folder counts as the checkout's when
+it is there and no other repository (nested, submodule, worktree) is in between.
 
 **Leaves out what may be another repository's:** Devin can carry a session from
 one repository to another, and its database has only the folder the session ran

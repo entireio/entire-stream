@@ -1,6 +1,8 @@
 package devin
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -122,7 +124,7 @@ func TestFollowASessionThatMovesAwayAndBack(t *testing.T) {
 	d.moveTo(filepath.Join(filepath.Dir(d.cfg.Repo), "other"))
 	d.say(prompt("ours", 11), prompt("theirs", 12))
 	d.exec(`COMMIT`)
-	waitFor(t, "the stop", d.reported("went on outside this checkout"))
+	waitFor(t, "the stop", d.reported("isn't a folder of this checkout"))
 	d.moveTo(d.cfg.Repo)
 	d.say(prompt("ours", 11), prompt("theirs", 12), prompt("back", 13))
 	time.Sleep(minGap + poll)
@@ -190,5 +192,85 @@ func TestFollowNeedsALaunch(t *testing.T) {
 	d := newFakeDevin(t)
 	if err := Follow(t.Context(), d.cfg, Session{ID: testID, Dir: d.cfg.Repo}, &fakeStarter{}, nil); err == nil {
 		t.Error("followed a session no run started")
+	}
+}
+
+// Another repository inside the checkout is not the checkout.
+func TestNestedRepositories(t *testing.T) {
+	t.Parallel()
+	for _, nested := range []struct {
+		name string
+		git  func(path string) error
+	}{
+		{"repository", func(p string) error { return os.Mkdir(p, 0o700) }},
+		{"submodule or worktree", func(p string) error { return os.WriteFile(p, []byte("gitdir: elsewhere\n"), 0o600) }},
+	} {
+		t.Run(nested.name, func(t *testing.T) {
+			t.Parallel()
+			d := newFakeDevin(t)
+			top := d.subfolder()
+			deep := filepath.Join(top, "pkg")
+			if err := errors.Join(os.Mkdir(deep, 0o700), os.Mkdir(filepath.Join(d.cfg.Repo, gitEntry), 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			d.say(prompt("ours", 11))
+			st, end := d.resume(clock(10))
+			waitFor(t, "our turn", func() bool { return st.says(t) == saidOurs })
+			if err := nested.git(filepath.Join(top, gitEntry)); err != nil {
+				t.Fatal(err)
+			}
+			for _, dir := range []string{top, deep} {
+				d.moveTo(dir)
+				if _, err := Locate(t.Context(), d.cfg, testID); !errors.Is(err, ErrOutsideCheckout) {
+					t.Errorf("Locate in %s: %v", dir, err)
+				}
+				if _, err := Latest(t.Context(), d.cfg, dir); !errors.Is(err, ErrOutsideCheckout) {
+					t.Errorf("Latest in %s: %v", dir, err)
+				}
+				if _, err := Expect(t.Context(), d.cfg, dir); !errors.Is(err, ErrOutsideCheckout) {
+					t.Errorf("Expect in %s: %v", dir, err)
+				}
+			}
+			d.session("listed", deep, 1, false)
+			if got, err := Unstreamed(t.Context(), d.cfg); len(got) != 0 || err != nil {
+				t.Errorf("listed %v, %v", got, err)
+			}
+			d.say(prompt("ours", 11), prompt("theirs", 12))
+			end()
+			if s := st.says(t); s != saidOurs {
+				t.Errorf("streamed:\n%s", s)
+			}
+		})
+	}
+}
+
+// A folder that is gone, or a link that leads out, can't be told ours.
+func TestFoldersThatCannotBeTold(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	link := filepath.Join(d.cfg.Repo, "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Skip(err)
+	}
+	d.say(prompt("ours", 11))
+	for _, dir := range []string{link, filepath.Join(d.cfg.Repo, "gone")} {
+		d.moveTo(dir)
+		if _, err := Locate(t.Context(), d.cfg, testID); !errors.Is(err, ErrOutsideCheckout) {
+			t.Errorf("Locate in %s: %v", dir, err)
+		}
+	}
+}
+
+func TestListRefusesLogsOfAnotherRepository(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	if err := createLog(repo, testID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".entire", "tmp", gitEntry), []byte("gitdir: elsewhere\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := List(repo); err == nil {
+		t.Errorf("listed %v", got)
 	}
 }

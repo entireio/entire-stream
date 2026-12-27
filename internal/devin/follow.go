@@ -211,7 +211,7 @@ func (f *follower) read() error {
 	}
 	if !newCheckout(f.cfg.Repo).contains(dir) {
 		f.refused = true
-		f.cfg.Report(fmt.Sprintf("%s %s any more: it went on outside this checkout, in %.200q, and what is said there isn't sent here. Resuming it here streams it again from then on: entire stream devin:%s", NotStreaming, f.s.ID, dir, f.s.ID))
+		f.cfg.Report(fmt.Sprintf("%s %s any more: it went on in %.200q, which isn't a folder of this checkout, and what is said there isn't sent here. Resuming it here streams it again from then on: entire stream devin:%s", NotStreaming, f.s.ID, dir, f.s.ID))
 		return nil
 	}
 	messages, whole, err := db.conversation(f.ctx, f.s.ID, &f.seen)

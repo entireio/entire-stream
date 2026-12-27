@@ -145,3 +145,44 @@ func TestLogFolderIsPrivateAndNeverALink(t *testing.T) {
 		}
 	}
 }
+
+// A message that didn't change is redacted again once at most; one that did,
+// or came back, is written redacted.
+func TestLogRedactsOnlyWhatChanged(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	if err := createLog(repo, testID); err != nil {
+		t.Fatal(err)
+	}
+	l, err := openLog(repo, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	const secret = "ghp_Zq8Lr2Vn5Xc7Bm1Kd4Wt9Yh3Js6Pf0Ga2Ue5"
+	was := snapshot{ID: "m", Role: roleUser, Text: "one"}
+	is := snapshot{ID: "m", Role: roleUser, Text: "token " + secret}
+	for i, step := range []struct {
+		shown  []snapshot
+		writes bool
+		cached bool
+	}{
+		{[]snapshot{was}, true, false},
+		{[]snapshot{was}, false, true},
+		{[]snapshot{was}, false, true},
+		{[]snapshot{is}, true, false},
+		{[]snapshot{is}, false, true},
+		{nil, true, true},
+		{[]snapshot{is}, true, false},
+	} {
+		wrote, err := l.update(step.shown, false)
+		_, cached := l.checked["m"]
+		if err != nil || wrote != step.writes || cached != step.cached {
+			t.Errorf("step %d: wrote %v, remembered %v, %v; want %v, %v", i, wrote, cached, err, step.writes, step.cached)
+		}
+	}
+	data, err := os.ReadFile(logPath(repo, testID))
+	if err != nil || bytes.Contains(data, []byte(secret)) || bytes.Count(data, []byte("REDACTED")) != 2 {
+		t.Errorf("%v, logged:\n%s", err, data)
+	}
+}

@@ -122,7 +122,7 @@ func Locate(ctx context.Context, cfg Config, id string) (Session, error) {
 		return Session{}, fmt.Errorf("devin: %w: %s is not in %s", ErrUnknownSession, id, cfg.Database)
 	}
 	if !newCheckout(cfg.Repo).contains(all[i].dir) {
-		return Session{}, fmt.Errorf("devin: %w: session %s ran in %q, outside %q", ErrOutsideCheckout, id, all[i].dir, cfg.Repo)
+		return Session{}, fmt.Errorf("devin: %w: session %s ran in %q, which isn't a folder of %q (it is outside it, gone, or in another repository inside it)", ErrOutsideCheckout, id, all[i].dir, cfg.Repo)
 	}
 	return Session{ID: id, Dir: all[i].dir, known: activityOf(all)}, nil
 }
@@ -136,13 +136,14 @@ func Latest(ctx context.Context, cfg Config, dir string) (Session, error) {
 	if err != nil {
 		return Session{}, fmt.Errorf("devin: %w", err)
 	}
-	if !newCheckout(cfg.Repo).contains(dir) {
+	inside := newCheckout(cfg.Repo)
+	if !inside.contains(dir) {
 		return Session{}, fmt.Errorf("devin: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
 	here := sameDir(dir)
 	var found []storedSession
 	for _, s := range all {
-		if here(s.dir) && !s.hidden && s.started && ValidID(s.id) {
+		if here(s.dir) && inside.contains(s.dir) && !s.hidden && s.started && ValidID(s.id) {
 			found = append(found, s)
 		}
 	}
@@ -247,28 +248,41 @@ func physical(dir string) string {
 	return dir
 }
 
+// gitEntry is what a git repository's top folder has: a folder, or, in a
+// submodule or a linked worktree, a file.
+const gitEntry = ".git"
+
 // checkout is the directory tree the sessions must have run in: the checkout
-// root as configured and, if it differs, with links resolved.
-type checkout struct{ roots []string }
+// root, links resolved, "" when it can't be.
+type checkout struct{ root string }
 
 func newCheckout(repo string) checkout {
-	clean := filepath.Clean(repo)
-	c := checkout{roots: []string{clean}}
-	if resolved := physical(clean); resolved != clean {
-		c.roots = append(c.roots, resolved)
+	root, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		root = ""
 	}
-	return c
+	return checkout{root: root}
 }
 
-// contains reports whether dir is an absolute path, after cleaning (so ..
-// never escapes), at the checkout root or inside it. It only compares paths.
+// contains reports whether dir is a folder of the checkout: there, absolute,
+// at its root or inside it once links are resolved, and not in another
+// repository inside it (a nested one, a submodule or a linked worktree).
 func (c checkout) contains(dir string) bool {
-	if !filepath.IsAbs(dir) {
+	if c.root == "" || !filepath.IsAbs(dir) {
 		return false
 	}
-	dir = filepath.Clean(dir)
-	return slices.ContainsFunc(c.roots, func(root string) bool {
-		rel, err := filepath.Rel(root, dir)
-		return err == nil && filepath.IsLocal(rel)
-	})
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(c.root, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	for ; rel != "."; rel = filepath.Dir(rel) {
+		if _, err := os.Lstat(filepath.Join(c.root, rel, gitEntry)); !errors.Is(err, fs.ErrNotExist) {
+			return false // there, or it can't be told
+		}
+	}
+	return true
 }

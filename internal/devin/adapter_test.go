@@ -248,18 +248,19 @@ func TestSnapshots(t *testing.T) {
 	t.Parallel()
 	failed := false
 	for name, tc := range map[string]struct {
+		tool    string
 		text    string
 		success *bool
 		status  string
 		code    int // -1: none
 	}{
-		"exit 0":            {"Output from command in shell x:\nhi\n\nExit code: 0", nil, transcript.ToolStatusSuccess, 0},
-		"exit 2":            {"Output from command in shell x:\n\nExit code: 2", nil, transcript.ToolStatusError, 2},
-		"still running":     {"Output from command in shell x:\nExit code: 1\nmore", nil, transcript.ToolStatusSuccess, -1},
-		"a file saying so":  {"  1|\nExit code: 1", nil, transcript.ToolStatusSuccess, -1},
-		"Devin says failed": {"no such file", &failed, transcript.ToolStatusError, -1},
+		"exit 0":            {shellTool, "Output from command in shell x:\nhi\n\nExit code: 0", nil, transcript.ToolStatusSuccess, 0},
+		"exit 2":            {shellTool, "Output from command in shell x:\n\nExit code: 2", nil, transcript.ToolStatusError, 2},
+		"still running":     {shellTool, "Output from command in shell x:\nExit code: 1\nmore", nil, transcript.ToolStatusSuccess, -1},
+		"a file saying so":  {"read", "Output from command in shell x:\n\nExit code: 1", nil, transcript.ToolStatusSuccess, -1},
+		"Devin says failed": {"read", "no such file", &failed, transcript.ToolStatusError, -1},
 	} {
-		r := toolResult(tc.text, tc.success)
+		r := toolResult(tc.tool, tc.text, tc.success)
 		code := -1
 		if r.ExitCode != nil {
 			code = *r.ExitCode
