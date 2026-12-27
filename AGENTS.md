@@ -1,12 +1,12 @@
 # Live stream implementation guidance
 
 This repository streams live agent sessions to entire-api. It is production
-code: the Claude, Pi, Factory AI Droid, Cursor, Codex and OpenCode live
-streams.
+code: the Claude, Pi, Factory AI Droid, Cursor, Codex, OpenCode and Devin
+live streams.
 
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
-  `entire stream codex`, `entire stream opencode`, `entire stream
+  `entire stream codex`, `entire stream opencode`, `entire stream devin`, `entire stream
   <agent>:<id>` (a shortcut for the agent's resume), `entire stream attach
   [--detach] [<agent>:<id>]` (follow an already-running session in this
   checkout without launching the agent), `entire stream list [--live]`, `entire stream
@@ -21,7 +21,7 @@ streams.
 - `internal/stream` (the command: the cobra root and `list`, which gathers
   every agent's sessions), `internal/stream/claude`,
   `internal/stream/pi`, `internal/stream/droid`, `internal/stream/cursor`,
-  `internal/stream/codex` and `internal/stream/opencode` (one agent's
+  `internal/stream/codex`, `internal/stream/opencode` and `internal/stream/devin` (one agent's
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs; it knows no
@@ -105,7 +105,7 @@ stream state and the tests the spec lists are in scope.
   `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
   on `PATH`, an `httptest` model of entire-api, and runs against a local
   entire-api checked with `stream-replay --check`). Tests never run the
-  real Codex or OpenCode.
+  real Codex, OpenCode or Devin.
   Avoid tests that only mirror the implementation.
 - Keep the spec in step with what is built, and file what is left as a
   follow-up with what, why and where.

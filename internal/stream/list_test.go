@@ -15,6 +15,8 @@ import (
 
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/devin"
+	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
@@ -165,7 +167,7 @@ func TestListEmpty(t *testing.T) {
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid, Cursor, Codex or OpenCode sessions in this checkout") {
+	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid, Cursor, Codex, OpenCode or Devin sessions in this checkout") {
 		t.Fatalf("list = %q", out.String())
 	}
 }
@@ -285,8 +287,8 @@ func unstreamedRefs(t *testing.T, out string) (refs []string) {
 	}
 	for _, r := range lines[1:] {
 		c := listCells(r)
-		if len(c) != 3 || !strings.HasSuffix(c[2], " B") {
-			t.Errorf("list --unstreamed row %q, want a session, its last write and its size", r)
+		if len(c) != 3 || !strings.HasSuffix(c[2], " B") && c[2] != "-" {
+			t.Errorf("list --unstreamed row %q, want a session, its last write and its size (or -)", r)
 		}
 		refs = append(refs, c[0])
 	}
@@ -370,7 +372,7 @@ func TestListOneAgentFails(t *testing.T) {
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &errout); err != nil {
 		t.Fatalf("list: %v\n%s", err, errout.String())
 	}
-	if !strings.Contains(errout.String(), "cannot list Claude sessions") || strings.Contains(out.String(), "no Claude, Pi, Droid, Cursor, Codex or OpenCode sessions") {
+	if !strings.Contains(errout.String(), "cannot list Claude sessions") || strings.Contains(out.String(), "no Claude, Pi, Droid, Cursor, Codex, OpenCode or Devin sessions") {
 		t.Fatalf("out:\n%s\nerr:\n%s", out.String(), errout.String())
 	}
 }
@@ -382,12 +384,14 @@ func TestListEveryAgentFails(t *testing.T) {
 		fileHome(t, env)
 	}
 	t.Setenv("CURSOR_DATA_DIR", t.TempDir()) // refused: listing Cursor fails
-	// OpenCode's session logs' folder a file: listing OpenCode fails.
+	// OpenCode's and Devin's session logs' folders are files: listing them fails.
 	if err := os.MkdirAll(filepath.Join(e.repo, ".entire", "tmp"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(e.repo, ".entire", "tmp", "opencode"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	for _, agent := range []string{opencode.Name, devin.Name} {
+		if err := os.WriteFile(filepath.Join(e.repo, ".entire", "tmp", agent), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var errout bytes.Buffer
 	err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &bytes.Buffer{}, &errout)

@@ -106,7 +106,8 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Setenv(ClaudeHomeEnv, home)
 	t.Setenv(DroidHomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
 	t.Setenv(CodexHomeEnv, filepath.Join(home, "codex-home"))   // nor Codex's
-	t.Setenv(xdgDataHomeEnv, filepath.Join(home, "data-home"))  // nor OpenCode's
+	t.Setenv(xdgDataHomeEnv, filepath.Join(home, "data-home"))  // nor OpenCode's or Devin's
+	t.Setenv(devinSessionsDirEnv, "")                           // (found through XDG_DATA_HOME)
 	CursorEnv(t)                                                // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, repoID)

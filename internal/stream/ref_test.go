@@ -10,6 +10,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
+	"github.com/entireio/entire-stream/internal/stream/devin"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
@@ -44,9 +45,10 @@ func TestParseRef(t *testing.T) {
 		{ref: "codex:" + uuidRoot + ":agent:" + uuidChild, err: `"codex:` + uuidRoot + ":agent:" + uuidChild + `" is a subagent, which streams with its root session: entire stream codex:` + uuidRoot},
 		{ref: uuidRoot + ":agent:" + uuidChild, err: "streams with its root session: entire stream claude:" + uuidRoot + " or entire stream codex:" + uuidRoot},
 		{ref: uuidRoot + ":agent:a1", err: "entire stream claude:" + uuidRoot + " or entire stream codex:" + uuidRoot},
+		{ref: "devin:snapdragon-layer", agent: devin.Name, id: "snapdragon-layer"},
 		{ref: "opencode:ses_a", agent: opencode.Name, id: "ses_a"},
-		{ref: "gemini:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>"},
-		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x, codex:x or opencode:x"},
+		{ref: "gemini:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id>, opencode:<session-id> or devin:<session-id>"},
+		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x, codex:x, opencode:x or devin:x"},
 		{ref: "opencode:ses_a:agent:ses_b", err: suggestRoot},
 		{ref: "ses_a:agent:ses_b", err: suggestRoot},
 		{ref: "x:agent:a1", err: "entire stream claude:x"},

@@ -21,7 +21,8 @@ its settings, and no hooks are installed: you start your agent through
 ## Features
 
 - Live sessions for Claude Code, Codex, OpenCode, Pi, Cursor CLI and Factory
-  AI Droid, converted the same way Entire's checkpoints convert them.
+  AI Droid, converted the same way Entire's checkpoints convert them, and,
+  experimentally, for Devin CLI.
 - Claude Code, Codex and OpenCode subagents streamed as their own sessions,
   linked to the parent.
 - The model in use.
@@ -51,6 +52,11 @@ its settings, and no hooks are installed: you start your agent through
 | Pi | `entire stream pi` |
 | Cursor CLI (`cursor-agent`) | `entire stream cursor` |
 | Factory AI Droid | `entire stream droid` |
+| Devin CLI (experimental) | `entire stream devin` |
+
+Devin support was built on sessions recorded from Devin CLI 3000.18.13 and
+tested with a stand-in for `devin`. It has not been run with Devin itself, nor
+has a Devin stream been seen on entire.com yet.
 
 ## Setup
 
@@ -194,10 +200,11 @@ entire stream opencode:<id>               # entire stream opencode -- --session 
 entire stream pi:<id>                     # entire stream pi -- --session <id>
 entire stream cursor:<id>                 # entire stream cursor -- --resume <id>
 entire stream droid:<id>                  # entire stream droid -- --resume <id>
+entire stream devin:<id>                  # entire stream devin -- --resume <id>
 ```
 
 To resume the most recent session instead, pass the agent's own option after
-`--`: `--continue` for Claude Code, OpenCode, Pi and Cursor, `resume --last`
+`--`: `--continue` for Claude Code, OpenCode, Pi, Cursor and Devin, `resume --last`
 for Codex, `--resume --last` for Droid (`entire stream claude -- --continue`).
 
 Session pickers and options that move the agent's session files are refused
@@ -221,7 +228,7 @@ stop it with Ctrl-C or the printed stop command. Attaching again picks up
 from the last acknowledged event. With no `<agent>:<id>`, attach uses the
 session of the agent it runs inside (from `CLAUDE_CODE_SESSION_ID`,
 `CODEX_THREAD_ID`, `OPENCODE_SESSION_ID`, `PI_SESSION_ID` or
-`CURSOR_CONVERSATION_ID`; Droid sets none).
+`CURSOR_CONVERSATION_ID`; Droid and Devin set none).
 
 ### `/entire stream` inside the agent
 
@@ -290,7 +297,7 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
   `ENTIRE_PLUGIN_ENV='CODEX_*,OPENAI_API_KEY'`.
 - **State**: everything is in `.entire/tmp/` (kept out of Git): `streams/`
   (each session's stream state), `logs/`, and redacted session logs for
-  Codex and OpenCode.
+  Codex, OpenCode and Devin.
 
 ## Limits
 
@@ -302,6 +309,12 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
   `entire stream attach <agent>:<new-id>`.
 - Subagents are followed for Claude Code, Codex and OpenCode (of a Codex
   subagent, only its first saved file: not the turns of a resumed one).
+- Devin: only sessions of this machine, not cloud sessions; no subagents; and
+  not with `DEVIN_SESSION_STORE=files`, which keeps sessions out of the
+  database entire stream reads. Entire passes plugins no `DEVIN_*` variable
+  unless you ask it to: with `DEVIN_SESSIONS_DIR` set, use
+  `ENTIRE_PLUGIN_ENV='DEVIN_*'`. When two new sessions appear in the folder
+  together, neither is streamed.
 - Codex streams each step once Codex saves it: no word-by-word text or live
   command output.
 

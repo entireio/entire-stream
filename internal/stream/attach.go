@@ -13,6 +13,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
+	"github.com/entireio/entire-stream/internal/stream/devin"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
@@ -24,8 +25,8 @@ const (
 )
 
 // attachAbout describes `entire stream attach` in its -h.
-const attachAbout = `Attaches to an already-running Claude, Pi, Droid, Cursor, Codex or
-OpenCode session in this checkout and streams its transcript to Entire,
+const attachAbout = `Attaches to an already-running Claude, Pi, Droid, Cursor, Codex,
+OpenCode or Devin session in this checkout and streams its transcript to Entire,
 live, without launching or controlling the agent. Attaching uploads the
 whole session so far with built-in, repository, and user redaction rules
 applied.
@@ -34,8 +35,8 @@ Run 'entire stream list --unstreamed' (or 'entire stream list') to find a
 session's <agent>:<session-id> reference. With no reference given, attach
 uses the caller's session environment variable when one is set
 (CLAUDE_CODE_SESSION_ID, CODEX_THREAD_ID, OPENCODE_SESSION_ID,
-PI_SESSION_ID or CURSOR_CONVERSATION_ID; Droid sets none, so pass
-droid:<session-id> explicitly).
+PI_SESSION_ID or CURSOR_CONVERSATION_ID; Droid and Devin set none, so
+pass droid:<session-id> or devin:<session-id> explicitly).
 
 With --detach, starts streaming in the background, prints the live link
 and stop command, and returns immediately (useful from inside an agent
@@ -134,6 +135,8 @@ func runAttach(ctx context.Context, args []string, out, errout io.Writer) error 
 		runErr = droid.Attach(ctx, o, id, out, errout)
 	case cursor.Name:
 		runErr = cursor.Attach(ctx, o, id, out, errout)
+	case devin.Name:
+		runErr = devin.Attach(ctx, o, id, out, errout)
 	default:
 		runErr = fmt.Errorf("unknown agent %q", agentName)
 	}
