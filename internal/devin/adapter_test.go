@@ -38,24 +38,44 @@ func fixture(t *testing.T, name string) recorded {
 	return r
 }
 
-func (r recorded) nodes() []node {
-	out := make([]node, 0, len(r.Nodes))
+func (r recorded) rows() []row {
+	out := make([]row, 0, len(r.Nodes))
 	for _, n := range r.Nodes {
-		out = append(out, node{id: n.ID, parent: n.Parent, message: n.Message})
+		out = append(out, row{node{id: n.ID, message: n.Message}, n.Parent})
 	}
 	return out
 }
 
-// shown is a conversation's snapshots; every message must be readable.
-func shown(t *testing.T, nodes []node, head *int64) []snapshot {
-	t.Helper()
-	messages, whole := conversation(nodes, head)
-	if !whole {
-		t.Error("the conversation is incomplete")
+// row is a node and its parent.
+type row struct {
+	node
+
+	parent *int64
+}
+
+func forestOf(rows []row) forest {
+	f := forest{parents: map[int64]*int64{}, summaries: summaries{}}
+	byID := map[int64]node{}
+	for _, r := range rows {
+		f.parents[r.id], byID[r.id] = r.parent, r.node
+		if r.summarizedFrom != nil {
+			f.summaries[r.messageID()] = *r.summarizedFrom
+		}
 	}
-	s, unreadable := snapshots(messages)
-	if unreadable != 0 {
-		t.Errorf("%d unreadable messages", unreadable)
+	f.load = func(id int64) (node, error) { return byID[id], nil }
+	return f
+}
+
+// shown is a conversation's snapshots; every message must be there.
+func shown(t *testing.T, rows []row, head *int64) []snapshot {
+	t.Helper()
+	messages, whole, err := forestOf(rows).conversation(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, missing := snapshots(messages)
+	if !whole || missing {
+		t.Error("the conversation is incomplete")
 	}
 	return s
 }
@@ -145,7 +165,7 @@ assistant: PROBE-DONE-TWO`
 func TestRecordedSession(t *testing.T) {
 	t.Parallel()
 	r := fixture(t, "first-turn.json")
-	log := logOf(t, shown(t, r.nodes(), r.Head))
+	log := logOf(t, shown(t, r.rows(), r.Head))
 	if bytes.Contains(log, []byte("SYSTEM-PROMPT")) || bytes.Contains(log, []byte("Simple task.")) {
 		t.Errorf("the log holds Devin's prompt or its thinking:\n%s", log)
 	}
@@ -165,8 +185,8 @@ func TestResumedSessionSendsOnlyNewMessages(t *testing.T) {
 	t.Parallel()
 	first, resumed := fixture(t, "first-turn.json"), fixture(t, "resumed.json")
 	a := newAdapter()
-	records := a.Feed(logOf(t, shown(t, first.nodes(), first.Head)))
-	more := a.Feed(logOf(t, shown(t, resumed.nodes(), resumed.Head)))
+	records := a.Feed(logOf(t, shown(t, first.rows(), first.Head)))
+	more := a.Feed(logOf(t, shown(t, resumed.rows(), resumed.Head)))
 	if len(more) != 5 {
 		t.Errorf("the resume sent %d records, want the second turn's 5", len(more))
 	}
@@ -175,12 +195,12 @@ func TestResumedSessionSendsOnlyNewMessages(t *testing.T) {
 	}
 }
 
-func msg(id int64, parent int64, message string) node {
-	n := node{id: id, message: []byte(message)}
+func msg(id int64, parent int64, message string) row {
+	r := row{node: node{id: id, message: []byte(message)}}
 	if parent >= 0 {
-		n.parent = &parent
+		r.parent = &parent
 	}
-	return n
+	return r
 }
 
 func userMessage(id, text string) string {
@@ -194,7 +214,7 @@ func TestAdapterResultsAndDrops(t *testing.T) {
 		failed = `{"message_id":"r","role":"tool","tool_call_id":"c","content":"Output from command in shell 1:\n\nExit code: 0\n\nExit code: 1"}`
 	)
 	head := func(n int64) *int64 { return &n }
-	nodes := []node{msg(1, -1, userMessage("u", "go")), msg(2, 1, call), msg(3, 2, failed), msg(4, 1, userMessage("v", "other"))}
+	nodes := []row{msg(1, -1, userMessage("u", "go")), msg(2, 1, call), msg(3, 2, failed), msg(4, 1, userMessage("v", "other"))}
 	a := newAdapter()
 	records := a.Feed(logOf(t, shown(t, nodes, head(2))))
 	if s := say(fold(t, records)); s != "user: go\nassistant: ok\nexec running" {
@@ -250,15 +270,28 @@ func TestSnapshots(t *testing.T) {
 	}
 
 	const noID = `{"role":"user","content":"again","metadata":{"is_user_input":true}}`
-	got, unreadable := snapshots([]node{
+	got, missing := snapshots([]node{
 		{message: []byte(noID)},
 		{message: []byte(noID)},
 		{message: []byte(`{"message_id":"n","role":"user","content":"not typed","metadata":{"is_user_input":null}}`)},
 		{message: []byte(`{"message_id":"o","role":"tool","tool_call_id":"none","content":"orphan"}`)},
 		{message: []byte(`{`)},
 	})
-	if len(got) != 2 || unreadable != 1 {
-		t.Fatalf("snapshots: %+v, %d unreadable", got, unreadable)
+	if len(got) != 2 || !missing {
+		t.Fatalf("snapshots: %+v, missing %v; the last message can't be read", got, missing)
+	}
+	for name, tc := range map[string]struct {
+		first   string
+		missing bool
+	}{
+		"a prompt":                 {userMessage("a", "hi"), false},
+		"a summary of what's gone": {`{"message_id":"s","role":"user","content":"summary"}`, true},
+		"an image alone":           {userMessage("i", ""), false},
+	} {
+		system := node{message: []byte(`{"message_id":"p","role":"system","content":"prompt"}`)}
+		if _, missing := snapshots([]node{system, {message: []byte(tc.first)}}); missing != tc.missing {
+			t.Errorf("starting with %s: missing %v", name, missing)
+		}
 	}
 	if got[0].ID == "" || got[1].ID != got[0].ID+"-2" {
 		t.Errorf("made-up IDs: %q, %q", got[0].ID, got[1].ID)
@@ -276,7 +309,7 @@ func TestConversation(t *testing.T) {
 	}
 	summary := msg(10, -1, `{"message_id":"sum","role":"user"}`)
 	summary.summarizedFrom = at(3)
-	nodes := []node{
+	nodes := []row{
 		msg(1, -1, userMessage("a", "1")), msg(2, 1, userMessage("b", "2")), msg(3, 2, userMessage("c", "3")),
 		msg(4, 1, userMessage("left", "abandoned")),
 		// The new chain keeps c, and stores the summary again.
@@ -300,12 +333,12 @@ func TestConversation(t *testing.T) {
 		{"unknown head", at(77), nil, false},
 		{"a cycle", at(40), []string{"y", "x"}, true},
 	} {
-		got, whole := conversation(nodes, tc.head)
-		if !slices.Equal(ids(got), tc.want) || whole != tc.whole {
+		got, whole, err := forestOf(nodes).conversation(tc.head)
+		if err != nil || !slices.Equal(ids(got), tc.want) || whole != tc.whole {
 			t.Errorf("%s: %v, whole %v; want %v, %v", tc.name, ids(got), whole, tc.want, tc.whole)
 		}
 	}
-	if got, _ := conversation(nodes, at(12)); !strings.Contains(string(got[2].message), "again") {
+	if got, _, err := forestOf(nodes).conversation(at(12)); err != nil || !strings.Contains(string(got[2].message), "again") {
 		t.Errorf("c is not as last stored: %s", got[2].message)
 	}
 }

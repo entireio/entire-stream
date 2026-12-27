@@ -87,7 +87,14 @@ var layers = []layer{
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/devin", allowed: []string{
 		module + "/internal/sessionsource",
+		module + "/internal/trigger",
+		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
+		// The session log holds each message redacted.
+		"github.com/entireio/cli/redact",
+		// Devin's sessions are in a SQLite database, and no command of its
+		// prints one while it runs.
+		"modernc.org/sqlite",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/selfupdate", stdlibOnly: true},

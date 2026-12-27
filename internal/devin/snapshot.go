@@ -70,27 +70,35 @@ type chatMessage struct {
 	} `json:"metadata"`
 }
 
-// snapshots are the messages of a conversation (conversation) a stream
-// shows, in order, and how many could not be read. Devin's thinking is left
+// snapshots are the messages of a conversation (forest.conversation) a stream
+// shows, in order. missing is whether it lacks some: a message that can't be
+// read, or those before a compaction whose summary, which it then starts
+// with, doesn't say where they are. Devin's thinking is left
 // out, as the CLI leaves out other agents', and so is a user message the
 // user did not write (a compaction's summary: the messages themselves are
 // there).
-func snapshots(messages []node) (shown []snapshot, unreadable int) {
+func snapshots(messages []node) (shown []snapshot, missing bool) {
 	type place struct{ message, tool int }
 	open := map[string]place{} // calls without a result, by ID; the last one of an ID
 	seen := map[string]int{}
+	first := true // no user's or assistant's message yet
 	for _, n := range messages {
 		var m chatMessage
 		if json.Unmarshal(n.message, &m) != nil {
-			unreadable++
+			missing = true
 			continue
 		}
 		text := contentText(m.Content)
 		s := snapshot{ID: m.ID, Role: m.Role, TS: m.Metadata.CreatedAt, Text: text}
 		switch m.Role {
 		case roleUser:
-			if !m.Metadata.IsUserInput || text == "" {
+			if !m.Metadata.IsUserInput {
+				missing = missing || first && n.summarizedFrom == nil
+				first = false
 				continue
+			}
+			if text == "" {
+				continue // an image alone
 			}
 		case roleAssistant:
 			for i, c := range m.ToolCalls {
@@ -121,9 +129,10 @@ func snapshots(messages []node) (shown []snapshot, unreadable int) {
 				s.ID = fmt.Sprintf("%s-%d", s.ID, seen[s.ID])
 			}
 		}
+		first = false
 		shown = append(shown, s)
 	}
-	return shown, unreadable
+	return shown, missing
 }
 
 // shellResult is the text Devin stores for a shell command: a heading, the

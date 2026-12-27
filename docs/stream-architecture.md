@@ -59,7 +59,7 @@ protocol    │ livestream                                             │ ─�
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
 | Agent | `internal/codex` | like `claude` (`cli/transcript`: `NewCodexRolloutAdapter`, `NewCodexItemRolloutDecider`) and `cli/redact` (`JSONLBytes`: a resumed session's log is written redacted) | HTTP, git, seq/ack, event shapes, Codex's settings |
 | Agent | `internal/opencode` | like `claude`, and `cli/redact` (`JSONLBytes`: its session log is written redacted) | HTTP, git, seq/ack, event shapes, OpenCode's database (it runs `opencode`) |
-| Agent | `internal/devin` | `sessionsource`, `cli/transcript` (`Record`, its adapter's own; no `net/http`) | HTTP, git, seq/ack, event shapes, Devin's settings |
+| Agent | `internal/devin` | like `claude` (its adapter is its own), `cli/redact` (`JSONLBytes`: its session log is written redacted) and `modernc.org/sqlite` (Devin's database, read only) | HTTP, git, seq/ack, event shapes, Devin's settings |
 | Trigger | `internal/trigger` | `localfs`, `fsnotify` (no `net/http`) | sessions, transcripts, streams, agents, HTTP |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Self-update | `internal/selfupdate` (temporary, testing phase) | stdlib (`os/exec`) | everything else: it only starts `entire plugin upgrade stream` |

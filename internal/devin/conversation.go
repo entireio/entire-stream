@@ -5,14 +5,13 @@ import (
 	"slices"
 )
 
-// The chain walking here is copied, adapted, from entire-agent-devin
+// The chain walking here is adapted from entire-agent-devin
 // (github.com/entireio/external-agents, agents/entire-agent-devin), which
 // reads the same database for checkpoints: a plugin there can't be imported.
 
 // node is a row of Devin's message_nodes table.
 type node struct {
 	id      int64
-	parent  *int64 // nil for a root
 	message []byte // chat_message: JSON
 	// summarizedFrom is, on the summary a compaction starts a new chain
 	// with, the node the summary was made from; nil otherwise.
@@ -28,20 +27,24 @@ func (n node) messageID() string {
 	return m.ID
 }
 
-// conversation is the session's messages up to node head, oldest first, a
-// message stored twice only once, in its first place and as last stored.
-// Where a compaction started a new chain, the messages it summarized are
-// found through the summary, and come before it. whole is false when some
-// are missing on the way: rows the database no longer has.
-func conversation(nodes []node, head *int64) (messages []node, whole bool) {
-	byID := make(map[int64]node, len(nodes))
-	summaries := map[string]*int64{} // by message ID: Devin may store the summary again
-	for _, n := range nodes {
-		byID[n.id] = n
-		if n.summarizedFrom != nil {
-			summaries[n.messageID()] = n.summarizedFrom
-		}
-	}
+// summaries is, by message ID, the node each compaction summary was made from:
+// Devin may store the summary again without saying so.
+type summaries map[string]int64
+
+// forest is a session's rows: Devin only adds to them, so most are copies or
+// branches the user left. Only the conversation's are loaded.
+type forest struct {
+	parents   map[int64]*int64 // every node's parent, nil for a root
+	summaries summaries
+	load      func(id int64) (node, error)
+}
+
+// conversation is the messages of f up to node head, oldest first, a message
+// stored twice only once, in its first place and as last stored. Where a
+// compaction started a new chain, the messages it summarized are found
+// through the summary, and come before it. whole is false when some are
+// missing on the way: rows the database no longer has.
+func (f forest) conversation(head *int64) (messages []node, whole bool, err error) {
 	whole = true
 	var walked []node // newest first
 	visited := map[int64]bool{}
@@ -49,16 +52,22 @@ func conversation(nodes []node, head *int64) (messages []node, whole bool) {
 		var from *int64
 		for cur := head; cur != nil && !visited[*cur]; {
 			visited[*cur] = true // also ends a cycle
-			n, ok := byID[*cur]
+			parent, ok := f.parents[*cur]
 			if !ok {
 				whole = false
 				break
 			}
-			walked = append(walked, n)
-			if f := summaries[n.messageID()]; f != nil {
-				from = f
+			n, err := f.load(*cur)
+			if err != nil {
+				return nil, false, err
 			}
-			cur = n.parent
+			walked = append(walked, n)
+			if n.summarizedFrom != nil {
+				from = n.summarizedFrom
+			} else if s, ok := f.summaries[n.messageID()]; ok {
+				from = &s
+			}
+			cur = parent
 		}
 		head = from
 	}
@@ -73,5 +82,5 @@ func conversation(nodes []node, head *int64) (messages []node, whole bool) {
 		at[id] = len(messages)
 		messages = append(messages, n)
 	}
-	return messages, whole
+	return messages, whole, nil
 }

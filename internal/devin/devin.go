@@ -19,5 +19,47 @@
 // session.
 package devin
 
+import (
+	"errors"
+	"path/filepath"
+	"regexp"
+	"time"
+)
+
 // AgentName is session.open's agent name for Devin sessions.
 const AgentName = "Devin"
+
+// Config says which checkout and which Devin database the sessions are in.
+type Config struct {
+	Repo string // the checkout root, absolute
+	// Database is Devin's session database file, absolute. It may not exist
+	// yet: Devin creates it on its first run.
+	Database string
+	// Report receives user-visible status lines (never session content).
+	// Nil discards them.
+	Report func(string)
+	// FinalFlush bounds, once Follow's end is closed, sending what the ended
+	// session still has, session.close included. Zero means 5 s.
+	FinalFlush time.Duration
+}
+
+// Session is the Devin session Follow streams.
+type Session struct {
+	ID  string
+	Dir string // the folder it runs in
+}
+
+// sessionIDPattern is what this package takes as a Devin session ID: Devin
+// makes them of words ("snapdragon-layer"). It never is a path, an option or
+// a terminal escape, and entire-api takes it as a session ID.
+var sessionIDPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_-]{0,127}$`)
+
+// ValidID reports whether id can be a Devin session ID.
+func ValidID(id string) bool { return sessionIDPattern.MatchString(id) }
+
+func checkConfig(cfg Config) error {
+	if !filepath.IsAbs(cfg.Repo) || !filepath.IsAbs(cfg.Database) {
+		return errors.New("devin: the checkout and Devin's database must be absolute paths")
+	}
+	return nil
+}
