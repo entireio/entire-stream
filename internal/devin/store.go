@@ -134,6 +134,9 @@ type sessionLog struct {
 	written map[string][sha256.Size]byte
 	order   []string
 	ordered map[string]bool // in order
+	// ours are the messages that this run showed to belong here. Only they are
+	// written again or dropped.
+	ours map[string]bool
 	// checked is the digest, before redaction, of each message whose last
 	// written line is still what it gives: redacting is what a look costs
 	// most. It is this process's only, as are the redaction rules.
@@ -151,7 +154,7 @@ func openLog(repo, id string) (*sessionLog, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	l := &sessionLog{written: map[string][sha256.Size]byte{}, checked: map[string][sha256.Size]byte{}, ordered: map[string]bool{}}
+	l := &sessionLog{written: map[string][sha256.Size]byte{}, checked: map[string][sha256.Size]byte{}, ordered: map[string]bool{}, ours: map[string]bool{}}
 	if err := l.load(dir, logName(id)); err != nil {
 		return nil, fmt.Errorf("read the session log: %w", err)
 	}
@@ -232,7 +235,8 @@ func snapshotID(line []byte) string {
 // update appends the messages of shown that changed since they were last
 // written, each redacted with the CLI's checkpoint redaction before it is
 // written, then, unless keep, a drop line for each message written before
-// that shown no longer has. It returns whether it wrote anything.
+// that shown no longer has. An earlier run's message (snapshot.earlier) stays
+// as it was written. It returns whether it wrote anything.
 func (l *sessionLog) update(shown []snapshot, keep bool) (bool, error) {
 	var buf bytes.Buffer
 	if l.partial {
@@ -252,6 +256,10 @@ func (l *sessionLog) update(shown []snapshot, keep bool) (bool, error) {
 	present := make(map[string]bool, len(shown))
 	for _, s := range shown {
 		present[s.ID] = true
+		if s.earlier {
+			continue
+		}
+		l.ours[s.ID] = true
 		line, err := json.Marshal(s)
 		if err != nil {
 			return false, fmt.Errorf("encode a message: %w", err)
@@ -279,7 +287,7 @@ func (l *sessionLog) update(shown []snapshot, keep bool) (bool, error) {
 		}
 	}
 	for _, id := range l.order {
-		if _, ok := l.written[id]; ok && !present[id] && !keep {
+		if _, ok := l.written[id]; ok && !present[id] && l.ours[id] && !keep {
 			line, err := json.Marshal(map[string]string{dropKey: id})
 			if err != nil {
 				return false, fmt.Errorf("encode a drop: %w", err)

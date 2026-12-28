@@ -23,14 +23,21 @@ func readLog(t *testing.T, repo string) []byte {
 
 func update(t *testing.T, repo string, keep bool, shown ...snapshot) bool {
 	t.Helper()
+	return updates(t, repo, keep, shown)
+}
+
+// updates is one run's updates of the log, and whether the last wrote.
+func updates(t *testing.T, repo string, keep bool, looks ...[]snapshot) (changed bool) {
+	t.Helper()
 	l, err := openLog(repo, testID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.close()
-	changed, err := l.update(shown, keep)
-	if err != nil {
-		t.Fatal(err)
+	for _, shown := range looks {
+		if changed, err = l.update(shown, keep); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return changed
 }
@@ -48,7 +55,10 @@ func TestLogWritesChangesAndDrops(t *testing.T) {
 	if !update(t, repo, true, c) || says() != "user: one\nuser: two\nuser: three" {
 		t.Errorf("messages that may still be there were taken back:\n%s", says())
 	}
-	if !update(t, repo, false, a, c) || says() != "user: one\nuser: three" {
+	if update(t, repo, false, a, c) {
+		t.Error("an earlier run's message was taken back")
+	}
+	if !updates(t, repo, false, []snapshot{a, b, c}, []snapshot{a, c}) || says() != "user: one\nuser: three" {
 		t.Errorf("b left the conversation:\n%s", says())
 	}
 	if !update(t, repo, false, a, b, c) || says() != "user: one\nuser: two\nuser: three" {
@@ -68,7 +78,7 @@ func TestLogRecoversFromAWriteCutShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	update(t, repo, false, user("a", "one"), user("b", "two"))
-	if s := say(fold(t, newAdapter().Feed(readLog(t, repo)))); s != "user: one\nuser: two" {
+	if s := say(fold(t, newAdapter().Feed(readLog(t, repo)))); s != saidTwo {
 		t.Errorf("after the repair:\n%s", s)
 	}
 }

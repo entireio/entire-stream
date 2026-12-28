@@ -1144,7 +1144,8 @@ Missing features, gaps for less common options, and robustness.
     session launched in a subfolder or through a link; the unit of
     `sessions.last_activity_at`; a compacted session; `/new`, `/fork` and a
     revert; when Devin changes the folder of a session resumed in another
-    repository, before or after its first message there; the
+    repository, before or after its first message there, and whether one
+    session can be open in two repositories at once; the
     background daemon, which may write after `devin` exits.
     Why: everything was built on two recorded turns and tested with a
     stand-in. Until then the README says experimental. Where:

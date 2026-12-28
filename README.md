@@ -314,8 +314,12 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
   session from one repository to another without saying where its messages were
   written, so what was said before a resume is left out (unless an earlier run
   here streamed it), streaming stops when the session goes on outside the
-  checkout, and a running session can't be attached to.
-- Devin: only sessions of this machine, not cloud sessions; no subagents; and
+  checkout, and a running session can't be attached to. The folder is looked at
+  about once a second: with one session open in two repositories at once, what
+  is said in the other one between two looks is streamed here too, so don't
+  stream a session that is open elsewhere.
+- Devin: only sessions of Devin CLI on this machine, not Devin Desktop's or
+  cloud sessions; no subagents; and
   not with `DEVIN_SESSION_STORE=files`, which keeps sessions out of the
   database entire stream reads. Entire passes plugins no `DEVIN_*` variable
   unless you ask it to: with `DEVIN_SESSIONS_DIR` set, use

@@ -11,14 +11,16 @@ import "time"
 // message and what follows it up to the next one, belongs here when the user
 // sent it while the devin this run started was running, and the session's
 // folder was in this checkout at every look (follower.read). A message in the
-// session's log belongs too: an earlier run showed it. The rest, anything said
+// session's log belongs too, as an earlier run wrote it: what Devin changed in
+// it since (a tool's result) may come from elsewhere. The rest, anything said
 // before the launch or after devin exited, may be another repository's.
 //
 // entire-agent-devin (external-agents), which saves checkpoints, follows the
 // same rule and gets its proof from the repository's hooks. Entire stream has
 // none, so it can't attach to a session it didn't start.
 
-// belonging are the messages of shown that belong here, and how many don't.
+// belonging are the messages of shown that belong here, without the hidden
+// ones, and how many don't.
 // logged tells the messages in the session's log; exited is when devin
 // exited, zero while it runs.
 func belonging(shown []snapshot, logged func(id string) bool, launched, exited time.Time) (ours []snapshot, others int) {
@@ -28,9 +30,12 @@ func belonging(shown []snapshot, logged func(id string) bool, launched, exited t
 			sent, err := time.Parse(time.RFC3339Nano, s.TS)
 			here = err == nil && !sent.Before(launched) && (exited.IsZero() || !sent.After(exited))
 		}
-		if here || logged(s.ID) {
+		switch {
+		case s.hidden:
+		case here || logged(s.ID):
+			s.earlier = !here
 			ours = append(ours, s)
-		} else {
+		default:
 			others++
 		}
 	}

@@ -278,7 +278,7 @@ func TestSnapshots(t *testing.T) {
 		{message: []byte(`{"message_id":"o","role":"tool","tool_call_id":"none","content":"orphan"}`)},
 		{message: []byte(`{`)},
 	})
-	if len(got) != 2 || !missing {
+	if len(got) != 3 || !got[2].hidden || !missing {
 		t.Fatalf("snapshots: %+v, missing %v; the last message can't be read", got, missing)
 	}
 	for name, tc := range map[string]struct {

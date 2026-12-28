@@ -71,14 +71,18 @@ func TestBelonging(t *testing.T) {
 		shown(roleAssistant, "skewed-answer", 9), // the turn counts, not its clock
 		{ID: "undated", Role: roleUser},
 		shown(roleAssistant, "after-undated", 13),
+		{Role: roleUser, TS: clock(14).Format(time.RFC3339Nano), hidden: true},
+		shown(roleAssistant, "answer-to-our-image", 15),
+		{Role: roleUser, TS: clock(3).Format(time.RFC3339Nano), hidden: true},
+		shown(roleAssistant, "answer-to-an-old-image", 16),
 		shown(roleUser, "last", 20),
 		shown(roleAssistant, "last-answer", 22),
 		shown(roleUser, "after-exit", 21),
 		shown(roleAssistant, "after-exit-answer", 21),
 	}
 	ours, others := belonging(all, func(id string) bool { return id == "logged" }, clock(10), clock(20))
-	want := []string{"logged", "ours", "skewed-answer", "last", "last-answer"}
-	if !slices.Equal(ids(ours), want) || others != len(all)-len(want) {
+	want := []string{"logged", "ours", "skewed-answer", "answer-to-our-image", "last", "last-answer"}
+	if !slices.Equal(ids(ours), want) || others != len(all)-len(want)-2 {
 		t.Errorf("belong: %v, %d left out; want %v", ids(ours), others, want)
 	}
 	if ours, _ := belonging(all, func(string) bool { return false }, clock(10), time.Time{}); !slices.Contains(ids(ours), "after-exit") {
@@ -185,6 +189,46 @@ func TestFollowANewSessionWithOldMessages(t *testing.T) {
 	d.say(prompt("copied", 1), answer("copied-answer", 2), prompt("ours", 11))
 	waitFor(t, "our turn", func() bool { return st.says(t) == saidOurs })
 	end()
+}
+
+// A prompt that is an image alone isn't shown, but begins its turn: ours, and
+// after ours one from before the launch.
+func TestFollowAnImageAlone(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	image := func(id string, at int) string {
+		return strings.Replace(prompt(id, at), `"content":"`+id+`"`, `"content":[{"type":"image"}]`, 1)
+	}
+	d.say(image("image", 11), answer("seen", 12), prompt("ours", 13), image("old-image", 1), answer("theirs", 14))
+	st, end := d.resume(clock(10))
+	waitFor(t, "our turns", func() bool { return st.says(t) == "assistant: seen\nuser: ours" })
+	end()
+	if s := string(st.log(t)); strings.Contains(s, "theirs") {
+		t.Errorf("logged:\n%s", s)
+	}
+}
+
+// What an earlier run wrote stays as it is: the result Devin stored since, or
+// the message gone since, may be another repository's doing.
+func TestFollowLeavesEarlierRunsMessages(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	call := strings.Replace(answer("call", 12), `"metadata"`, `"tool_calls":[{"id":"c1","name":"read","arguments":{}}],"metadata"`, 1)
+	d.say(prompt("ours", 11), call, prompt("gone", 13))
+	st, end := d.resume(clock(10))
+	waitFor(t, "the first run", func() bool { return strings.Contains(st.says(t), "gone") })
+	end()
+	before := string(st.log(t))
+
+	result := `{"message_id":"r","role":"tool","tool_call_id":"c1","content":"their secret"}`
+	d.exec(`DELETE FROM message_nodes`)
+	d.say(prompt("ours", 11), call, result, prompt("again", 21))
+	st, end = d.resume(clock(20))
+	waitFor(t, "the second run", func() bool { return strings.Contains(st.says(t), "again") })
+	end()
+	if added, ok := strings.CutPrefix(string(st.log(t)), before); !ok || strings.Count(added, "\n") != 1 || strings.Contains(added, "secret") {
+		t.Errorf("the second run logged, after\n%s:\n%s", before, added)
+	}
 }
 
 func TestFollowNeedsALaunch(t *testing.T) {

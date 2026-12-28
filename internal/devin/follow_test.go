@@ -19,6 +19,9 @@ import (
 
 const testID = "snapdragon-layer"
 
+// saidTwo is a stream of the prompts "one" and "two".
+const saidTwo = "user: one\nuser: two"
+
 // schema is the part of Devin CLI 3000.18.13's database this package reads.
 const schema = `
 CREATE TABLE sessions (id TEXT PRIMARY KEY, working_directory TEXT NOT NULL, created_at INTEGER NOT NULL,
@@ -212,7 +215,7 @@ func TestFollowReadsALastTime(t *testing.T) {
 	head = 2
 	d.store(testID, []row{msg(2, 1, userMessage("v", "two"))}, &head)
 	end()
-	if s := st.says(t); s != "user: one\nuser: two" {
+	if s := st.says(t); s != saidTwo {
 		t.Errorf("streamed:\n%s", s)
 	}
 }
@@ -238,7 +241,7 @@ func TestFollowReadsAChangeItSawTooEarly(t *testing.T) {
 	head = 2
 	d.store(testID, []row{msg(2, 1, userMessage("v", "two"))}, &head)
 	f.look(false)
-	if s := st.says(t); s != "user: one\nuser: two" {
+	if s := st.says(t); s != saidTwo {
 		t.Errorf("streamed:\n%s", s)
 	}
 	// Twice is enough: files that stay as they are aren't read for good.

@@ -29,6 +29,11 @@ type snapshot struct {
 	Text  string                `json:"text,omitempty"`
 	Tools []toolCall            `json:"tools,omitempty"`
 	Usage *transcript.CallUsage `json:"usage,omitempty"`
+
+	// hidden: not shown, but where a turn begins or can't be told.
+	hidden bool
+	// earlier: only an earlier run's log shows it belongs here (belonging).
+	earlier bool
 }
 
 // toolCall is one tool call of an assistant message; Result is nil until
@@ -76,7 +81,8 @@ type chatMessage struct {
 // with, doesn't say where they are. Devin's thinking is left
 // out, as the CLI leaves out other agents', and so is a user message the
 // user did not write (a compaction's summary: the messages themselves are
-// there).
+// there). A prompt without text (an image alone) and a message that can't be
+// read are there as hidden ones, for belonging.
 func snapshots(messages []node) (shown []snapshot, missing bool) {
 	type place struct{ message, tool int }
 	open := map[string]place{} // calls without a result, by ID; the last one of an ID
@@ -86,6 +92,7 @@ func snapshots(messages []node) (shown []snapshot, missing bool) {
 		var m chatMessage
 		if json.Unmarshal(n.message, &m) != nil {
 			missing = true
+			shown = append(shown, snapshot{Role: roleUser, hidden: true}) // maybe another turn's prompt
 			continue
 		}
 		text := contentText(m.Content)
@@ -97,9 +104,7 @@ func snapshots(messages []node) (shown []snapshot, missing bool) {
 				first = false
 				continue
 			}
-			if text == "" {
-				continue // an image alone
-			}
+			s.hidden = text == "" // an image alone
 		case roleAssistant:
 			for i, c := range m.ToolCalls {
 				open[c.ID] = place{len(shown), i}

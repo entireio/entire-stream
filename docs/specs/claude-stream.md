@@ -1407,7 +1407,9 @@ OpenCode's log is. Devin can carry a session from one repository to another
 and its database says only where the session ran last, so a turn is sent only
 when its prompt was sent while the `devin` this run started was running, with
 the session's folder in the checkout at every look, or when the log has it from
-an earlier run. The rest is left out, and the run says so when it ends. A
+an earlier run (it then stays as that run wrote it). The rest is left out, and
+the run says so when it ends. A session open in two repositories at once can
+go to the other and back between two looks, which the database doesn't show. A
 folder outside the checkout, gone, or in another repository inside it ends the
 stream. A session that another program runs can't be attached to. Subagents,
 cloud sessions and Devin Desktop's aren't streamed, nor are sessions kept in
