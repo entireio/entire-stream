@@ -104,6 +104,9 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 		case <-due:
 			due = nil
 			f.look(false)
+			if !f.twice && !f.refused {
+				arm()
+			}
 		case <-watch.Settled():
 			f.look(true)
 			f.finish()
@@ -130,6 +133,7 @@ type follower struct {
 	reported map[string]bool
 
 	lastRead string    // the files as they were before the last read that worked
+	twice    bool      // the read before that one started from the same files
 	last     time.Time // when the last read ended
 
 	seen   seenRows
@@ -167,10 +171,13 @@ func (f *follower) fingerprint() string {
 }
 
 // look reads the session when the database changed since the last read
-// (force: always), starting its stream first.
+// (force: always), starting its stream first. Each state of the files is read
+// twice, a gap apart: SQLite writes a commit to the write-ahead log before
+// readers can see it, so a read in between finds the old messages in files
+// that no longer change.
 func (f *follower) look(force bool) {
 	now := f.fingerprint() // before the read: a change during it is read next time
-	if f.refused || !force && now == f.lastRead {
+	if f.refused || !force && now == f.lastRead && f.twice {
 		return
 	}
 	defer func() { f.last = time.Now() }()
@@ -186,7 +193,7 @@ func (f *follower) look(force bool) {
 		f.reportOnce("Cannot read " + strings.TrimSpace("Devin session "+f.s.ID) + " (tried again): " + err.Error())
 		return
 	}
-	f.lastRead = now
+	f.lastRead, f.twice = now, now == f.lastRead
 }
 
 // read appends what changed in the session to its log.

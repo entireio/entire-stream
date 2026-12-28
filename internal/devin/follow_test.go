@@ -217,6 +217,37 @@ func TestFollowReadsALastTime(t *testing.T) {
 	}
 }
 
+// SQLite changes the files before readers see the commit. A read in between
+// finds nothing new, and the files don't change again.
+func TestFollowReadsAChangeItSawTooEarly(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	head := int64(1)
+	d.store(testID, []row{msg(1, -1, userMessage("u", "one"))}, &head)
+	st := &fakeStarter{}
+	f := &follower{
+		ctx: t.Context(), cfg: d.cfg, starter: st, s: Session{ID: testID, Dir: d.cfg.Repo, Launched: time.Unix(1, 0)},
+		files: []string{"files"}, reported: map[string]bool{},
+	}
+	defer f.stop()
+	files := filepath.Join(filepath.Dir(d.cfg.Database), "files")
+	if err := os.WriteFile(files, []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.look(false)
+	head = 2
+	d.store(testID, []row{msg(2, 1, userMessage("v", "two"))}, &head)
+	f.look(false)
+	if s := st.says(t); s != "user: one\nuser: two" {
+		t.Errorf("streamed:\n%s", s)
+	}
+	// Twice is enough: files that stay as they are aren't read for good.
+	last := f.last
+	if f.look(false); f.last != last {
+		t.Error("read a third time")
+	}
+}
+
 func TestFollowRetriesUntilTheSessionIsThere(t *testing.T) {
 	t.Parallel()
 	d := newFakeDevin(t)
