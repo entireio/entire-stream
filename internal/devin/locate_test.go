@@ -253,6 +253,23 @@ func TestFollowRefusesTwoNewSessions(t *testing.T) {
 	}
 }
 
+// Devin hides sessions of its own: they aren't this run's.
+func TestFollowPassesOverAHiddenSession(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	st, end := d.follow(d.expect(d.cfg.Repo))
+	d.exec(`BEGIN`) // seen at once
+	d.session("hidden", d.cfg.Repo, 1, false)
+	d.exec(`UPDATE sessions SET hidden = 1`)
+	d.session("shown", d.cfg.Repo, 1, false)
+	d.exec(`COMMIT`)
+	waitFor(t, "the session", func() bool { return st.says(t) == "user: hello from shown" })
+	end()
+	if strings.Contains(d.reports.String(), NotStreaming) {
+		t.Errorf("reported:\n%s", d.reports)
+	}
+}
+
 func TestFollowRefusesANewSessionItCannotName(t *testing.T) {
 	t.Parallel()
 	d := newFakeDevin(t)
@@ -291,6 +308,18 @@ func TestBeingCreated(t *testing.T) {
 		if beingCreated(path) {
 			t.Errorf("%d bytes left alone are still waited for", len(content))
 		}
+	}
+}
+
+func TestWaitingForTheDatabaseIsNoFailure(t *testing.T) {
+	t.Parallel()
+	reports := &lines{}
+	f := &follower{
+		ctx: t.Context(), reported: map[string]bool{},
+		cfg: Config{Repo: t.TempDir(), Database: filepath.Join(t.TempDir(), "sessions.db"), Report: reports.add},
+	}
+	if f.look(true); f.failed || reports.String() != "" {
+		t.Errorf("failed %v, reported:\n%s", f.failed, reports)
 	}
 }
 

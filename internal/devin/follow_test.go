@@ -19,8 +19,11 @@ import (
 
 const testID = "snapdragon-layer"
 
-// saidTwo is a stream of the prompts "one" and "two".
-const saidTwo = "user: one\nuser: two"
+// Streams of the prompt "one", and of it and "two".
+const (
+	saidOne = "user: one"
+	saidTwo = saidOne + "\nuser: two"
+)
 
 // schema is the part of Devin CLI 3000.18.13's database this package reads.
 const schema = `
@@ -211,7 +214,7 @@ func TestFollowReadsALastTime(t *testing.T) {
 	head := int64(1)
 	d.store(testID, []row{msg(1, -1, userMessage("u", "one"))}, &head)
 	st, end := d.follow(Session{ID: testID, Dir: d.cfg.Repo})
-	waitFor(t, "the start", func() bool { return st.says(t) == "user: one" })
+	waitFor(t, "the start", func() bool { return st.says(t) == saidOne })
 	head = 2
 	d.store(testID, []row{msg(2, 1, userMessage("v", "two"))}, &head)
 	end()
@@ -251,6 +254,54 @@ func TestFollowReadsAChangeItSawTooEarly(t *testing.T) {
 	}
 }
 
+// A message that can't be read for a moment is not taken back.
+func TestFollowKeepsAMessageItCannotRead(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	head := int64(2)
+	d.store(testID, []row{msg(1, -1, userMessage("u", "one")), msg(2, 1, userMessage("v", "two"))}, &head)
+	st, end := d.follow(Session{ID: testID, Dir: d.cfg.Repo})
+	waitFor(t, "both", func() bool { return st.says(t) == saidTwo })
+	d.exec(`UPDATE message_nodes SET chat_message = '{' WHERE node_id = 2`)
+	waitFor(t, "the notice", func() bool { return strings.Contains(d.reports.String(), "can't be read from Devin's database") })
+	end()
+	if s := st.says(t); s != saidTwo {
+		t.Errorf("streamed:\n%s", s)
+	}
+}
+
+// The files are compared now and then too: no notification comes for a change
+// made through another folder (a second link to the database).
+func TestFollowFindsAChangeNobodyNotified(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	head := int64(1)
+	d.store(testID, []row{msg(1, -1, userMessage("u", "one"))}, &head)
+	d.exec(`PRAGMA journal_mode = DELETE`)
+	if err := d.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(t.TempDir(), "sessions.db")
+	if err := os.Link(d.cfg.Database, linked); err != nil {
+		t.Skip(err)
+	}
+	st, end := d.follow(Session{ID: testID, Dir: d.cfg.Repo})
+	defer end()
+	waitFor(t, "the first", func() bool { return st.says(t) == saidOne })
+	time.Sleep(2*minGap + poll) // for the reads that follow the first
+	db, err := sql.Open("sqlite", linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.db = db
+	head = 2
+	d.store(testID, []row{msg(2, 1, userMessage("v", "two"))}, &head)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the second", func() bool { return st.says(t) == saidTwo })
+}
+
 func TestFollowRetriesUntilTheSessionIsThere(t *testing.T) {
 	t.Parallel()
 	d := newFakeDevin(t)
@@ -259,7 +310,7 @@ func TestFollowRetriesUntilTheSessionIsThere(t *testing.T) {
 	waitFor(t, "the failed read", func() bool { return strings.Contains(d.reports.String(), "no such session") })
 	head := int64(1)
 	d.store(testID, []row{msg(1, -1, userMessage("u", "one"))}, &head)
-	waitFor(t, "the session", func() bool { return st.says(t) == "user: one" })
+	waitFor(t, "the session", func() bool { return st.says(t) == saidOne })
 	end()
 	if strings.Contains(d.reports.String(), NotStreaming) {
 		t.Errorf("reports a failure since repaired:\n%s", d.reports)

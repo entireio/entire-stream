@@ -231,6 +231,31 @@ func TestFollowLeavesEarlierRunsMessages(t *testing.T) {
 	}
 }
 
+// Sent once this run's devin exited, before the last read: another devin's.
+func TestFollowLeavesOutWhatIsSentAfterTheExit(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	d.say(prompt("ours", 11))
+	s, err := Locate(t.Context(), d.cfg, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Launched = clock(10)
+	st, exited, done := &fakeStarter{}, make(chan struct{}), make(chan error, 1)
+	go func() { done <- Follow(t.Context(), d.cfg, s, st, exited) }()
+	waitFor(t, "our turn", func() bool { return st.says(t) == saidOurs })
+	close(exited)
+	time.Sleep(50 * time.Millisecond) // for Follow to note it
+	late := strings.Replace(prompt("late", 0), clock(0).Format(time.RFC3339Nano), time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano), 1)
+	d.say(prompt("ours", 11), late)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !d.reported("so it is left out")() || strings.Contains(string(st.log(t)), "late") {
+		t.Errorf("logged:\n%s\nreported:\n%s", st.log(t), d.reports)
+	}
+}
+
 func TestFollowNeedsALaunch(t *testing.T) {
 	t.Parallel()
 	d := newFakeDevin(t)

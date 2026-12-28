@@ -212,7 +212,17 @@ func TestRefusals(t *testing.T) {
 	e.refuses("DEVIN_SESSION_STORE=files")
 	t.Setenv(sessionStoreEnv, "")
 	t.Setenv(sessionsDirEnv, "relative")
-	e.refuses("absolute path")
+	e.refuses(`the folder of Devin's sessions, "relative", must be an absolute path`)
+}
+
+func TestAttachRefuses(t *testing.T) {
+	t.Parallel()
+	if err := Attach("quiet-otter"); err == nil || !strings.Contains(err.Error(), "run: entire stream devin:quiet-otter,") {
+		t.Errorf("Attach: %v", err)
+	}
+	if err := Attach("../x"); err == nil || strings.Contains(err.Error(), "entire stream devin:") {
+		t.Errorf("Attach with a path: %v", err)
+	}
 }
 
 // Two sessions new in the folder: neither is sent.
