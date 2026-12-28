@@ -322,8 +322,8 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
   cloud sessions; no subagents; and
   not with `DEVIN_SESSION_STORE=files`, which keeps sessions out of the
   database entire stream reads. Entire passes plugins no `DEVIN_*` variable
-  unless you ask it to: with `DEVIN_SESSIONS_DIR` set, use
-  `ENTIRE_PLUGIN_ENV='DEVIN_*'`. When two new sessions appear in the folder
+  unless you ask it to: with `DEVIN_SESSIONS_DIR` or `DEVIN_SESSION_STORE` set,
+  use `ENTIRE_PLUGIN_ENV='DEVIN_SESSIONS_DIR,DEVIN_SESSION_STORE'`. When two new sessions appear in the folder
   together, neither is streamed. Each of these is said when the run ends.
 - Codex streams each step once Codex saves it: no word-by-word text or live
   command output.

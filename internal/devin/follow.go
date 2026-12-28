@@ -357,7 +357,7 @@ func (f *follower) finish() {
 		f.cfg.Report("The Devin session was refused (see above); nothing was streamed.")
 		return
 	case f.s.ID == "" && !f.failed:
-		f.cfg.Report("No new Devin session appeared in " + f.s.Dir + "; nothing was streamed. (Sessions kept in files, with DEVIN_SESSION_STORE=files, or in another folder can't be found; DEVIN_* variables reach entire stream only with ENTIRE_PLUGIN_ENV='DEVIN_*'.)")
+		f.cfg.Report("No new Devin session appeared in " + f.s.Dir + "; nothing was streamed. (Sessions kept in files, with DEVIN_SESSION_STORE=files, or in another folder can't be found; DEVIN_* variables reach entire stream only when ENTIRE_PLUGIN_ENV names them, as in ENTIRE_PLUGIN_ENV='DEVIN_SESSIONS_DIR'.)")
 		return
 	case f.s.ID == "":
 		f.cfg.Report(NotStreaming + ": Devin's database can't be read (see above).")

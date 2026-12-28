@@ -1407,7 +1407,8 @@ OpenCode's log is. Devin can carry a session from one repository to another
 and its database says only where the session ran last, so a turn is sent only
 when its prompt was sent while the `devin` this run started was running, with
 the session's folder in the checkout at every look, or when the log has it from
-an earlier run (it then stays as that run wrote it). The rest is left out, and
+an earlier run (it then stays as that run wrote it, even if it is reverted
+later). The rest is left out, and
 the run says so when it ends. A session open in two repositories at once can
 go to the other and back between two looks, which the database doesn't show. A
 folder outside the checkout, gone, or in another repository inside it ends the
@@ -1458,7 +1459,7 @@ Everything else comes from the environment:
   (OpenCode's rows come from the session logs; Devin's too, and those never
   streamed from its database).
 - Devin's database is `cli/sessions.db` in `$DEVIN_SESSIONS_DIR` (forwarded
-  with `ENTIRE_PLUGIN_ENV='DEVIN_*'`), else in `$XDG_DATA_HOME/devin`, else in
+  with `ENTIRE_PLUGIN_ENV='DEVIN_SESSIONS_DIR'`), else in `$XDG_DATA_HOME/devin`, else in
   `~/.local/share/devin` (`%APPDATA%\devin` on Windows).
 - Codex's home is `$CODEX_HOME`, else `~/.codex`. Entire's dispatcher
   passes a plugin an allowlist of variables (`PATH`, `HOME`, `TERM`,
