@@ -1137,7 +1137,8 @@ Missing features, gaps for less common options, and robustness.
     `streaming` about one export early. Where: `internal/opencode`
     (`follow.go`: `start`, `open`, `exportTracked`).
 
-- **177. Prove the Devin stream with Devin itself.** _(Devin)_ What: with a
+- **177. Prove the Devin stream with Devin itself.** _(Devin)_ One session on
+    Linux reached Entire's server, read back through the API. What: with a
     Devin login, run `entire stream devin` (new, `--resume`, `--continue`,
     `--print`) on Linux, macOS and Windows, see the stream on
     entire.com, and add a contract test (`internal/devin/contract_test.go`). To check: the folder recorded for a

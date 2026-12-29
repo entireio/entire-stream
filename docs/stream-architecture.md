@@ -855,8 +855,8 @@ out. `files.edited` comes from `edit` and `write`. As for OpenCode, the
 command refuses to run or list when git tracks a file of the log
 folder.
 
-**Not proven:** it was built on sessions recorded from Devin CLI 3000.18.13
-and is tested with a stand-in, never with Devin itself; see
+**Little proven:** it was built on sessions recorded from Devin CLI 3000.18.13
+and is tested with a stand-in. One real session reached Entire's server; see
 [follow-up 177](stream-followups.md).
 
 ### Credentials and routing: `entireapi`

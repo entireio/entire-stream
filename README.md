@@ -55,8 +55,8 @@ its settings, and no hooks are installed: you start your agent through
 | Devin CLI (experimental) | `entire stream devin` |
 
 Devin support was built on sessions recorded from Devin CLI 3000.18.13 and
-tested with a stand-in for `devin`. It has not been run with Devin itself, nor
-has a Devin stream been seen on entire.com yet.
+tested with a stand-in for `devin`. One real Devin session has been streamed to
+Entire's server, on Linux. Nobody has looked at a Devin stream on entire.com yet.
 
 ## Setup
 

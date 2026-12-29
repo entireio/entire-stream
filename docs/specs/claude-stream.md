@@ -1391,7 +1391,7 @@ sessions there until the tracked files are removed (`git rm -r
 .entire/tmp/opencode` removes those only).
 
 `entire stream devin` (experimental: built on sessions recorded from Devin CLI
-3000.18.13 and tested with a stand-in, not yet with Devin itself) does the same
+3000.18.13 and tested with a stand-in and one real session) does the same
 for `devin`. Devin names a new session itself, so none given is the one session
 that appears in the launch folder, taken once it has a message; two that appear
 together are both refused. `-r`/`--resume <id>` resumes a session of the
