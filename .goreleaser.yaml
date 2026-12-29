@@ -27,6 +27,8 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
+    # The first two are goreleaser's defaults, which this list replaces.
+    files: [LICENSE*, README*, NOTICES]
 
 checksum:
   name_template: checksums.txt
