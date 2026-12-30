@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "4f064af993e3",
+  "strategy": "manual-commit",
+  "branch": "peyton/grok-adapter",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "go.mod",
+    "go.sum",
+    "internal/agentguide/agentguide.go",
+    "internal/archtest/imports_test.go",
+    "internal/grok/contract_test.go",
+    "internal/grok/follow.go",
+    "internal/grok/grok.go",
+    "internal/grok/locate.go",
+    "internal/grok/locate_test.go",
+    "internal/grok/store.go",
+    "internal/stream/attach.go",
+    "internal/stream/attach_test.go",
+    "internal/stream/grok/args.go",
+    "internal/stream/grok/grok.go",
+    "internal/stream/grok/grok_test.go",
+    "internal/stream/guide.go",
+    "internal/stream/list.go",
+    "internal/stream/list_test.go",
+    "internal/stream/ref.go",
+    "internal/stream/ref_test.go",
+    "internal/stream/stream.go",
+    "internal/stream/stream_test.go",
+    "internal/stream/streamtest/grok.go",
+    "internal/stream/streamtest/streamtest.go",
+    "mise.toml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "prompt": ""
+    }
+  ]
+}
