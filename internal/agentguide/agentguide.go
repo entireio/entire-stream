@@ -76,8 +76,8 @@ user redaction rules applied), then run:
 and give the user the live link and stop command it prints. Like
 entire stream list, attach needs network and keychain access, so in a sandbox
 ask to run it outside the sandbox (proposing the prefix "entire stream attach").
-Under Droid (which sets no session-ID variable), pass droid:<session-id> from
-entire stream list --unstreamed.
+Under Droid and Grok (which set no session-ID variable), pass
+droid:<session-id> or grok:<session-id> from entire stream list --unstreamed.
 
 entire stream init-agents is the user's to run, not yours: it rewrites this
 repository's AGENTS.md and CLAUDE.md.
@@ -117,13 +117,13 @@ const block = beginMarker + "\n" +
 	"tool if available; otherwise tell them it uploads the whole session so far\n" +
 	"(with built-in, repository, and user redaction rules applied), run `entire\n" +
 	"stream attach --detach` (outside any sandbox, proposing `entire stream attach`;\n" +
-	"under Droid pass `droid:<id>`), and give them the link and stop command it\n" +
+	"under Droid pass `droid:<id>`, under Grok `grok:<id>`), and give them the link and stop command it\n" +
 	"prints.\n" +
 	"The whole guide: " + GuideFile + "\n" +
 	"@" + GuideFile + "\n" +
 	endMarker + "\n"
 
 // instructionFiles are the files init-agents adds block to, at the
-// repository's root: AGENTS.md (Codex, OpenCode, Cursor, Droid, Pi and others) and
+// repository's root: AGENTS.md (Codex, OpenCode, Cursor, Droid, Grok, Pi and others) and
 // CLAUDE.md (Claude Code).
 var instructionFiles = []string{"AGENTS.md", "CLAUDE.md"}

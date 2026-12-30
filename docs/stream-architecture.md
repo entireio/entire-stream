@@ -51,11 +51,12 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension (`.pi/extensions/entire-stream.ts`) that adds `/entire stream` / `off` / `status`, the confirmation-gated `entire_stream` tool, and the pre-edit overlap check | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
-| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
+| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`, `stream/grok`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, redaction config via `entire redaction-config --json`, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `github.com/entireio/cli/redact`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
+| Agent | `internal/grok` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
 | Agent | `internal/codex` | like `claude` (`cli/transcript`: `NewCodexRolloutAdapter`, `NewCodexItemRolloutDecider`) and `cli/redact` (`JSONLBytes`: a resumed session's log is written redacted) | HTTP, git, seq/ack, event shapes, Codex's settings |
 | Agent | `internal/opencode` | like `claude`, and `cli/redact` (`JSONLBytes`: its session log is written redacted) | HTTP, git, seq/ack, event shapes, OpenCode's database (it runs `opencode`) |
@@ -812,6 +813,27 @@ system that refuses that, a run killed meanwhile leaves it until the next
 run in the checkout). It never writes to OpenCode's files or settings,
 runs no git and has no HTTP. A session is ended only when `end` is closed,
 after a last export.
+
+### Agent: `grok`
+
+**Does:** finds a Grok Build session's `updates.jsonl`, watches it, and says
+when it changed or ended. Subagents are not streamed (follow-up 177).
+
+**Interface:** the same shape as `droid`'s. `Expect(cfg, dir, id)` (the new
+session Grok is about to start in `dir` with `--session-id id`),
+`Locate(cfg, id)`, `Latest(cfg, dir)` (what `grok --continue` resumes),
+`List(cfg)` and `Follow(ctx, cfg, Session, Starter, end)`.
+
+- A session is `<home>/sessions/<group>/<id>/`, the home `$GROK_HOME`, else
+  `~/.grok`. The group is the launch folder's resolved path, percent-encoded;
+  past 255 bytes Grok shortens it and records the folder in a `.cwd` file, so
+  such a session can be attached to but not launched.
+- `summary.json` says where a session ran and whether it is a subagent's.
+- Grok only appends to `updates.jsonl`, also on `/compact`. `/rewind` appends
+  a marker, for which the CLI's Grok adapter drops the undone messages. A
+  fork is a new session with its own file.
+- Grok sets no session-ID variable in its shell tool, so attaching from inside
+  a session needs `grok:<id>`.
 
 ### Credentials and routing: `entireapi`
 

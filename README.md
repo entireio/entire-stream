@@ -51,6 +51,7 @@ its settings, and no hooks are installed: you start your agent through
 | Pi | `entire stream pi` |
 | Cursor CLI (`cursor-agent`) | `entire stream cursor` |
 | Factory AI Droid | `entire stream droid` |
+| Grok Build | `entire stream grok` |
 
 ## Setup
 
@@ -194,10 +195,11 @@ entire stream opencode:<id>               # entire stream opencode -- --session 
 entire stream pi:<id>                     # entire stream pi -- --session <id>
 entire stream cursor:<id>                 # entire stream cursor -- --resume <id>
 entire stream droid:<id>                  # entire stream droid -- --resume <id>
+entire stream grok:<id>                   # entire stream grok -- --resume <id>
 ```
 
 To resume the most recent session instead, pass the agent's own option after
-`--`: `--continue` for Claude Code, OpenCode, Pi and Cursor, `resume --last`
+`--`: `--continue` for Claude Code, OpenCode, Pi, Cursor and Grok, `resume --last`
 for Codex, `--resume --last` for Droid (`entire stream claude -- --continue`).
 
 Session pickers and options that move the agent's session files are refused

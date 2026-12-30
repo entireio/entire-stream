@@ -48,6 +48,7 @@ const (
 	PiHomeEnv     = "PI_CODING_AGENT_DIR"
 	DroidHomeEnv  = "FACTORY_HOME_OVERRIDE"
 	CodexHomeEnv  = "CODEX_HOME"
+	GrokHomeEnv   = "GROK_HOME"
 )
 
 // repoID is the repo the commands stream to in tests (ENTIRE_STREAM_REPO_ID).
@@ -105,9 +106,10 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(ClaudeHomeEnv, home)
 	t.Setenv(DroidHomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
-	t.Setenv(CodexHomeEnv, filepath.Join(home, "codex-home"))   // nor Codex's
-	t.Setenv(xdgDataHomeEnv, filepath.Join(home, "data-home"))  // nor OpenCode's
-	CursorEnv(t)                                                // never the developer's Cursor folders
+	t.Setenv(GrokHomeEnv, filepath.Join(home, "grok-home"))
+	t.Setenv(CodexHomeEnv, filepath.Join(home, "codex-home"))  // nor Codex's
+	t.Setenv(xdgDataHomeEnv, filepath.Join(home, "data-home")) // nor OpenCode's
+	CursorEnv(t)                                               // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, repoID)
 	t.Chdir(dir)

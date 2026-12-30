@@ -1310,6 +1310,11 @@ again in full on a new stream (follow-up 168). `list` shows root sessions
 only. How the follower does this (its reads, waits and checks) is in the
 architecture.
 
+`entire stream grok` does the same for `grok`: a new session gets an ID chosen
+here (`--session-id`), and `-s`/`--session-id`, `-r`/`--resume <id>` and
+`-c`/`--continue` (or `--resume` with no ID) choose another. A title in place
+of an ID, `--fork-session`, `--worktree` and `--cwd` are refused.
+
 `entire stream opencode` does the same for `opencode`, 1.x or 2.x (it reads
 `opencode --version` first, and takes that version's arguments and
 commands). OpenCode names a new session at the first prompt, so none given

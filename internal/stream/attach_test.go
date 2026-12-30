@@ -325,6 +325,16 @@ func TestAttachAllOtherAgents(t *testing.T) {
 		verifyAttach(t, e.in, "codex:"+id, id, "Codex")
 	})
 
+	t.Run("grok", func(t *testing.T) {
+		clearCallerSessionEnvs(t)
+		e := newListEnv(t)
+		const id = "01a2c884-bc1e-7363-8f1f-3fa1dfee701c"
+		home := filepath.Join(t.TempDir(), "grok-home")
+		t.Setenv(streamtest.GrokHomeEnv, home)
+		_ = streamtest.WriteGrokSession(t, home, e.repo, id, "")
+		verifyAttach(t, e.in, "grok:"+id, id, "Grok")
+	})
+
 	t.Run("droid", func(t *testing.T) {
 		clearCallerSessionEnvs(t)
 		e := newListEnv(t)
