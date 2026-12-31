@@ -1,0 +1,19 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "1981f38eb746",
+  "strategy": "manual-commit",
+  "branch": "peyton/grok-adapter",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "README.md",
+    "internal/grok/locate_test.go",
+    "internal/stream/grok/args.go",
+    "internal/stream/grok/grok_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "prompt": ""
+    }
+  ]
+}
