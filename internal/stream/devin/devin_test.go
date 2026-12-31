@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -238,6 +239,18 @@ func TestTwoNewSessionsStreamNothing(t *testing.T) {
 	}
 	if ids := e.in.IDs(); len(ids) != 0 || !strings.Contains(e.term.String(), "appeared together") {
 		t.Errorf("streamed %v, printed:\n%s", ids, e.term.String())
+	}
+}
+
+// devin quit before it had a session: that nothing was streamed is said where
+// the user sees it, once devin's own screen is gone.
+func TestNoNewSessionIsSaid(t *testing.T) {
+	e := newEnv(t)
+	if err := e.start()(exitZero); err != nil {
+		t.Fatal(err)
+	}
+	if out := e.term.String(); len(e.in.IDs()) != 0 || !strings.Contains(out, "Not streaming Devin session: no new one appeared in "+strconv.Quote(e.repo)) {
+		t.Errorf("streamed %v, printed:\n%s", e.in.IDs(), out)
 	}
 }
 

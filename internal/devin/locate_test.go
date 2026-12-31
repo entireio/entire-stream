@@ -339,8 +339,36 @@ func TestFollowSaysWhenNoSessionAppeared(t *testing.T) {
 	d := newFakeDevin(t)
 	st, end := d.follow(d.expect(d.cfg.Repo))
 	end()
-	if len(st.started()) != 0 || !strings.Contains(d.reports.String(), "No new Devin session appeared") {
+	if len(st.started()) != 0 || !strings.Contains(d.reports.String(), "no new one appeared in") {
 		t.Errorf("streamed %v, reported:\n%s", st.started(), d.reports)
+	}
+}
+
+// A repository can hold a folder whose name is an escape sequence, and these
+// lines reach the terminal.
+func TestFollowQuotesTheFolder(t *testing.T) {
+	t.Parallel()
+	if filepath.Separator != '/' {
+		t.Skip("no such name on Windows")
+	}
+	for name, sessions := range map[string][]string{"none": nil, "two": {"one", "two"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newFakeDevin(t)
+			dir := filepath.Join(d.cfg.Repo, "a\x1b[2Jb")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			s := d.expect(dir)
+			for _, id := range sessions {
+				d.session(id, dir, 5, false)
+			}
+			_, end := d.follow(s)
+			end()
+			if out := d.reports.String(); strings.Contains(out, "\x1b") || !strings.Contains(out, `a\x1b[2Jb"`) {
+				t.Errorf("reported:\n%q", out)
+			}
+		})
 	}
 }
 

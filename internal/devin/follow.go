@@ -218,7 +218,7 @@ func (f *follower) read() error {
 	}
 	if !newCheckout(f.cfg.Repo).contains(dir) {
 		f.refused = true
-		f.cfg.Report(fmt.Sprintf("%s %s any more: it went on in %.200q, which isn't a folder of this checkout, and what is said there isn't sent here. Resuming it here streams it again from then on: entire stream devin:%s", NotStreaming, f.s.ID, dir, f.s.ID))
+		f.cfg.Report(fmt.Sprintf("%s %s any more: it went on in %.200q, which isn't a folder of this checkout, and what is said there isn't sent here. To stream it from then on, quit it and run this in that folder: entire stream devin:%s", NotStreaming, f.s.ID, dir, f.s.ID))
 		return nil
 	}
 	messages, whole, err := db.conversation(f.ctx, f.s.ID, &f.seen)
@@ -301,7 +301,7 @@ func (f *follower) discover(db *database) error {
 		for _, id := range found {
 			names = append(names, fmt.Sprintf("%.40q", id))
 		}
-		f.cfg.Report(NotStreaming + ": " + strings.Join(names, " and ") + " appeared together in " + f.s.Dir +
+		f.cfg.Report(NotStreaming + ": " + strings.Join(names, " and ") + fmt.Sprintf(" appeared together in %.200q", f.s.Dir) +
 			", so which one is this run's can't be told. To stream one, quit it and run: entire stream devin:<session-id>")
 	case !ValidID(found[0]):
 		f.refused = true
@@ -357,7 +357,7 @@ func (f *follower) finish() {
 		f.cfg.Report("The Devin session was refused (see above); nothing was streamed.")
 		return
 	case f.s.ID == "" && !f.failed:
-		f.cfg.Report("No new Devin session appeared in " + f.s.Dir + "; nothing was streamed. (Sessions kept in files, with DEVIN_SESSION_STORE=files, or in another folder can't be found; DEVIN_* variables reach entire stream only when ENTIRE_PLUGIN_ENV names them, as in ENTIRE_PLUGIN_ENV='DEVIN_SESSIONS_DIR'.)")
+		f.cfg.Report(NotStreaming + fmt.Sprintf(": no new one appeared in %.200q", f.s.Dir) + ". (Sessions kept in files, with DEVIN_SESSION_STORE=files, or in another folder can't be found; DEVIN_* variables reach entire stream only when ENTIRE_PLUGIN_ENV names them, as in ENTIRE_PLUGIN_ENV='DEVIN_SESSIONS_DIR'.)")
 		return
 	case f.s.ID == "":
 		f.cfg.Report(NotStreaming + ": Devin's database can't be read (see above).")

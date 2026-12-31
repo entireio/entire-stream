@@ -161,6 +161,28 @@ func TestFollowASessionOpenInTwoRepositories(t *testing.T) {
 	}
 }
 
+// The report of a move names a command and where to run it: it works there,
+// and not in the checkout the session left.
+func TestFollowSaysWhereToStreamAMovedSession(t *testing.T) {
+	t.Parallel()
+	d := newFakeDevin(t)
+	d.say(prompt("ours", 11))
+	st, end := d.resume(clock(10))
+	waitFor(t, "our turn", func() bool { return st.says(t) == saidOurs })
+	other := t.TempDir()
+	d.moveTo(other)
+	waitFor(t, "the move to be reported", d.reported("run this in that folder: entire stream devin:"+testID))
+	end()
+	if _, err := Locate(t.Context(), d.cfg, testID); !errors.Is(err, ErrOutsideCheckout) {
+		t.Errorf("in the checkout it left: %v", err)
+	}
+	there := d.cfg
+	there.Repo = other
+	if _, err := Locate(t.Context(), there, testID); err != nil {
+		t.Errorf("in the folder it moved to: %v", err)
+	}
+}
+
 // Found in another folder at the first look, nothing starts.
 func TestFollowASessionThatMovedBeforeTheFirstLook(t *testing.T) {
 	t.Parallel()
