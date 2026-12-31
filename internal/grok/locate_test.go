@@ -1,7 +1,9 @@
 package grok
 
 import (
+	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,7 +26,11 @@ func put(t *testing.T, cfg Config, group, id, cwd, kind string, age time.Duratio
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(dir, summaryFile), `{"info":{"id":"`+id+`","cwd":"`+cwd+`"},"session_kind":"`+kind+`"}`)
+	cwdJSON, err := json.Marshal(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, summaryFile), `{"info":{"id":"`+id+`","cwd":`+string(cwdJSON)+`},"session_kind":"`+kind+`"}`)
 	file := filepath.Join(dir, updatesFile)
 	write(t, file, "{}\n")
 	when := time.Now().Add(-age)
@@ -89,7 +95,7 @@ func TestExpect(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := Expect(cfg, dir, freshID)
-	if err != nil || filepath.Base(filepath.Dir(filepath.Dir(s.File))) != groupName(cfg.Repo)+"%2Fa%20b%40c" {
+	if err != nil || filepath.Base(filepath.Dir(filepath.Dir(s.File))) != groupName(cfg.Repo)+url.PathEscape(string(filepath.Separator))+"a%20b%40c" {
 		t.Errorf("Expect = %q (err %v)", s.File, err)
 	}
 	if _, err := Expect(cfg, filepath.Dir(cfg.Repo), freshID); err == nil {

@@ -53,11 +53,12 @@ func rawEvents(in *streamtest.Ingest, id string) [][]byte {
 
 func TestChooseGrokSession(t *testing.T) {
 	t.Parallel()
+	const resumesID, attached = "resume ID", "separate arguments"
 	for _, tt := range []struct{ args, run, session, err string }{
 		{args: "-p hi", run: "--session-id NEW -p hi", session: "new NEW"},
 		{args: "-s ID -p hi", run: "-s ID -p hi", session: "new ID"},
-		{args: "-r ID", run: "-r ID", session: "resume ID"},
-		{args: "--resume=ID hi", run: "--resume=ID hi", session: "resume ID"},
+		{args: "-r ID", run: "-r ID", session: resumesID},
+		{args: "--resume=ID hi", run: "--resume=ID hi", session: resumesID},
 		{args: "-c -p hi", run: "--resume LAST -p hi"},
 		{args: "--resume --trust", run: "--resume LAST --trust"},
 		{args: "-p hi -- -r ID", run: "--session-id NEW -p hi -- -r ID", session: "new NEW"},
@@ -65,6 +66,11 @@ func TestChooseGrokSession(t *testing.T) {
 		{args: "-r ID --fork-session", err: "--fork-session"},
 		{args: "--cwd=/x", err: "--cwd"},
 		{args: "-s", err: "needs a UUID"},
+		{args: "-r=ID", run: "-r=ID", session: resumesID},
+		{args: "-rID", err: attached},
+		{args: "-sID", err: attached},
+		{args: "-wtree", err: attached},
+		{args: "-cp hi", err: attached},
 	} {
 		t.Run(tt.args, func(t *testing.T) {
 			t.Parallel()

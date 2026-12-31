@@ -25,8 +25,8 @@ its settings, and no hooks are installed: you start your agent through
 - Claude Code, Codex and OpenCode subagents streamed as their own sessions,
   linked to the parent.
 - The model in use.
-- Experimental: the files the agent edits (Claude Code, Codex, OpenCode and
-  Pi), sent as it edits them, and `entire stream list --live --touching`, the
+- Experimental: the files the agent edits (Claude Code, Codex, OpenCode, Pi
+  and Grok), sent as it edits them, and `entire stream list --live --touching`, the
   repository's live sessions, yours and your teammates', that edited the
   files changed in your working tree. Nothing has to be committed or pushed.
 - Experimental: an agent guide (`entire stream init-agents`) that has your
@@ -126,7 +126,7 @@ agent: `entire stream claude -- --model opus`.
 > needs the matching entire-api support.
 
 Each successful edit through an agent's edit tools (Claude Code, Codex,
-OpenCode and Pi) is sent as the paths it edited, so Entire knows which live
+OpenCode, Pi and Grok) is sent as the paths it edited, so Entire knows which live
 sessions edit which files.
 
 ```sh

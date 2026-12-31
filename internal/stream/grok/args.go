@@ -55,6 +55,9 @@ func chooseGrokSession(args []string, r grokResolver) ([]string, error) {
 		if why, refused := elsewhere[option]; refused {
 			return nil, fmt.Errorf("%s is not supported by entire stream grok: %s", option, why)
 		}
+		if len(option) > 2 && option[0] == '-' && strings.ContainsRune("rcsw", rune(option[1])) {
+			return nil, fmt.Errorf("write %s as separate arguments, such as %s <value>", args[i], option[:2])
+		}
 		switch option {
 		case "-r":
 			option = resumeOption
