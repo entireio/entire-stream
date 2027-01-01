@@ -163,6 +163,14 @@ func TestUnfinishedLastLineWaits(t *testing.T) {
 	got = append(got, drain(t, s)...)
 	requireSameEvents(t, got[:len(got)-1], fresh(t, cursorTranscript(path)))
 
+	// Rewritten in place, then ended before another read: the line as it is now.
+	last := newTestSource(t, tr)
+	got = drain(t, last)
+	rewriteInPlace(t, path, line("one")+line("open, then more")+line("two")+line("open at the end"))
+	last.Ended()
+	got = append(got, drain(t, last)...)
+	requireSameEvents(t, got[:len(got)-1], fresh(t, cursorTranscript(path)))
+
 	resumed := newTestSource(t, tr)
 	if err := resumed.ResetTo(6); err != nil {
 		t.Fatalf("resuming after the last line, which was sent at the end: %v", err)

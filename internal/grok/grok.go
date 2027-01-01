@@ -21,9 +21,10 @@ const AgentName = "Grok Build"
 type Config struct {
 	Repo string // the checkout root, absolute
 	Home string // $GROK_HOME, else ~/.grok; absolute
-	// Grok2 is set when the grok about to be launched is Grok 2: it writes
-	// every session, also one it takes over from Grok 1, as Grok 2's.
-	Grok2 bool
+	// Launch is the Grok about to be launched (Version), or 0 when none is.
+	// Grok 2 writes every session, also one it takes over from Grok 1, as its
+	// own; Grok 1 doesn't know Grok 2's.
+	Launch int
 	// Report receives user-visible status lines (never transcript content).
 	// Nil discards them.
 	Report func(string)

@@ -842,8 +842,8 @@ session Grok is about to start in `dir` with `--session-id id`),
   unread until another follows or the session ends, so a step shows once its
   tools are done, and its rewrite doesn't start a new stream.
 - A Grok 1 session resumed in Grok 2 keeps its ID and continues in Grok 2's
-  transcript, from a new stream (`FormatTag`). Of the two files, `Locate` and
-  `List` take the one written last.
+  transcript, from a new stream (`FormatTag`). Of the two files, a launch
+  takes the one its Grok writes, attach and `list` the one written last.
 - A Grok 2 transcript has no tool results, tokens or model, so none are sent,
   nor `files.edited`, as for Cursor.
 - Grok sets no session-ID variable in its shell tool, so attaching from inside

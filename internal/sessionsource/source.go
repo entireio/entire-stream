@@ -618,6 +618,12 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	// Read the end state before reading: lines written before Ended was
 	// called are then always read before session.close is produced.
 	ended := s.endState()
+	if ended && s.live && s.t.Unfinished != nil && len(s.buf) > s.start {
+		// The line left unread may have been rewritten since it was read.
+		if err := s.checkTail(); err != nil {
+			return livestream.Event{}, false, err
+		}
+	}
 	for {
 		start := s.consumed()
 		line, ok, err := s.line(s.live && !ended)

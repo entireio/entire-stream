@@ -44,7 +44,7 @@ func Expect(cfg Config, dir, id string) (Session, error) {
 	if !within(cfg.Repo, dir) {
 		return Session{}, fmt.Errorf("grok: %q is not inside %q", dir, cfg.Repo)
 	}
-	if cfg.Grok2 {
+	if cfg.Launch == 2 {
 		return expectHost(cfg, dir, id)
 	}
 	group := groupName(dir)
@@ -62,7 +62,8 @@ func sessionsPlace(cfg Config) place { return place{cfg.Home, []string{sessionsF
 
 // Locate finds session id among those that ran in the checkout. It refuses a
 // title, an unknown session and a subagent's. Of a session both Grok 1 and
-// Grok 2 wrote, it is the one written last.
+// Grok 2 wrote, it is the one the Grok about to be launched writes, or with
+// none launched the one written last.
 func Locate(cfg Config, id string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
@@ -84,9 +85,11 @@ func Locate(cfg Config, id string) (Session, error) {
 			copies = append(copies, f)
 		}
 	}
-	projects, err := projects(cfg)
-	if err != nil {
-		return Session{}, err
+	var projects []place
+	if cfg.Launch != 1 {
+		if projects, err = hostProjects(cfg); err != nil {
+			return Session{}, err
+		}
 	}
 	for _, project := range projects {
 		f, ok, err := foundHost(cfg, project, id)
@@ -106,14 +109,14 @@ func Locate(cfg Config, id string) (Session, error) {
 
 // launched is s as the grok about to be launched writes it.
 func launched(cfg Config, s Session) (Session, error) {
-	if cfg.Grok2 && !s.grok2 {
+	if cfg.Launch == 2 && !s.grok2 {
 		return expectHost(cfg, s.CWD, s.ID)
 	}
 	return s, nil
 }
 
 // Latest is the session grok --continue resumes in dir: the most recently
-// written one that ran there. Grok 1 doesn't know Grok 2's.
+// written one that ran there.
 func Latest(cfg Config, dir string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
@@ -123,7 +126,7 @@ func Latest(cfg Config, dir string) (Session, error) {
 		return Session{}, err
 	}
 	for _, f := range all {
-		if (cfg.Grok2 || !f.grok2) && resolved(f.CWD) == resolved(dir) {
+		if (cfg.Launch != 1 || !f.grok2) && resolved(f.CWD) == resolved(dir) {
 			return launched(cfg, f.Session)
 		}
 	}

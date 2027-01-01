@@ -78,11 +78,11 @@ func follow(t *testing.T, cfg Config, s Session, f *fakeStream) (end func()) {
 // eachGrok runs test for a new session of Grok 1 and of Grok 2.
 func eachGrok(t *testing.T, test func(t *testing.T, cfg Config, s Session)) {
 	t.Helper()
-	for name, grok2 := range map[string]bool{"grok 1": false, "grok 2": true} {
+	for name, version := range map[string]int{"grok 1": 1, "grok 2": 2} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cfg := testConfig(t)
-			cfg.Grok2 = grok2
+			cfg.Launch = version
 			s, err := Expect(cfg, cfg.Repo, freshID)
 			if err != nil {
 				t.Fatal(err)
@@ -122,7 +122,7 @@ func TestFollowWaitsForTheFileAndEnds(t *testing.T) {
 			t.Errorf("at the end: %s", got)
 		}
 		tr := f.started[0]
-		if tr.SessionID != freshID || tr.RewritesInPlace != cfg.Grok2 || (tr.Unfinished != nil) != cfg.Grok2 || (tr.Edits == nil) != cfg.Grok2 {
+		if tr.SessionID != freshID || tr.RewritesInPlace != s.grok2 || (tr.Unfinished != nil) != s.grok2 || (tr.Edits == nil) != s.grok2 {
 			t.Errorf("started %+v", tr)
 		}
 	})

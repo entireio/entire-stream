@@ -21,7 +21,7 @@ func TestContractSessionPlace(t *testing.T) {
 	if os.Getenv("XAI_API_KEY") == "" {
 		t.Skip("set XAI_API_KEY: grok checks the login before writing anything")
 	}
-	grok2, err := IsGrok2(t.Context(), "grok")
+	launch, err := Version(t.Context(), "grok")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestContractSessionPlace(t *testing.T) {
 			if c.Long {
 				t.Skip("Expect refuses a folder whose name Grok shortens")
 			}
-			cfg := Config{Repo: c.Repo, Home: agentcontract.Home(t), Grok2: grok2}
+			cfg := Config{Repo: c.Repo, Home: agentcontract.Home(t), Launch: launch}
 			id := agentcontract.NewUUID(t)
 			predicted, err := Expect(cfg, c.Dir, id)
 			if err != nil {

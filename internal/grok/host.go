@@ -30,17 +30,20 @@ const (
 
 var grok2Version = regexp.MustCompile(`^grok ([2-9]|\d{2,})\.`)
 
-// IsGrok2 reports whether the grok at bin is Grok 2 or later.
-func IsGrok2(ctx context.Context, bin string) (bool, error) {
+// Version is 2 when the grok at bin is Grok 2 or later, else 1.
+func Version(ctx context.Context, bin string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--version")
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
-		return false, fmt.Errorf("run grok --version: %w", err)
+		return 0, fmt.Errorf("run grok --version: %w", err)
 	}
-	return grok2Version.Match(out), nil
+	if grok2Version.Match(out) {
+		return 2, nil
+	}
+	return 1, nil
 }
 
 var nonAlnum = regexp.MustCompile(`[^a-zA-Z0-9]+`)
@@ -69,8 +72,8 @@ func expectHost(cfg Config, cwd, id string) (Session, error) {
 	return hostSession(hostPlace(projectsPlace(cfg).child(project), id), id, resolved(cwd)), nil
 }
 
-// projects is the projects folders; a home Grok 2 never ran with has none.
-func projects(cfg Config) ([]place, error) {
+// hostProjects is the projects folders; a home Grok 2 never ran with has none.
+func hostProjects(cfg Config) ([]place, error) {
 	all := projectsPlace(cfg)
 	names, more, err := all.folders()
 	if errors.Is(err, fs.ErrNotExist) {
@@ -120,7 +123,7 @@ func foundHost(cfg Config, project place, id string) (found, bool, error) {
 
 // scanHost is Grok 2's sessions that ran in the checkout.
 func scanHost(cfg Config) ([]found, error) {
-	projects, err := projects(cfg)
+	projects, err := hostProjects(cfg)
 	if err != nil {
 		return nil, err
 	}

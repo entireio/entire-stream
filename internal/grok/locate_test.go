@@ -178,11 +178,18 @@ func TestGrok2Sessions(t *testing.T) {
 	if s, err := Locate(cfg, rootID); err != nil || s.File != moved {
 		t.Errorf("Locate = %q (err %v), want the newer file %q", s.File, err, moved)
 	}
+	cfg.Launch = 1
+	if s, err := Locate(cfg, rootID); err != nil || s.grok2 {
+		t.Errorf("a session of both resumed in Grok 1 is followed at %q (err %v)", s.File, err)
+	}
+	if _, err := Locate(cfg, longID); !errors.Is(err, ErrUnknownSession) {
+		t.Errorf("Grok 1 resuming Grok 2's session: %v", err)
+	}
 	if s, err := Latest(cfg, cfg.Repo); err != nil || s.ID != childID {
 		t.Errorf("Grok 1's Latest = %q (err %v), want its own newest", s.ID, err)
 	}
 
-	cfg.Grok2 = true
+	cfg.Launch = 2
 	if s, err := Latest(cfg, cfg.Repo); err != nil || s.ID != rootID {
 		t.Errorf("Grok 2's Latest = %q (err %v), want the newest of both", s.ID, err)
 	}
