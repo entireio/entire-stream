@@ -136,6 +136,47 @@ func TestCursorTurnEndedReplacedCarriesOn(t *testing.T) {
 	}
 }
 
+// An unfinished last line waits until a line follows it or the session ended,
+// so its rewrite is unseen; a resume up to it still finds it.
+func TestUnfinishedLastLineWaits(t *testing.T) {
+	line := func(text string) string {
+		return `{"role":"assistant","message":{"content":[{"type":"text","text":"` + text + `"}]}}` + "\n"
+	}
+	path := writeTemp(t, []byte(line("one")+line("open")))
+	tr := cursorTranscript(path)
+	tr.Unfinished = func(l []byte) bool { return bytes.Contains(l, []byte("open")) }
+	s := newTestSource(t, tr)
+	got := drain(t, s)
+	if len(got) != 2 {
+		t.Fatalf("got %d events, want session.open and the finished line", len(got))
+	}
+	replaceFile(t, path, []byte(line("one")+line("open, then more")))
+	if more := drain(t, s); len(more) != 0 {
+		t.Fatalf("the rewritten line gave %d events while still the last", len(more))
+	}
+	appendFile(t, path, []byte(line("two")+line("open again")))
+	got = append(got, drain(t, s)...)
+	if len(got) != 4 {
+		t.Fatalf("got %d events, want the followed line and the next", len(got))
+	}
+	s.Ended()
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got[:len(got)-1], fresh(t, cursorTranscript(path)))
+
+	// Rewritten in place, then ended before another read: the line as it is now.
+	last := newTestSource(t, tr)
+	got = drain(t, last)
+	rewriteInPlace(t, path, line("one")+line("open, then more")+line("two")+line("open at the end"))
+	last.Ended()
+	got = append(got, drain(t, last)...)
+	requireSameEvents(t, got[:len(got)-1], fresh(t, cursorTranscript(path)))
+
+	resumed := newTestSource(t, tr)
+	if err := resumed.ResetTo(6); err != nil {
+		t.Fatalf("resuming after the last line, which was sent at the end: %v", err)
+	}
+}
+
 func TestRewriteThatChangesEventsIsANewStream(t *testing.T) {
 	header := droidHeader("first prompt")
 	path := writeTemp(t, []byte(header+droidMessage(1, roleUser, "hello")+droidMessage(2, transcript.TypeAssistant, "hi")))

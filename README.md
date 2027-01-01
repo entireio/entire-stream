@@ -25,8 +25,8 @@ its settings, and no hooks are installed: you start your agent through
 - Claude Code, Codex and OpenCode subagents streamed as their own sessions,
   linked to the parent.
 - The model in use.
-- Experimental: the files the agent edits (Claude Code, Codex, OpenCode and
-  Pi), sent as it edits them, and `entire stream list --live --touching`, the
+- Experimental: the files the agent edits (Claude Code, Codex, OpenCode, Pi
+  and Grok 1), sent as it edits them, and `entire stream list --live --touching`, the
   repository's live sessions, yours and your teammates', that edited the
   files changed in your working tree. Nothing has to be committed or pushed.
 - Experimental: an agent guide (`entire stream init-agents`) that has your
@@ -51,6 +51,7 @@ its settings, and no hooks are installed: you start your agent through
 | Pi | `entire stream pi` |
 | Cursor CLI (`cursor-agent`) | `entire stream cursor` |
 | Factory AI Droid | `entire stream droid` |
+| Grok Build | `entire stream grok` |
 
 ## Setup
 
@@ -125,7 +126,7 @@ agent: `entire stream claude -- --model opus`.
 > needs the matching entire-api support.
 
 Each successful edit through an agent's edit tools (Claude Code, Codex,
-OpenCode and Pi) is sent as the paths it edited, so Entire knows which live
+OpenCode, Pi and Grok 1) is sent as the paths it edited, so Entire knows which live
 sessions edit which files.
 
 ```sh
@@ -194,10 +195,11 @@ entire stream opencode:<id>               # entire stream opencode -- --session 
 entire stream pi:<id>                     # entire stream pi -- --session <id>
 entire stream cursor:<id>                 # entire stream cursor -- --resume <id>
 entire stream droid:<id>                  # entire stream droid -- --resume <id>
+entire stream grok:<id>                   # entire stream grok -- --resume <id>
 ```
 
 To resume the most recent session instead, pass the agent's own option after
-`--`: `--continue` for Claude Code, OpenCode, Pi and Cursor, `resume --last`
+`--`: `--continue` for Claude Code, OpenCode, Pi, Cursor and Grok, `resume --last`
 for Codex, `--resume --last` for Droid (`entire stream claude -- --continue`).
 
 Session pickers and options that move the agent's session files are refused

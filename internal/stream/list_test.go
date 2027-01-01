@@ -159,13 +159,14 @@ func TestListEmpty(t *testing.T) {
 	t.Setenv(streamtest.PiHomeEnv, filepath.Join(t.TempDir(), "none"))
 	t.Setenv(streamtest.DroidHomeEnv, filepath.Join(t.TempDir(), "none"))
 	t.Setenv(streamtest.CodexHomeEnv, filepath.Join(t.TempDir(), "none"))
+	t.Setenv(streamtest.GrokHomeEnv, filepath.Join(t.TempDir(), "none"))
 	streamtest.CursorEnv(t)
 	t.Chdir(dir)
 	var out bytes.Buffer
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid, Cursor, Codex or OpenCode sessions in this checkout") {
+	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid, Cursor, Codex, OpenCode or Grok sessions in this checkout") {
 		t.Fatalf("list = %q", out.String())
 	}
 }
@@ -370,7 +371,7 @@ func TestListOneAgentFails(t *testing.T) {
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &errout); err != nil {
 		t.Fatalf("list: %v\n%s", err, errout.String())
 	}
-	if !strings.Contains(errout.String(), "cannot list Claude sessions") || strings.Contains(out.String(), "no Claude, Pi, Droid, Cursor, Codex or OpenCode sessions") {
+	if !strings.Contains(errout.String(), "cannot list Claude sessions") || strings.Contains(out.String(), "no Claude, Pi, Droid, Cursor, Codex, OpenCode or Grok sessions") {
 		t.Fatalf("out:\n%s\nerr:\n%s", out.String(), errout.String())
 	}
 }
@@ -378,7 +379,7 @@ func TestListOneAgentFails(t *testing.T) {
 // Every agent failing is an error.
 func TestListEveryAgentFails(t *testing.T) {
 	e := newListEnv(t)
-	for _, env := range []string{streamtest.ClaudeHomeEnv, streamtest.PiHomeEnv, streamtest.DroidHomeEnv, streamtest.CodexHomeEnv} {
+	for _, env := range []string{streamtest.ClaudeHomeEnv, streamtest.PiHomeEnv, streamtest.DroidHomeEnv, streamtest.CodexHomeEnv, streamtest.GrokHomeEnv} {
 		fileHome(t, env)
 	}
 	t.Setenv("CURSOR_DATA_DIR", t.TempDir()) // refused: listing Cursor fails

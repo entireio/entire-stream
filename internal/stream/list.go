@@ -21,6 +21,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
+	"github.com/entireio/entire-stream/internal/stream/grok"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
 )
@@ -28,10 +29,11 @@ import (
 const listUsage = "entire stream list [--unstreamed | --live [--touching [paths...]] [--json] [--context NAME]]"
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists the Claude, Pi, Droid, Cursor, Codex and OpenCode sessions streamed
+const listAbout = `Lists the Claude, Pi, Droid, Cursor, Codex, OpenCode and Grok sessions streamed
 from this checkout (at some time, or now), newest first, as
 claude:<session-id>, pi:<session-id>, droid:<session-id>,
-cursor:<session-id>, codex:<session-id> and opencode:<session-id>. Codex's
+cursor:<session-id>, codex:<session-id>, opencode:<session-id> and
+grok:<session-id>. Codex's
 come from its saved session files ($CODEX_HOME, else ~/.codex); their size
 isn't shown. OpenCode's come from their session logs here
 (.entire/tmp/opencode/); opencode isn't run. It needs no login.
@@ -146,7 +148,7 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		return codex.List(ctx, repo, func(msg string) { fmt.Fprintln(errout, msg) })
 	}}, {"OpenCode", func(repo string) ([]agentrun.Listed, error) {
 		return opencode.List(ctx, repo)
-	}}}
+	}}, {"Grok", grok.List}}
 	for _, a := range agents {
 		listed, err := a.list(project.Repo)
 		if err != nil {
@@ -162,7 +164,7 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		return nil // the failures are reported; "no sessions" would mislead
 	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid, Cursor, Codex or OpenCode sessions in this checkout (%s)\n", project.Repo)
+		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid, Cursor, Codex, OpenCode or Grok sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
 	}
 	slices.SortFunc(rows, func(a, b agentrun.Listed) int {

@@ -21,6 +21,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
+	"github.com/entireio/entire-stream/internal/stream/grok"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
 	"github.com/spf13/cobra"
@@ -42,11 +43,11 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 }
 
 // rootAbout is entire stream's help text, before its commands.
-const rootAbout = `Stream Claude Code, Pi, Droid, Cursor, Codex and OpenCode sessions to Entire, live.
+const rootAbout = `Stream Claude Code, Pi, Droid, Cursor, Codex, OpenCode and Grok sessions to Entire, live.
 
 entire stream <agent>:<session-id> [flags] [-- agent-args…] resumes a session
 'entire stream list' shows and streams it, as the agent's command does:
-  claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor: the same)
+  claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor:, grok: the same)
   pi:<id>      is  entire stream pi -- --session <id>  (opencode: the same)
   codex:<id>   is  entire stream codex -- resume <id>`
 
@@ -63,7 +64,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:         "stream",
 		Annotations: map[string]string{cobra.CommandDisplayNameAnnotation: "entire stream"},
-		Short:       "Stream Claude Code, Pi, Droid, Cursor, Codex and OpenCode sessions to Entire, live",
+		Short:       "Stream Claude Code, Pi, Droid, Cursor, Codex, OpenCode and Grok sessions to Entire, live",
 		Long:        rootAbout,
 		// main prints the error; an agent's exit code is not a usage error.
 		SilenceErrors:     true,
@@ -93,6 +94,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		cursor.Command(in, out, errout),
 		codex.Command(in, out, errout),
 		opencode.Command(in, out, errout),
+		grok.Command(in, out, errout),
 	} {
 		cmd.GroupID = agentsGroup
 		cmd.PreRun = selfUpdate

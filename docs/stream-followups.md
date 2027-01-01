@@ -1595,3 +1595,11 @@ Edge cases, checks and tidying.
     the process at the first ack, before its summary (the stream stays
     open and resumes). Where: `stream/agentrun` (`Attach`,
     `detach_unix.go`'s `ignoreDetachedSignals`).
+
+- **177. Grok's subagents are not streamed.** _(Agents)_ What: stream each
+    subagent's `updates.jsonl` as a child session and send its
+    `subagent.spawned`. Why: a Grok session that delegates shows only the
+    `spawn_subagent` call and its result. Where: `internal/grok`; the parent
+    names the child in its `subagent_spawned` update (`child_session_id`), and
+    the child's folder is beside the parent's. Grok 2 keeps a child's
+    transcript in the parent's `subagents/<child>/`, which names no call.

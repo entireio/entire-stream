@@ -162,7 +162,8 @@ type Transcript struct {
 	ParentSessionID string               // subagents: parent session ID; "" for a root
 	Subagents  *SubagentNaming           // names launched subagents; nil: no subagent.spawned
 	Edits      *EditNaming               // names the edit tools; nil: no files.edited
-	RewritesInPlace bool                 // the agent rewrites its transcript in place (Droid, Cursor)
+	RewritesInPlace bool                 // the agent rewrites its transcript in place (Droid, Cursor, Grok 2)
+	Unfinished      func(line []byte) bool // the last line may still be rewritten: read once another follows (Grok 2)
 }
 
 // The agent-specific part of subagent.spawned. sessionsource finds launches
@@ -1309,6 +1310,13 @@ their streams resume by ID, nothing sent twice; one closed before is sent
 again in full on a new stream (follow-up 168). `list` shows root sessions
 only. How the follower does this (its reads, waits and checks) is in the
 architecture.
+
+`entire stream grok` does the same for `grok`: a new session gets an ID chosen
+here (`--session-id`), and `-s`/`--session-id`, `-r`/`--resume <id>` and
+`-c`/`--continue` (or `--resume` with no ID) choose another. A title in place
+of an ID, `--fork-session`, `--worktree` and `--cwd` are refused. It reads
+`grok --version` first: Grok 2 keeps its sessions elsewhere, also one resumed
+from Grok 1.
 
 `entire stream opencode` does the same for `opencode`, 1.x or 2.x (it reads
 `opencode --version` first, and takes that version's arguments and

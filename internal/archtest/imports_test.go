@@ -59,6 +59,12 @@ var layers = []layer{
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
 	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/grok", allowed: []string{
+		module + "/internal/sessionsource",
+		module + "/internal/trigger",
+		module + "/internal/localfs",
+		"github.com/entireio/cli/transcript",
+	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/trigger", allowed: []string{
 		module + "/internal/localfs",
 		"github.com/fsnotify/fsnotify",
@@ -128,6 +134,11 @@ var layers = []layer{
 		module + "/internal/opencode",
 		cobra,
 	}},
+	{pkg: module + "/internal/stream/grok", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/grok",
+		cobra,
+	}},
 	// The root command routes to the agents' commands.
 	{pkg: module + "/internal/agentguide", allowed: []string{
 		module + "/internal/localfs",
@@ -144,6 +155,7 @@ var layers = []layer{
 		module + "/internal/stream/cursor",
 		module + "/internal/stream/codex",
 		module + "/internal/stream/opencode",
+		module + "/internal/stream/grok",
 		module + "/internal/livestream",
 		cobra,
 		// list's table, styled as the entire CLI styles its own: when (the
@@ -166,6 +178,7 @@ var final = []string{
 	module + "/internal/stream/cursor",
 	module + "/internal/stream/codex",
 	module + "/internal/stream/opencode",
+	module + "/internal/stream/grok",
 	module + "/internal/claude",
 	module + "/internal/pi",
 	module + "/internal/droid",
@@ -173,6 +186,7 @@ var final = []string{
 	module + "/internal/cursor",
 	module + "/internal/codex",
 	module + "/internal/opencode",
+	module + "/internal/grok",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",

@@ -173,6 +173,10 @@ type source struct {
 	markEnd int64     // a line boundary: the offset of buf[0] after compact
 	sum     hash.Hash // digest of the kind and body of every event produced
 	rewrite *rewrite  // a rewrite to replay before reading on, or nil
+	// live is set while Next reads new events, when an unfinished last line
+	// is left unread (Transcript.Unfinished). A reread up to an event already
+	// produced takes it: the event may be that line's.
+	live bool
 
 	// bytesRead counts the bytes read from the transcript (reads and the
 	// tail checks' preads), for the tests' work budgets.
@@ -614,9 +618,15 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	// Read the end state before reading: lines written before Ended was
 	// called are then always read before session.close is produced.
 	ended := s.endState()
+	if ended && s.live && s.t.Unfinished != nil && len(s.buf) > s.start {
+		// The line left unread may have been rewritten since it was read.
+		if err := s.checkTail(); err != nil {
+			return livestream.Event{}, false, err
+		}
+	}
 	for {
 		start := s.consumed()
-		line, ok, err := s.line()
+		line, ok, err := s.line(s.live && !ended)
 		if err != nil {
 			return livestream.Event{}, false, err
 		}
@@ -729,12 +739,16 @@ func (s *source) modelConfig(records []transcript.Record) json.RawMessage {
 // needed. ok is false when the transcript has no complete line yet; the
 // bytes of an incomplete line stay buffered and are never returned. A line
 // over s.maxLine is returned as an empty line ("\n") once its newline is
-// read, and its bytes are dropped as they are read. The line is valid until
-// the next call.
-func (s *source) line() ([]byte, bool, error) {
+// read, and its bytes are dropped as they are read. With hold, the
+// transcript's last line is not returned while it is unfinished. The line is
+// valid until the next call.
+func (s *source) line(hold bool) ([]byte, bool, error) {
+	hold = hold && s.t.Unfinished != nil
 	for {
 		i := bytes.IndexByte(s.buf[s.start:], '\n')
 		switch {
+		case hold && i >= 0 && s.start+i+1 == len(s.buf) && !s.skipping && s.t.Unfinished(s.buf[s.start:]):
+			// Read on: it stays in the buffer unless a line follows it.
 		case i >= 0 && (s.skipping || i > s.maxLine):
 			s.start += i + 1
 			return s.skipped(), true, nil
