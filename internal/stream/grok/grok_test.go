@@ -2,6 +2,7 @@ package grok
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -40,6 +41,58 @@ cat "$TURN" >> updates.jsonl
 	}
 	if ids := in.StreamIDs(args[1]); len(ids) != 1 {
 		t.Errorf("streams %q, want one", ids)
+	}
+}
+
+// Grok 2 rewrites a step's line until its tools finish: each step is sent
+// once, whole, on one stream. Resuming a Grok 1 session follows the transcript
+// Grok 2 continues it in.
+func TestGrok2StreamsEachStepOnce(t *testing.T) {
+	for _, resumed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resumed=%v", resumed), func(t *testing.T) {
+			dir := streamtest.Checkout(t)
+			in, api := streamtest.NewIngest(t)
+			r := streamtest.WritingGrok2(t, dir, api, `
+user='{"role":"user","message":{"content":[{"type":"text","text":"hello"}]}}'
+tool='{"type":"tool_use","name":"Shell","input":{"command":"sleep 1"}}'
+put() { printf '%s\n' "$@" > new && mv new "$FILE"; }
+put "$user"
+put "$user" '{"role":"assistant","message":{"content":['"$tool"']}}'
+sleep 0.7
+step='{"role":"assistant","message":{"content":[{"type":"text","text":"on it"},'"$tool"']}}'
+put "$user" "$step"
+sleep 0.3
+put "$user" "$step" '{"role":"assistant","message":{"content":[{"type":"text","text":"all done"}]}}'
+`)
+			args := []string{"--", "-p", "hello"}
+			if resumed {
+				repo, err := filepath.EvalSymlinks(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				const id = "01a2c884-bc1e-7363-8f1f-3fa1dfee701c"
+				streamtest.WriteGrokSession(t, r.Home, repo, id, "")
+				args = []string{"--", "--resume", id}
+			}
+			var term streamtest.SyncBuffer
+			if err := Run(t.Context(), append(r.Args, args...), strings.NewReader(""), &term, &term); err != nil {
+				t.Fatalf("err = %v\n%s", err, term.String())
+			}
+			id := r.AgentArgs(t)[1]
+			got := in.Stored(id)
+			if len(got) != 5 || got[0] != streamtest.KindOpen || got[4] != streamtest.KindClose {
+				t.Fatalf("stored %v, want the session opened, three messages and closed\n%s", got, term.String())
+			}
+			events := bytes.Join(rawEvents(in, id), nil)
+			for _, want := range []string{`"hello"`, "on it", "sleep 1", "all done"} {
+				if c := bytes.Count(events, []byte(want)); c != 1 {
+					t.Errorf("%q sent %d times, want once", want, c)
+				}
+			}
+			if ids := in.StreamIDs(id); len(ids) != 1 {
+				t.Errorf("streams %q, want one", ids)
+			}
+		})
 	}
 }
 

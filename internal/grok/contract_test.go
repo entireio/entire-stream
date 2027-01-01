@@ -21,13 +21,17 @@ func TestContractSessionPlace(t *testing.T) {
 	if os.Getenv("XAI_API_KEY") == "" {
 		t.Skip("set XAI_API_KEY: grok checks the login before writing anything")
 	}
+	grok2, err := IsGrok2(t.Context(), "grok")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range agentcontract.Checkouts(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			if c.Long {
 				t.Skip("Expect refuses a folder whose name Grok shortens")
 			}
-			cfg := Config{Repo: c.Repo, Home: agentcontract.Home(t)}
+			cfg := Config{Repo: c.Repo, Home: agentcontract.Home(t), Grok2: grok2}
 			id := agentcontract.NewUUID(t)
 			predicted, err := Expect(cfg, c.Dir, id)
 			if err != nil {
@@ -35,7 +39,7 @@ func TestContractSessionPlace(t *testing.T) {
 			}
 			before := agentcontract.Snapshot(t, cfg.Home)
 			agentcontract.Run(t, c, agentcontract.Env("GROK_HOME="+cfg.Home), "grok", "--trust", "--session-id", id, "-p", "reply with just OK")
-			added := agentcontract.Added(cfg.Home, before, agentcontract.Snapshot(t, cfg.Home), updatesFile)
+			added := agentcontract.Added(cfg.Home, before, agentcontract.Snapshot(t, cfg.Home), predicted.name)
 			if len(added) != 1 || added[0] != predicted.File {
 				t.Fatalf("%s: predicted %s, grok wrote %v", version, predicted.File, added)
 			}

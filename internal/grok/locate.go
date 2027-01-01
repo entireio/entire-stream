@@ -44,6 +44,9 @@ func Expect(cfg Config, dir, id string) (Session, error) {
 	if !within(cfg.Repo, dir) {
 		return Session{}, fmt.Errorf("grok: %q is not inside %q", dir, cfg.Repo)
 	}
+	if cfg.Grok2 {
+		return expectHost(cfg, dir, id)
+	}
 	group := groupName(dir)
 	if len(group) > maxGroupName {
 		return Session{}, fmt.Errorf("grok: %w: start grok, then stream it with 'entire stream attach grok:<session-id>'", ErrLongPath)
@@ -52,13 +55,14 @@ func Expect(cfg Config, dir, id string) (Session, error) {
 }
 
 func session(p place, id, cwd string) Session {
-	return Session{ID: id, CWD: cwd, File: p.path(updatesFile), place: p}
+	return Session{ID: id, CWD: cwd, File: p.path(updatesFile), place: p, name: updatesFile}
 }
 
 func sessionsPlace(cfg Config) place { return place{cfg.Home, []string{sessionsFolder}} }
 
 // Locate finds session id among those that ran in the checkout. It refuses a
-// title, an unknown session and a subagent's.
+// title, an unknown session and a subagent's. Of a session both Grok 1 and
+// Grok 2 wrote, it is the one written last.
 func Locate(cfg Config, id string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
@@ -66,44 +70,61 @@ func Locate(cfg Config, id string) (Session, error) {
 	if !ValidID(id) {
 		return Session{}, fmt.Errorf("grok: %q is %w: pass the ID, not the title (see 'entire stream list --unstreamed')", id, ErrInvalidID)
 	}
+	var copies []found
 	groups, err := groups(cfg)
 	if err != nil {
 		return Session{}, err
 	}
 	for _, group := range groups {
-		p := group.child(id)
-		if _, ok, err := p.stat(updatesFile); err != nil {
-			return Session{}, fmt.Errorf("grok: session %s: %w", id, err)
-		} else if !ok {
-			continue
-		}
-		s, err := p.summary()
+		f, ok, err := foundIn(cfg, group, id)
 		if err != nil {
 			return Session{}, fmt.Errorf("grok: session %s: %w", id, err)
 		}
-		if s.Kind == kindSubagent {
-			return Session{}, fmt.Errorf("grok: session %s: %w", id, ErrSubagent)
-		}
-		if within(cfg.Repo, s.Info.CWD) {
-			return session(p, id, s.Info.CWD), nil
+		if ok {
+			copies = append(copies, f)
 		}
 	}
-	return Session{}, fmt.Errorf("grok: %w: %s (see 'entire stream list --unstreamed')", ErrUnknownSession, id)
+	projects, err := projects(cfg)
+	if err != nil {
+		return Session{}, err
+	}
+	for _, project := range projects {
+		f, ok, err := foundHost(cfg, project, id)
+		if err != nil {
+			return Session{}, fmt.Errorf("grok: session %s: %w", id, err)
+		}
+		if ok {
+			copies = append(copies, f)
+		}
+	}
+	if len(copies) == 0 {
+		return Session{}, fmt.Errorf("grok: %w: %s (see 'entire stream list --unstreamed')", ErrUnknownSession, id)
+	}
+	slices.SortFunc(copies, newestFirst)
+	return launched(cfg, copies[0].Session)
+}
+
+// launched is s as the grok about to be launched writes it.
+func launched(cfg Config, s Session) (Session, error) {
+	if cfg.Grok2 && !s.grok2 {
+		return expectHost(cfg, s.CWD, s.ID)
+	}
+	return s, nil
 }
 
 // Latest is the session grok --continue resumes in dir: the most recently
-// written one that ran there.
+// written one that ran there. Grok 1 doesn't know Grok 2's.
 func Latest(cfg Config, dir string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
 	}
-	found, err := scan(cfg)
+	all, err := scan(cfg)
 	if err != nil {
 		return Session{}, err
 	}
-	for _, f := range found {
-		if s, ok := f.user(cfg); ok && resolved(s.Info.CWD) == resolved(dir) {
-			return session(f.place, f.id, s.Info.CWD), nil
+	for _, f := range all {
+		if (cfg.Grok2 || !f.grok2) && resolved(f.CWD) == resolved(dir) {
+			return launched(cfg, f.Session)
 		}
 	}
 	return Session{}, fmt.Errorf("grok: %w: none ran in %s", ErrUnknownSession, dir)
@@ -115,45 +136,66 @@ func List(cfg Config) ([]Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return nil, err
 	}
-	found, err := scan(cfg)
+	all, err := scan(cfg)
 	if err != nil {
 		return nil, err
 	}
 	var listed []Listed
-	for _, f := range found {
+	seen := map[string]bool{}
+	for _, f := range all {
 		if len(listed) >= maxListed {
 			break
 		}
-		if _, ok := f.user(cfg); ok {
-			listed = append(listed, Listed{ID: f.id, Modified: f.info.ModTime(), Size: f.info.Size()})
+		if !seen[f.ID] {
+			seen[f.ID] = true
+			listed = append(listed, Listed{ID: f.ID, Modified: f.info.ModTime(), Size: f.info.Size()})
 		}
 	}
 	return listed, nil
 }
 
-// found is a session folder with an updates.jsonl.
+// found is a user's session that ran in the checkout, and its file.
 type found struct {
-	id    string
-	place place
-	info  fs.FileInfo
+	Session
+
+	info fs.FileInfo
 }
 
-// user is the session's summary, if it is a user's session that ran in the
+func newestFirst(a, b found) int {
+	return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(a.ID, b.ID))
+}
+
+// foundIn is Grok 1's session id in group, if it is there and ran in the
 // checkout.
-func (f found) user(cfg Config) (summary, bool) {
-	s, err := f.place.summary()
-	return s, err == nil && s.Kind != kindSubagent && within(cfg.Repo, s.Info.CWD)
+func foundIn(cfg Config, group place, id string) (found, bool, error) {
+	p := group.child(id)
+	info, ok, err := p.stat(updatesFile)
+	if err != nil || !ok {
+		return found{}, false, err
+	}
+	s, err := p.summary()
+	switch {
+	case err != nil:
+		return found{}, false, err
+	case s.Kind == kindSubagent:
+		return found{}, false, ErrSubagent
+	}
+	return found{session(p, id, s.Info.CWD), info}, within(cfg.Repo, s.Info.CWD), nil
 }
 
-// scan is the sessions in the checkout's groups, newest first.
+// scan is the sessions that ran in the checkout, newest first. One that both
+// Grok 1 and Grok 2 wrote is there twice.
 func scan(cfg Config) ([]found, error) {
 	groups, err := groups(cfg)
 	if err != nil {
 		return nil, err
 	}
-	var all []found
+	all, err := scanHost(cfg)
+	if err != nil {
+		return nil, err
+	}
 	for _, group := range groups {
-		ids, _, err := group.folders(maxEntries)
+		ids, _, err := group.folders()
 		if err != nil {
 			return nil, fmt.Errorf("grok: %w", err)
 		}
@@ -161,15 +203,12 @@ func scan(cfg Config) ([]found, error) {
 			if !ValidID(id) {
 				continue
 			}
-			p := group.child(id)
-			if info, ok, err := p.stat(updatesFile); err == nil && ok {
-				all = append(all, found{id, p, info})
+			if f, ok, err := foundIn(cfg, group, id); err == nil && ok {
+				all = append(all, f)
 			}
 		}
 	}
-	slices.SortFunc(all, func(a, b found) int {
-		return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(a.id, b.id))
-	})
+	slices.SortFunc(all, newestFirst)
 	return all, nil
 }
 
@@ -177,7 +216,7 @@ func scan(cfg Config) ([]found, error) {
 // sessions folder has none.
 func groups(cfg Config) ([]place, error) {
 	sessions := sessionsPlace(cfg)
-	names, more, err := sessions.folders(maxEntries)
+	names, more, err := sessions.folders()
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

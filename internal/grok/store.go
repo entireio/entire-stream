@@ -126,9 +126,9 @@ func (p place) readSmall(name string) ([]byte, error) {
 	return data, nil
 }
 
-// folders lists the names of p's folders, reading at most limit entries;
+// folders lists the names of p's folders, reading at most maxEntries entries;
 // more reports that there were more.
-func (p place) folders(limit int) (names []string, more bool, err error) {
+func (p place) folders() (names []string, more bool, err error) {
 	root, err := p.open()
 	if err != nil {
 		return nil, false, err
@@ -139,16 +139,16 @@ func (p place) folders(limit int) (names []string, more bool, err error) {
 		return nil, false, fmt.Errorf("open Grok's sessions: %w", err)
 	}
 	defer dir.Close()
-	entries, err := dir.ReadDir(limit + 1)
+	entries, err := dir.ReadDir(maxEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, false, fmt.Errorf("list Grok's sessions: %w", err)
 	}
-	for _, e := range entries[:min(len(entries), limit)] {
+	for _, e := range entries[:min(len(entries), maxEntries)] {
 		if e.IsDir() {
 			names = append(names, e.Name())
 		}
 	}
-	return names, len(entries) > limit, nil
+	return names, len(entries) > maxEntries, nil
 }
 
 // summary is what a session's summary.json says about it.

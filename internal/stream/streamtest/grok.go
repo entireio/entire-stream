@@ -40,16 +40,33 @@ func WriteGrokSession(t *testing.T, home, cwd, id, kind string) string {
 // --resume), with TURN set to a file holding GrokTurn.
 func WritingGrok(t *testing.T, dir, api, body string) FakeRun {
 	t.Helper()
+	return writingGrok(t, dir, api, "1.0.60", `SESSION="$GROK_HOME"/sessions/$(pwd -P | sed 's#/#%2F#g')/$2
+mkdir -p "$SESSION" && cd "$SESSION" || exit 1
+`+body)
+}
+
+// WritingGrok2 is WritingGrok with a fake Grok 2. body runs in the folder of
+// the session's transcript, with FILE set to its name.
+func WritingGrok2(t *testing.T, dir, api, body string) FakeRun {
+	t.Helper()
+	return writingGrok(t, dir, api, "2.0.31", `FILE=$2.jsonl
+PROJECT=$(pwd -P | sed -E 's/[^a-zA-Z0-9]+/-/g; s/^-//; s/-$//')
+SESSION="$GROK_HOME"/agent-host/projects/$PROJECT/agent-transcripts/$2
+mkdir -p "$SESSION" && cd "$SESSION" || exit 1
+`+body)
+}
+
+func writingGrok(t *testing.T, dir, api, version, body string) FakeRun {
+	t.Helper()
 	base := t.TempDir()
 	r := FakeRun{Home: filepath.Join(base, "grok-home"), ArgsFile: filepath.Join(base, "args"), Command: "grok"}
 	turn := filepath.Join(base, "turn")
 	if err := os.WriteFile(turn, []byte(GrokTurn), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fake := Script(t, r.Command, `printf '%s\n' "$@" > '`+r.ArgsFile+`'
+	fake := Script(t, r.Command, `if [ "$1" = --version ]; then echo 'grok `+version+` (test)'; exit; fi
+printf '%s\n' "$@" > '`+r.ArgsFile+`'
 TURN='`+turn+`'
-SESSION='`+r.Home+`/sessions/'$(pwd -P | sed 's#/#%2F#g')/$2
-mkdir -p "$SESSION" && cd "$SESSION" || exit 1
 `+body)
 	LiveEnv(t, dir, fake, api, filepath.Join(base, "claude-home"))
 	t.Setenv(GrokHomeEnv, r.Home)

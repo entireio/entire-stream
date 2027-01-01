@@ -147,7 +147,7 @@ N is always the same content for the same transcript.
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`), and `End(ctx, timeout,
 report, what, []Named)` (end sessions and flush them together, reporting
 what was not sent). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace}`.
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace, Unfinished}`.
 The optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
 `Describe(toolName, input)`, `OnePerChild`) is the agent-specific part of
 `subagent.spawned`. `OnePerChild`, which Codex sets, sends one
@@ -199,8 +199,8 @@ opens the stream itself, so agent layers never see the protocol.
   (`Transcript.NeverReplaced`, set by Pi): the close is in `park_windows.go`.
 - A transcript no longer at its path after the 2 s open retry is
   `ErrTranscriptGone`: its stream stops, never a new stream.
-- Rewrites, opt-in per agent (`Transcript.RewritesInPlace`, set by Droid and
-  Cursor; without it a transcript is append-only and a shrink or
+- Rewrites, opt-in per agent (`Transcript.RewritesInPlace`, set by Droid,
+  Cursor and Grok 2; without it a transcript is append-only and a shrink or
   replacement starts a new stream): a transcript rewritten so that the bytes at the last read
   position move or change (the last 1 KiB read, or the 1 KiB before the last
   line boundary), or another file at its path, is replayed from line 1 as `ResetTo` does and
@@ -816,15 +816,15 @@ after a last export.
 
 ### Agent: `grok`
 
-**Does:** finds a Grok Build session's `updates.jsonl`, watches it, and says
-when it changed or ended. Subagents are not streamed (follow-up 177).
+**Does:** finds a Grok Build session's file (Grok 1's `updates.jsonl` or Grok
+2's transcript), watches it, and says when it changed or ended. Subagents are not streamed (follow-up 177).
 
 **Interface:** the same shape as `droid`'s. `Expect(cfg, dir, id)` (the new
 session Grok is about to start in `dir` with `--session-id id`),
 `Locate(cfg, id)`, `Latest(cfg, dir)` (what `grok --continue` resumes),
 `List(cfg)` and `Follow(ctx, cfg, Session, Starter, end)`.
 
-- A session is `<home>/sessions/<group>/<id>/`, the home `$GROK_HOME`, else
+- A Grok 1 session is `<home>/sessions/<group>/<id>/`, the home `$GROK_HOME`, else
   `~/.grok`. The group is the launch folder's resolved path, percent-encoded;
   past 255 bytes Grok shortens it and records the folder in a `.cwd` file, so
   such a session can be attached to but not launched.
@@ -832,6 +832,20 @@ session Grok is about to start in `dir` with `--session-id id`),
 - Grok only appends to `updates.jsonl`, also on `/compact`. `/rewind` appends
   a marker, for which the CLI's Grok adapter drops the undone messages. A
   fork is a new session with its own file.
+- Grok 2 (`host.go`) runs on Cursor's agent host. Its transcript is in Cursor's
+  format, at `<home>/agent-host/projects/<project>/agent-transcripts/<id>/<id>.jsonl`;
+  `agent-host/sessions/<id>/meta.json` says where it ran. The project is named
+  after the folder, shortened past 255 bytes, with the same limit as above. A
+  launch reads `grok --version` to know which Grok writes the session.
+- Grok 2 writes a step's tool calls first and rewrites that line with the
+  step's text when they finish. `Transcript.Unfinished` leaves such a last line
+  unread until another follows or the session ends, so a step shows once its
+  tools are done, and its rewrite doesn't start a new stream.
+- A Grok 1 session resumed in Grok 2 keeps its ID and continues in Grok 2's
+  transcript, from a new stream (`FormatTag`). Of the two files, `Locate` and
+  `List` take the one written last.
+- A Grok 2 transcript has no tool results, tokens or model, so none are sent,
+  nor `files.edited`, as for Cursor.
 - Grok sets no session-ID variable in its shell tool, so attaching from inside
   a session needs `grok:<id>`.
 

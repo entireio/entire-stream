@@ -89,7 +89,9 @@ func (s *source) nextReplaying() (livestream.Event, bool, error) {
 				return livestream.Event{}, false, err
 			}
 		}
+		s.live = true
 		e, ok, err := s.summed()
+		s.live = false
 		if !errors.Is(err, errRewritten) {
 			return e, ok, err
 		}

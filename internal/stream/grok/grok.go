@@ -87,6 +87,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err != nil {
 		return err
 	}
+	if cfg.Grok2, err = agent.IsGrok2(ctx, bin); err != nil {
+		return err //nolint:wrapcheck // it says what is wrong
+	}
 	dir := agentrun.LaunchDir(project.Repo)
 	var env []string
 	if os.Getenv(grokHomeEnv) != "" {

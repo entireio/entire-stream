@@ -49,6 +49,12 @@ type Transcript struct {
 	// Without it the transcript is append-only, and a shrink or a
 	// replacement starts a new stream.
 	RewritesInPlace bool
+	// Unfinished reports whether the agent may still rewrite line while it is
+	// the transcript's last (Grok 2 adds to a step's line until its tools
+	// finish). Such a line is read once another follows it or the session
+	// ended; sent sooner, its rewrite would start a new stream. Nil reads
+	// every line at once. Used only with RewritesInPlace.
+	Unfinished func(line []byte) bool
 	// FormatTag sets this transcript's stream format apart: non-empty, it is
 	// appended to the format as "+<tag>". An agent with two sources of one
 	// session whose event sequences differ tags each, so neither resumes the

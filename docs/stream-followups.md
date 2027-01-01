@@ -1601,4 +1601,5 @@ Edge cases, checks and tidying.
     `subagent.spawned`. Why: a Grok session that delegates shows only the
     `spawn_subagent` call and its result. Where: `internal/grok`; the parent
     names the child in its `subagent_spawned` update (`child_session_id`), and
-    the child's folder is beside the parent's.
+    the child's folder is beside the parent's. Grok 2 keeps a child's
+    transcript in the parent's `subagents/<child>/`, which names no call.

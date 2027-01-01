@@ -120,3 +120,79 @@ func TestLocateRefusesALink(t *testing.T) {
 		t.Errorf("err = %v, want ErrNotRegular", err)
 	}
 }
+
+// putHost writes a Grok 2 session run in cwd into the project folder, age ago.
+func putHost(t *testing.T, cfg Config, project, id, cwd string, age time.Duration) string {
+	t.Helper()
+	meta, err := json.Marshal(map[string]any{"sessionId": id, "workspacePaths": []string{cwd}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := filepath.Join(cfg.Home, hostFolder, sessionsFolder, id)
+	dir := filepath.Join(cfg.Home, hostFolder, projectsFolder, project, transcriptsFolder, id)
+	for _, d := range []string{session, dir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(session, hostMetaFile), string(meta))
+	file := filepath.Join(dir, id+".jsonl")
+	write(t, file, "{}\n")
+	when := time.Now().Add(-age)
+	if err := os.Chtimes(file, when, when); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// Grok 2's sessions are found beside Grok 1's, and one both wrote is listed
+// once, as the one written last.
+func TestGrok2Sessions(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	neighbour := cfg.Repo + "-2"
+	moved := putHost(t, cfg, projectName(cfg.Repo), rootID, cfg.Repo, time.Hour)
+	put(t, cfg, groupName(cfg.Repo), rootID, cfg.Repo, "", 5*time.Hour)
+	put(t, cfg, groupName(cfg.Repo), childID, cfg.Repo, "", 3*time.Hour)
+	putHost(t, cfg, "shortened-0cb6c1f1246d9116", longID, cfg.Repo, 2*time.Hour)
+	putHost(t, cfg, projectName(neighbour), otherID, neighbour, time.Minute)
+	// A subagent: its transcript is below its parent's.
+	sub := putHost(t, cfg, projectName(cfg.Repo), subID, cfg.Repo, time.Minute)
+	subagents := filepath.Join(filepath.Dir(moved), "subagents")
+	if err := os.Mkdir(subagents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Dir(sub), filepath.Join(subagents, subID)); err != nil {
+		t.Fatal(err)
+	}
+
+	listed, err := List(cfg)
+	if err != nil || len(listed) != 3 || listed[0].ID != rootID || listed[1].ID != longID || listed[2].ID != childID {
+		t.Fatalf("List = %+v (err %v)", listed, err)
+	}
+	for id, want := range map[string]error{rootID: nil, longID: nil, childID: nil, subID: ErrUnknownSession, otherID: ErrUnknownSession} {
+		if s, err := Locate(cfg, id); !errors.Is(err, want) || (want == nil && s.ID != id) {
+			t.Errorf("Locate(%s) = %q, %v; want %v", id, s.ID, err, want)
+		}
+	}
+	if s, err := Locate(cfg, rootID); err != nil || s.File != moved {
+		t.Errorf("Locate = %q (err %v), want the newer file %q", s.File, err, moved)
+	}
+	if s, err := Latest(cfg, cfg.Repo); err != nil || s.ID != childID {
+		t.Errorf("Grok 1's Latest = %q (err %v), want its own newest", s.ID, err)
+	}
+
+	cfg.Grok2 = true
+	if s, err := Latest(cfg, cfg.Repo); err != nil || s.ID != rootID {
+		t.Errorf("Grok 2's Latest = %q (err %v), want the newest of both", s.ID, err)
+	}
+	inProject := func(id string) string {
+		return filepath.Join(cfg.Home, hostFolder, projectsFolder, projectName(cfg.Repo), transcriptsFolder, id, id+".jsonl")
+	}
+	if s, err := Locate(cfg, childID); err != nil || s.File != inProject(childID) {
+		t.Errorf("a Grok 1 session resumed in Grok 2 is followed at %q (err %v)", s.File, err)
+	}
+	if s, err := Expect(cfg, cfg.Repo, freshID); err != nil || s.File != inProject(freshID) {
+		t.Errorf("Expect = %q (err %v)", s.File, err)
+	}
+}

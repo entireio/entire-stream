@@ -1,6 +1,7 @@
-// Package grok finds a Grok Build session's updates.jsonl, watches it through
-// native file notifications, and says when it changed or ended. It hands the
-// file, with the Grok adapter, to sessionsource. It owns only where Grok's
+// Package grok finds a Grok Build session's file (Grok 1's updates.jsonl or
+// Grok 2's transcript, see host.go), watches it through native file
+// notifications, and says when it changed or ended. It hands the file, with
+// the adapter for its format, to sessionsource. It owns only where Grok's
 // sessions are and when they change: it knows nothing about the stream
 // protocol, event shapes or HTTP, and it never writes to Grok's files or
 // settings.
@@ -20,6 +21,9 @@ const AgentName = "Grok Build"
 type Config struct {
 	Repo string // the checkout root, absolute
 	Home string // $GROK_HOME, else ~/.grok; absolute
+	// Grok2 is set when the grok about to be launched is Grok 2: it writes
+	// every session, also one it takes over from Grok 1, as Grok 2's.
+	Grok2 bool
 	// Report receives user-visible status lines (never transcript content).
 	// Nil discards them.
 	Report func(string)
@@ -33,9 +37,11 @@ type Config struct {
 type Session struct {
 	ID   string
 	CWD  string // the folder it ran in, or runs in
-	File string // its updates.jsonl, which a new session doesn't have yet
+	File string // what Follow reads, which a new session doesn't have yet
 
-	place place
+	place place  // File's folder
+	name  string // File's name in it
+	grok2 bool   // File is a Grok 2 transcript
 }
 
 // Listed is one of the checkout's sessions, as List found it.

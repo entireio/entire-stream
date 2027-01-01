@@ -48,7 +48,7 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	}
 	defer func() { _ = watch.Close() }()
 	folder := &trigger.Folder{Home: s.place.home, Path: s.place.parts}
-	if err := watch.Watch(folder, func(n string) bool { return n == updatesFile }); err != nil {
+	if err := watch.Watch(folder, func(n string) bool { return n == s.name }); err != nil {
 		return fmt.Errorf("grok: watch the session's folder: %w", err)
 	}
 	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s}
@@ -104,28 +104,41 @@ func (f *follower) wake() {
 
 // start starts the stream once the file exists.
 func (f *follower) start() error {
-	if _, ok, err := f.s.place.stat(updatesFile); err != nil || !ok {
+	if _, ok, err := f.s.place.stat(f.s.name); err != nil || !ok {
 		return err
 	}
-	started, err := f.starter.Start(f.ctx, sessionsource.Transcript{
-		SessionID:  f.s.ID,
-		Agent:      AgentName,
-		CWD:        f.cfg.Repo,
-		NewAdapter: func() sessionsource.Adapter { return transcript.NewGrokAdapter() },
-		Open:       func() (*os.File, error) { return f.s.place.openRead(updatesFile) },
-		Edits: &sessionsource.EditNaming{
-			Tools:        map[string][]string{"search_replace": {"file_path"}, "write": {"file_path"}},
-			Root:         f.cfg.Repo,
-			RootResolved: resolved(f.cfg.Repo),
-			WorkDir:      resolved(f.s.CWD),
-		},
-	})
+	started, err := f.starter.Start(f.ctx, f.transcript())
 	if err != nil {
 		return fmt.Errorf("cannot start its stream: %w", err)
 	}
 	f.sess = started
 	f.cfg.Report("Streaming Grok session " + f.s.ID)
 	return nil
+}
+
+// transcript is how the session's file is read.
+func (f *follower) transcript() sessionsource.Transcript {
+	t := sessionsource.Transcript{
+		SessionID: f.s.ID,
+		Agent:     AgentName,
+		CWD:       f.cfg.Repo,
+		Open:      func() (*os.File, error) { return f.s.place.openRead(f.s.name) },
+	}
+	if f.s.grok2 {
+		t.NewAdapter = func() sessionsource.Adapter { return transcript.NewCursorAdapter() }
+		// A session taken over from Grok 1 may have a stream of its old file.
+		t.FormatTag = "grok2"
+		t.RewritesInPlace, t.Unfinished = true, unfinished
+		return t // no Edits: a Grok 2 transcript has no tool results
+	}
+	t.NewAdapter = func() sessionsource.Adapter { return transcript.NewGrokAdapter() }
+	t.Edits = &sessionsource.EditNaming{
+		Tools:        map[string][]string{"search_replace": {"file_path"}, "write": {"file_path"}},
+		Root:         f.cfg.Repo,
+		RootResolved: resolved(f.cfg.Repo),
+		WorkDir:      resolved(f.s.CWD),
+	}
+	return t
 }
 
 // finish ends and flushes the session, or says why there is none.

@@ -35,7 +35,7 @@ live streams.
   sessions, through the CLI's response_item adapter), `internal/opencode` (agent: finds an
   OpenCode session and follows it through `opencode`'s exports into a
   redacted session log), `internal/grok` (agent: finds and follows a Grok
-  Build session's `updates.jsonl`), `internal/sessionsource`
+  Build session's `updates.jsonl`, or Grok 2's transcript), `internal/sessionsource`
   (transcript), `internal/trigger` (when to look again: debounced file
   notifications and the end settle, for every agent package),
   `internal/livestream` (protocol), `internal/entireapi` (credentials),
