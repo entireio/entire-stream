@@ -45,7 +45,7 @@ func TestParseRef(t *testing.T) {
 		{ref: "codex:" + uuidRoot + ":agent:" + uuidChild, err: `"codex:` + uuidRoot + ":agent:" + uuidChild + `" is a subagent, which streams with its root session: entire stream codex:` + uuidRoot},
 		{ref: uuidRoot + ":agent:" + uuidChild, err: "streams with its root session: entire stream claude:" + uuidRoot + " or entire stream codex:" + uuidRoot},
 		{ref: uuidRoot + ":agent:a1", err: "entire stream claude:" + uuidRoot + " or entire stream codex:" + uuidRoot},
-		{ref: "devin:snapdragon-layer", agent: devin.Name, id: "snapdragon-layer"},
+		{ref: "devin:quiet-otter", agent: devin.Name, id: "quiet-otter"},
 		{ref: "opencode:ses_a", agent: opencode.Name, id: "ses_a"},
 		{ref: "gemini:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id>, opencode:<session-id> or devin:<session-id>"},
 		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x, codex:x, opencode:x or devin:x"},

@@ -3,25 +3,16 @@ package streamtest
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
-	"runtime"
 	"testing"
 	"time"
 
 	_ "modernc.org/sqlite" // the "sqlite" driver
 )
 
-// DevinID is the session of the recorded fixtures (FakeDevin.Store).
-const DevinID = "snapdragon-layer"
-
-// recordedTime is a time in the fixtures, whose second turn starts at
-// secondTurn.
-var recordedTime = regexp.MustCompile(`2026-12-27T01:1\d:[\d.]+Z`)
-
-const secondTurn = "2026-12-27T01:12:0"
+// DevinID is a session ID of the form Devin gives.
+const DevinID = "quiet-otter"
 
 // devinSessionsDirEnv moves the folder of Devin's databases.
 const devinSessionsDirEnv = "DEVIN_SESSIONS_DIR"
@@ -104,44 +95,16 @@ func (d *FakeDevin) Quit(t *testing.T, code string) {
 	}
 }
 
-// Store writes session id, run in dir and last active at active, as recorded
-// in fixture of the internal/devin package's testdata ("first-turn.json",
-// "resumed.json"), but with its first turn sent at first and its second at
-// second. Rows stored before stay.
-func (d *FakeDevin) Store(t *testing.T, id, dir string, active int64, fixture string, first, second time.Time) {
+// Store writes session id, run in dir and last active at active, as
+// DevinSession makes it. Rows stored before stay.
+func (d *FakeDevin) Store(t *testing.T, id, dir string, active int64, resumed bool, first, second time.Time) {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot find the Devin fixtures")
-	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "devin", "testdata", fixture))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recorded struct {
-		Head  int64 `json:"main_chain_id"`
-		Nodes []struct {
-			ID      int64           `json:"node_id"`
-			Parent  *int64          `json:"parent_node_id"`
-			Created int64           `json:"created_at"`
-			Message json.RawMessage `json:"chat_message"`
-		} `json:"nodes"`
-	}
-	if err := json.Unmarshal(data, &recorded); err != nil {
-		t.Fatal(err)
-	}
 	d.exec(t, `INSERT INTO sessions (id, working_directory, created_at, last_activity_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT DO UPDATE SET last_activity_at = excluded.last_activity_at`, id, dir, active, active)
-	for _, n := range recorded.Nodes {
-		message := recordedTime.ReplaceAllStringFunc(string(n.Message), func(at string) string {
-			sent := first
-			if at >= secondTurn {
-				sent = second
-			}
-			return sent.UTC().Format(time.RFC3339Nano)
-		})
+	nodes, head := DevinSession(resumed, first, second)
+	for _, n := range nodes {
 		d.exec(t, `INSERT INTO message_nodes (session_id, node_id, parent_node_id, chat_message, created_at) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT DO NOTHING`, id, n.ID, n.Parent, message, n.Created)
+			ON CONFLICT DO NOTHING`, id, n.ID, n.Parent, n.Message, active)
 	}
-	d.exec(t, `UPDATE sessions SET main_chain_id = ? WHERE id = ?`, recorded.Head, id)
+	d.exec(t, `UPDATE sessions SET main_chain_id = ? WHERE id = ?`, head, id)
 }

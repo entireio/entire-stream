@@ -13,11 +13,9 @@
 // message's own ID is stable. Each message is written, redacted, as a
 // snapshot line (snapshot.go), which the adapter turns into a record.
 //
-// What it reads was recorded from Devin CLI 3000.18.13
-// (testdata/*.json, cut down to the rows and fields that
-// matter, with Devin's own prompts replaced). A compacted session
-// was not: how one is followed comes from the CLI's own query for copying a
-// session.
+// What it reads is what Devin CLI 3000.18.13 was seen to store. A compacted
+// session was not seen: how one is followed comes from the CLI's own query for
+// copying a session.
 package devin
 
 import (
@@ -61,7 +59,7 @@ type Session struct {
 }
 
 // sessionIDPattern is what this package takes as a Devin session ID: Devin
-// makes them of words ("snapdragon-layer"). It never is a path, an option or
+// makes them of words ("quiet-otter"). It never is a path, an option or
 // a terminal escape, and entire-api takes it as a session ID.
 var sessionIDPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_-]{0,127}$`)
 

@@ -17,7 +17,7 @@ import (
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
-const testID = "snapdragon-layer"
+const testID = "quiet-otter"
 
 // Streams of the prompt "one", and of it and "two".
 const (
@@ -178,19 +178,20 @@ func (d *fakeDevin) follow(s Session) (st *fakeStarter, end func()) {
 func TestFollowStreamsASessionAsItGrows(t *testing.T) {
 	t.Parallel()
 	d := newFakeDevin(t)
-	first, resumed := fixture(t, "first-turn.json"), fixture(t, "resumed.json")
-	d.store(testID, first.rows(), first.Head)
+	rows, head := session(false)
+	d.store(testID, rows, head)
 	st, end := d.follow(Session{ID: testID, Dir: d.cfg.Repo})
 	defer end()
 	waitFor(t, "the first turn", func() bool { return st.says(t) == firstTurn })
-	d.store(testID, resumed.rows(), resumed.Head)
+	rows, head = session(true)
+	d.store(testID, rows, head)
 	waitFor(t, "the second turn", func() bool { return st.says(t) == firstTurn+secondTurn })
 	end()
 	if got := st.session.calls.String(); got != "ended\nflush\nstop" {
 		t.Errorf("the stream was %q", got)
 	}
-	if n := bytes.Count(st.log(t), []byte("\n")); n != 9 {
-		t.Errorf("%d lines logged, want one a message: 9", n)
+	if n := bytes.Count(st.log(t), []byte("\n")); n != 7 {
+		t.Errorf("%d lines logged, want one a message: 7", n)
 	}
 	if tr := st.starts[0]; tr.SessionID != testID || tr.Agent != "Devin" || tr.CWD != d.cfg.Repo {
 		t.Errorf("started %+v", tr)

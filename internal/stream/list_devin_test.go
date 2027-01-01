@@ -19,7 +19,7 @@ func TestListAndResumeDevin(t *testing.T) {
 	d := streamtest.NewFakeDevin(t)
 	t.Setenv("PATH", filepath.Dir(d.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	long := time.Unix(1767225600, 0)
-	d.Store(t, streamtest.DevinID, e.repo, long.Unix(), "first-turn.json", long, long)
+	d.Store(t, streamtest.DevinID, e.repo, long.Unix(), false, long, long)
 	run := func(args ...string) (string, error) {
 		var out, errout bytes.Buffer
 		err := Run(t.Context(), args, strings.NewReader(""), &out, &errout)
@@ -43,7 +43,7 @@ func TestListAndResumeDevin(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := run(ref); done <- err }()
 	streamtest.WaitFor(t, "devin to run", d.Ran)
-	d.Store(t, streamtest.DevinID, e.repo, long.Unix()+1, "resumed.json", long, time.Now())
+	d.Store(t, streamtest.DevinID, e.repo, long.Unix()+1, true, long, time.Now())
 	d.Quit(t, "0")
 	if err := <-done; err != nil {
 		t.Fatal(err)

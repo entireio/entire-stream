@@ -3,47 +3,26 @@ package devin
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
-// recorded is a session recorded from Devin CLI 3000.18.13.
-type recorded struct {
-	ID    string `json:"id"`
-	Head  *int64 `json:"main_chain_id"`
-	Nodes []struct {
-		ID      int64           `json:"node_id"`
-		Parent  *int64          `json:"parent_node_id"`
-		Created int64           `json:"created_at"`
-		Message json.RawMessage `json:"chat_message"`
-	} `json:"nodes"`
-}
-
-func fixture(t *testing.T, name string) recorded {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
+// session is streamtest's session, and its newest message.
+func session(resumed bool) ([]row, *int64) {
+	at := time.Date(2026, 12, 27, 1, 11, 56, 0, time.UTC)
+	nodes, head := streamtest.DevinSession(resumed, at, at.Add(time.Minute))
+	rows := make([]row, 0, len(nodes))
+	for _, n := range nodes {
+		rows = append(rows, row{node{id: n.ID, message: []byte(n.Message)}, n.Parent})
 	}
-	var r recorded
-	if err := json.Unmarshal(data, &r); err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-func (r recorded) rows() []row {
-	out := make([]row, 0, len(r.Nodes))
-	for _, n := range r.Nodes {
-		out = append(out, row{node{id: n.ID, message: n.Message}, n.Parent})
-	}
-	return out
+	return rows, &head
 }
 
 // row is a node and its parent.
@@ -150,23 +129,21 @@ func say(lines []foldedLine) string {
 }
 
 const (
-	firstTurn = `user: Create hello.txt containing PROBE-ONE, then run 'cat hello.txt' in the shell. Reply PROBE-DONE-ONE.
+	firstTurn = `user: FIRST-PROMPT
 write success
 exec success 0
-assistant: PROBE-DONE-ONE`
+assistant: FIRST-REPLY`
 	secondTurn = `
-user: Edit a.txt so it says PROBE-TWO. Reply PROBE-DONE-TWO.
-exec success 0
-read success
+user: SECOND-PROMPT
 edit success
-assistant: PROBE-DONE-TWO`
+assistant: SECOND-REPLY`
 )
 
-func TestRecordedSession(t *testing.T) {
+func TestSession(t *testing.T) {
 	t.Parallel()
-	r := fixture(t, "first-turn.json")
-	log := logOf(t, shown(t, r.rows(), r.Head))
-	if bytes.Contains(log, []byte("SYSTEM-PROMPT")) || bytes.Contains(log, []byte("Simple task.")) {
+	rows, head := session(false)
+	log := logOf(t, shown(t, rows, head))
+	if bytes.Contains(log, []byte("SYSTEM-PROMPT")) || bytes.Contains(log, []byte("THINKING")) {
 		t.Errorf("the log holds Devin's prompt or its thinking:\n%s", log)
 	}
 	got := fold(t, newAdapter().Feed(log))
@@ -174,7 +151,7 @@ func TestRecordedSession(t *testing.T) {
 		t.Errorf("first turn:\n%s\nwant\n%s", s, firstTurn)
 	}
 	call := got[1]
-	if call.Model != "swe-2-flash-medium" || call.Input != 2853 || call.Output != 62 || call.Cached != 13440 {
+	if call.Model != "test-model" || call.Input != 10 || call.Output != 2 || call.Cached != 30 {
 		t.Errorf("usage of the first call: %+v", call)
 	}
 }
@@ -183,12 +160,13 @@ func TestRecordedSession(t *testing.T) {
 // is sent.
 func TestResumedSessionSendsOnlyNewMessages(t *testing.T) {
 	t.Parallel()
-	first, resumed := fixture(t, "first-turn.json"), fixture(t, "resumed.json")
 	a := newAdapter()
-	records := a.Feed(logOf(t, shown(t, first.rows(), first.Head)))
-	more := a.Feed(logOf(t, shown(t, resumed.rows(), resumed.Head)))
-	if len(more) != 5 {
-		t.Errorf("the resume sent %d records, want the second turn's 5", len(more))
+	rows, head := session(false)
+	records := a.Feed(logOf(t, shown(t, rows, head)))
+	rows, head = session(true)
+	more := a.Feed(logOf(t, shown(t, rows, head)))
+	if len(more) != 3 {
+		t.Errorf("the resume sent %d records, want the second turn's 3", len(more))
 	}
 	if s := say(fold(t, append(records, more...))); s != firstTurn+secondTurn {
 		t.Errorf("both turns:\n%s", s)

@@ -83,14 +83,14 @@ func TestLogRecoversFromAWriteCutShort(t *testing.T) {
 	}
 }
 
-// The log is redacted, and redaction leaves the recorded IDs, which tell
-// messages and calls apart, alone.
+// The log is redacted, and redaction leaves IDs of Devin's form, which
+// tell messages and calls apart, alone.
 func TestLogIsRedacted(t *testing.T) {
 	t.Parallel()
 	const secret = "AKIAYRWQG5EJLPZLBYNP"
 	repo := t.TempDir()
-	r := fixture(t, "resumed.json")
-	all := shown(t, r.rows(), r.Head)
+	rows, head := session(true)
+	all := shown(t, rows, head)
 	all[0].Text = "key=" + secret
 	all[1].Tools[0].Input = []byte(`{"file_path":"/repo/x","content":"` + secret + `"}`)
 	all[1].Tools[0].Result.Output = "wrote " + secret

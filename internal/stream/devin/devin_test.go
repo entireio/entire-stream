@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	firstTurn = "first-turn.json"
-	resumed   = "resumed.json"
+	firstTurn = false // what Store writes: see DevinSession
+	resumed   = true
 	exitZero  = "0"
 )
 
@@ -117,7 +117,7 @@ func TestNewSessionStreams(t *testing.T) {
 	e := newEnv(t)
 	quit := e.start("--", "--model", "m", "--", "go")
 	e.Store(t, streamtest.DevinID, e.repo, 5, firstTurn, time.Now(), time.Now())
-	e.waitSent(streamtest.DevinID, "PROBE-DONE-ONE")
+	e.waitSent(streamtest.DevinID, "FIRST-REPLY")
 	e.Store(t, streamtest.DevinID, e.repo, 6, resumed, time.Now(), time.Now())
 	if err := quit(exitZero); err != nil {
 		t.Fatalf("%v\n%s", err, e.term.String())
@@ -130,7 +130,7 @@ func TestNewSessionStreams(t *testing.T) {
 		t.Errorf("stored %v, want one stream, opened and closed\n%s", kinds, streamtest.StatusLogs(t, e.repo))
 	}
 	sent := e.sent(streamtest.DevinID)
-	if !strings.Contains(sent, "PROBE-DONE-TWO") || strings.Contains(sent, "SYSTEM-PROMPT") {
+	if !strings.Contains(sent, "SECOND-REPLY") || strings.Contains(sent, "SYSTEM-PROMPT") {
 		t.Errorf("the last turn is missing, or Devin's own prompts were sent:\n%s", sent)
 	}
 	if out := e.term.String(); !strings.Contains(out, "streamed devin:"+streamtest.DevinID) {
@@ -155,7 +155,7 @@ func TestResumedSessionStreamsOn(t *testing.T) {
 	e.Store(t, streamtest.DevinID, sub, 5, firstTurn, long, long)
 	quit := e.start("--", resumeOption, streamtest.DevinID)
 	e.Store(t, streamtest.DevinID, sub, 6, resumed, long, time.Now())
-	e.waitSent(streamtest.DevinID, "PROBE-DONE-TWO")
+	e.waitSent(streamtest.DevinID, "SECOND-REPLY")
 	if err := quit("7"); !isExit(err, 7) {
 		t.Fatalf("err = %v, want devin's exit code 7\n%s", err, e.term.String())
 	}
@@ -176,7 +176,7 @@ func TestResumedSessionStreamsOn(t *testing.T) {
 		t.Errorf("devin ran with %q", got)
 	}
 	sent := e.sent(streamtest.DevinID)
-	if n := strings.Count(sent, "Edit a.txt so it says PROBE-TWO"); n != 1 || strings.Contains(sent, "PROBE-ONE") {
+	if n := strings.Count(sent, "SECOND-PROMPT"); n != 1 || strings.Contains(sent, "FIRST-PROMPT") {
 		t.Errorf("the second prompt was sent %d times, or the first turn was sent:\n%s", n, sent)
 	}
 	if got := e.in.IDs(); !slices.Equal(got, []string{streamtest.DevinID}) {
