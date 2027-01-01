@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a.0.20261231225947-46863be9bcd1",
+  "checkpoint_id": "5bf1861ab3e9",
+  "session_id": "e6ec6128-93d0-4777-83f7-c677dc7fc8fd",
+  "strategy": "manual-commit",
+  "created_at": "2027-01-01T01:24:38.874983Z",
+  "branch": "peyton/grok-adapter",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/grok/contract_test.go",
+    "internal/grok/follow.go",
+    "internal/grok/follow_test.go",
+    "internal/grok/grok.go",
+    "internal/grok/host.go",
+    "internal/grok/locate.go",
+    "internal/grok/locate_test.go",
+    "internal/grok/store.go",
+    "internal/sessionsource/rewrite.go",
+    "internal/sessionsource/rewrite_test.go",
+    "internal/sessionsource/sessionsource.go",
+    "internal/sessionsource/source.go",
+    "internal/stream/grok/grok.go",
+    "internal/stream/grok/grok_test.go",
+    "internal/stream/streamtest/grok.go"
+  ],
+  "agent": "Claude Code",
+  "model": "",
+  "cross_repo": {
+    "commit_sha": "4ba915646b2f13f0c3fdf3716f4dbbc00cfe37f5",
+    "repo": "gh/entireio/entire-stream",
+    "home_repo_id": "e4596af395e66b2051b8982d6b77f828",
+    "session_id": "e6ec6128-93d0-4777-83f7-c677dc7fc8fd",
+    "agent": "Claude Code"
+  }
+}
