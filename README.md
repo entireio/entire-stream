@@ -337,4 +337,4 @@ Please report problems in [GitHub Issues](https://github.com/entireio/entire-str
 ## License
 
 Entire Stream is distributed under the [MIT License](LICENSE). The licenses
-of the code it is built with are in [NOTICES](NOTICES).
+of the code it is built with are in the NOTICES file of each release.

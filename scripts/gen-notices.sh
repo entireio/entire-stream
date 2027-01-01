@@ -1,19 +1,12 @@
 #!/bin/sh
-# Regenerate NOTICES, the license texts of Go and the modules in the binary.
+# Write NOTICES, the license texts of Go and the modules in the binary. A release
+# runs this (.goreleaser.yaml) and packs the file, which isn't committed.
 #
-#   scripts/gen-notices.sh            rewrite NOTICES in place
-#   scripts/gen-notices.sh --check    fail if NOTICES is out of date
+#   scripts/gen-notices.sh [FILE]    FILE: default NOTICES
 set -eu
 
 cd "$(dirname -- "$0")/.."
-case "${1:-}" in
-  --check | "") ;;
-  *)
-    printf 'usage: %s [--check]\n' "$0" >&2
-    exit 2
-    ;;
-esac
-
+dest=${1:-NOTICES}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 out="$work/NOTICES"
@@ -83,11 +76,4 @@ while IFS=$tab read -r name label file; do
   tr -d '\r' <"$file"
 done <"$work/parts" >>"$out"
 
-if [ "${1:-}" = --check ]; then
-  diff -u NOTICES "$out" >&2 || {
-    printf 'NOTICES is out of date: run scripts/gen-notices.sh\n' >&2
-    exit 1
-  }
-else
-  cp "$out" NOTICES
-fi
+cp "$out" "$dest"

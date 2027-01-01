@@ -5,3 +5,4 @@ mise.local.toml
 
 # goreleaser output (mise run release:check)
 /dist/
+/NOTICES

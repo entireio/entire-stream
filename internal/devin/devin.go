@@ -14,7 +14,8 @@
 // snapshot line (snapshot.go), which the adapter turns into a record.
 //
 // What it reads was recorded from Devin CLI 3000.18.13
-// (testdata/*.json, with Devin's own prompts replaced). A compacted session
+// (testdata/*.json, cut down to the rows and fields that
+// matter, with Devin's own prompts replaced). A compacted session
 // was not: how one is followed comes from the CLI's own query for copying a
 // session.
 package devin
