@@ -1,0 +1,28 @@
+{
+  "cli_version": "0.14.2-nightly.202612300615.dfdbf256a.0.20261231225947-46863be9bcd1",
+  "checkpoint_id": "d9f8c09b9995",
+  "strategy": "manual-commit",
+  "branch": "peyton/grok-adapter",
+  "checkpoints_count": 0,
+  "files_touched": [
+    "docs/stream-architecture.md",
+    "internal/grok/contract_test.go",
+    "internal/grok/follow_test.go",
+    "internal/grok/grok.go",
+    "internal/grok/host.go",
+    "internal/grok/locate.go",
+    "internal/grok/locate_test.go",
+    "internal/sessionsource/rewrite_test.go",
+    "internal/sessionsource/source.go",
+    "internal/stream/grok/grok.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "prompt": ""
+    }
+  ],
+  "written_by_commits": [
+    "5f1f7e4599a842fae8b306141eda19f0a8f725f1"
+  ]
+}
