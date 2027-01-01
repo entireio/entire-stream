@@ -285,8 +285,8 @@ func unstreamedRefs(t *testing.T, out string) (refs []string) {
 	}
 	for _, r := range lines[1:] {
 		c := listCells(r)
-		if len(c) != 3 || !strings.HasSuffix(c[2], " B") {
-			t.Errorf("list --unstreamed row %q, want a session, its last write and its size", r)
+		if len(c) != 3 || !strings.HasSuffix(c[2], " B") && c[2] != "-" {
+			t.Errorf("list --unstreamed row %q, want a session, its last write and its size (or -, unknown)", r)
 		}
 		refs = append(refs, c[0])
 	}

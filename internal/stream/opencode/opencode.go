@@ -104,17 +104,9 @@ func findOpenCode() (string, error) {
 // isn't there, it warns on errout: either OpenCode never ran, or it keeps
 // its sessions elsewhere and nothing streams until it exits.
 func openCodeConfig(ctx context.Context, repo, bin string, report func(string), errout io.Writer) (agent.Config, error) {
-	data := os.Getenv(xdgDataHomeEnv)
-	if strings.TrimSpace(data) == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return agent.Config{}, fmt.Errorf("resolve user home: %w", err)
-		}
-		data = filepath.Join(home, ".local", "share")
-	}
-	data, err := filepath.Abs(filepath.Join(data, "opencode"))
+	data, err := openCodeDataDir()
 	if err != nil {
-		return agent.Config{}, fmt.Errorf("resolve OpenCode's data folder: %w", err)
+		return agent.Config{}, err
 	}
 	cfg := agent.Config{Repo: repo, Bin: bin, Version: agent.DetectVersion(ctx, bin), DataDir: data, Report: report}
 	if cfg.Database, err = agent.FindDatabase(ctx, cfg); err != nil {
@@ -264,6 +256,58 @@ func List(ctx context.Context, repo string) ([]agentrun.Listed, error) {
 			row.Lacks = ExportFailed
 		}
 		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// openCodeDataDir is OpenCode's data folder, as OpenCode finds it
+// ($XDG_DATA_HOME, else ~/.local/share, then opencode), absolute.
+func openCodeDataDir() (string, error) {
+	data := os.Getenv(xdgDataHomeEnv)
+	if strings.TrimSpace(data) == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve user home: %w", err)
+		}
+		data = filepath.Join(home, ".local", "share")
+	}
+	data, err := filepath.Abs(filepath.Join(data, "opencode"))
+	if err != nil {
+		return "", fmt.Errorf("resolve OpenCode's data folder: %w", err)
+	}
+	return data, nil
+}
+
+// ListUnstreamed is List with, for `list --unstreamed`, the checkout's
+// sessions OpenCode itself lists (agent.Sessions: opencode runs), so a
+// session started in OpenCode alone, which has no log here, is offered to
+// attach. Without opencode on PATH there are none of those.
+func ListUnstreamed(ctx context.Context, repo string) ([]agentrun.Listed, error) {
+	rows, err := List(ctx, repo)
+	if err != nil {
+		return rows, err
+	}
+	bin, err := findOpenCode()
+	if err != nil {
+		return rows, nil //nolint:nilerr // no opencode here: no OpenCode sessions to list
+	}
+	data, err := openCodeDataDir()
+	if err != nil {
+		return rows, err
+	}
+	cfg := agent.Config{Repo: repo, Bin: bin, Version: agent.DetectVersion(ctx, bin), DataDir: data, OutputDir: os.TempDir()}
+	sessions, err := agent.Sessions(ctx, cfg)
+	if err != nil {
+		return rows, err //nolint:wrapcheck // its errors name OpenCode
+	}
+	logged := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		logged[r.ID] = true
+	}
+	for _, s := range sessions {
+		if !logged[s.ID] {
+			rows = append(rows, agentrun.Listed{Ref: Name + ":" + s.ID, ID: s.ID, Modified: s.Modified, Size: s.Size})
+		}
 	}
 	return rows, nil
 }

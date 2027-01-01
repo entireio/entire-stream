@@ -45,7 +45,11 @@ func run(ctx context.Context, cfg Config, dir string, limit int64, args []string
 	if name == sessionCmd && len(args) > 1 {
 		name += " " + args[1]
 	}
-	stdout, remove, err := outputFile(cfg.Repo)
+	open := func() (*os.File, func(), error) { return outputFile(cfg.Repo) }
+	if cfg.OutputDir != "" {
+		open = func() (*os.File, func(), error) { return tempOutput(cfg.OutputDir) }
+	}
+	stdout, remove, err := open()
 	if err != nil {
 		return nil, fmt.Errorf("opencode %s: %w", name, err)
 	}
@@ -112,6 +116,20 @@ func outputFile(repo string) (*os.File, func(), error) {
 		_ = f.Close()
 		_ = dir.Remove(name) //nolint:errcheck // gone already, but on Windows
 		_ = dir.Close()
+	}, nil
+}
+
+// tempOutput is outputFile's file in dir (Config.OutputDir) instead of
+// the checkout, removed from it at once where an open file can be.
+func tempOutput(dir string) (*os.File, func(), error) {
+	f, err := os.CreateTemp(dir, outputPrefix+"*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("create a file for its output: %w", err)
+	}
+	_ = os.Remove(f.Name()) // may fail on Windows: then removed once closed
+	return f, func() {
+		_ = f.Close()
+		_ = os.Remove(f.Name()) // gone already, but on Windows
 	}, nil
 }
 

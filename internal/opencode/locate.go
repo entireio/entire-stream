@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Why Expect, Locate or Latest refused a session. Each error wraps one of
@@ -98,6 +99,33 @@ func Latest(ctx context.Context, cfg Config, dir string) (Session, error) {
 		return Session{}, fmt.Errorf("opencode: %w launched in %s", ErrUnknownSession, dir)
 	}
 	return Session{ID: best.ID, Dir: best.Directory, found: true}, nil
+}
+
+// Sessions is the checkout's top-level sessions as OpenCode lists them
+// (`opencode session list`, run in the checkout, as Locate reads it):
+// those whose directory is the checkout root or inside it, newest first by
+// OpenCode's last update, at most maxListed. Unlike List, it runs opencode,
+// and it finds the sessions never streamed, which have no log; their size
+// is unknown (-1).
+func Sessions(ctx context.Context, cfg Config) ([]Listed, error) {
+	if err := checkConfig(cfg); err != nil {
+		return nil, err
+	}
+	all, err := sessions(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("opencode: %w", err)
+	}
+	in := newCheckout(cfg.Repo)
+	var listed []Listed
+	for _, s := range all {
+		if in.contains(s.Directory) {
+			listed = append(listed, Listed{ID: s.ID, Modified: time.UnixMilli(s.Updated), Size: -1})
+		}
+	}
+	slices.SortFunc(listed, func(a, b Listed) int {
+		return cmp.Or(b.Modified.Compare(a.Modified), strings.Compare(a.ID, b.ID))
+	})
+	return listed[:min(len(listed), maxListed)], nil
 }
 
 // List returns the checkout's sessions that have a session log here

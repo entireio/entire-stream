@@ -59,6 +59,10 @@ type Config struct {
 	// FinalFlush bounds, once Follow's end is closed, sending what the ended
 	// session still has, session.close included. Zero means 5 s.
 	FinalFlush time.Duration
+	// OutputDir, when set, is the folder of opencode's output files instead
+	// of the checkout's session-log folder (outputFile): `list
+	// --unstreamed` writes nothing in the checkout.
+	OutputDir string
 }
 
 // Session is an OpenCode session found by Locate or Latest, or expected by
@@ -81,8 +85,8 @@ type Session struct {
 // log here.
 type Listed struct {
 	ID       string
-	Modified time.Time // the log's last write
-	Size     int64     // the log's size
+	Modified time.Time // the log's last write (Sessions: OpenCode's last update)
+	Size     int64     // the log's size; -1 when unknown (Sessions)
 	// ExportFailed: the session's last export failed, so its log lacks the
 	// session's last changes (while a run streams it, or when one stopped).
 	ExportFailed bool
