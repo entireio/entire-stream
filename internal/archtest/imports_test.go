@@ -96,6 +96,10 @@ var layers = []layer{
 		"github.com/entireio/cli/redact",
 		cobra,
 	}},
+	{pkg: module + "/internal/stream/console", allowed: []string{
+		module + "/internal/livestream",
+		"github.com/entireio/cli/redact",
+	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.
 	{pkg: module + "/internal/stream/claude", allowed: []string{
@@ -160,6 +164,7 @@ var final = []string{
 	module + "/internal/stream",
 	module + "/internal/agentguide",
 	module + "/internal/stream/agentrun",
+	module + "/internal/stream/console",
 	module + "/internal/stream/claude",
 	module + "/internal/stream/pi",
 	module + "/internal/stream/droid",
