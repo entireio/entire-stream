@@ -8,13 +8,14 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
+	"github.com/entireio/entire-stream/internal/stream/devin"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
 )
 
 // parseRef reads an <agent>:<id> session reference: claude:<id>, pi:<id>,
-// droid:<id>, cursor:<id>, codex:<id> or opencode:<id>.
+// droid:<id>, cursor:<id>, codex:<id>, opencode:<id> or devin:<id>.
 func parseRef(ref string) (agent, id string, err error) {
 	return parseRefFor(ref, "entire stream")
 }
@@ -53,12 +54,12 @@ func parseRefFor(ref, cmdPrefix string) (agent, id string, err error) {
 	}
 	switch {
 	case !ok:
-		return "", "", fmt.Errorf("%q names no agent: use claude:%s, pi:%s, droid:%s, cursor:%s, codex:%s or opencode:%s", ref, ref, ref, ref, ref, ref, ref)
+		return "", "", fmt.Errorf("%q names no agent: use claude:%s, pi:%s, droid:%s, cursor:%s, codex:%s, opencode:%s or devin:%s", ref, ref, ref, ref, ref, ref, ref, ref)
 	case id == "":
 		return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", agent)
 	}
 	if !known {
-		return "", "", fmt.Errorf("unknown agent %q in %q: use claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>", agent, ref)
+		return "", "", fmt.Errorf("unknown agent %q in %q: use claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id>, opencode:<session-id> or devin:<session-id>", agent, ref)
 	}
 	return agent, id, nil
 }
@@ -72,6 +73,7 @@ var resumeArgs = map[string]func(id string) []string{
 	cursor.Name:   cursor.ResumeArgs,
 	codex.Name:    codex.ResumeArgs,
 	opencode.Name: opencode.ResumeArgs,
+	devin.Name:    devin.ResumeArgs,
 }
 
 // expandRef rewrites entire stream <agent>:<id> [flags] [-- agent-args…]

@@ -1,5 +1,5 @@
 // Command stream-replay streams a Claude (or, with --agent pi, droid, cursor,
-// codex or opencode, a Pi, Factory AI Droid, Cursor, Codex or OpenCode)
+// codex, opencode or devin, a Pi, Factory AI Droid, Cursor, Codex, OpenCode or Devin)
 // transcript file to entire-api's live-session ingest as if the agent were
 // writing it: it copies the transcript into a working file line by line at
 // a steady pace and streams that file through sessionsource and livestream,
@@ -46,6 +46,7 @@ import (
 
 	"github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/codex"
+	"github.com/entireio/entire-stream/internal/devin"
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/opencode"
@@ -57,7 +58,7 @@ import (
 // session.open carries, and the agent label of transcript.Convert's lines.
 type agent struct {
 	name    string
-	label   string
+	label   string // "" when Convert doesn't know the agent: no --check
 	adapter func() sessionsource.Adapter
 	// export, if set, turns the transcript into what transcript.Convert
 	// reads (an OpenCode session log into the export it holds).
@@ -79,16 +80,19 @@ var agents = map[string]agent{
 	// An OpenCode transcript is entire stream's session log
 	// (.entire/tmp/opencode/<id>.redacted.jsonl), not an export.
 	"opencode": {name: opencode.AgentName, label: "opencode", adapter: opencode.NewAdapter, export: opencode.LogExport},
+	// A Devin transcript is entire stream's session log too
+	// (.entire/tmp/devin/<id>.redacted.jsonl).
+	"devin": {name: devin.AgentName, adapter: devin.NewAdapter},
 }
 
 // codexAgent is --agent codex, also the CLI's label for Codex lines.
 const codexAgent = "codex"
 
 // agentHelp is --agent's help.
-const agentHelp = "the transcript's `AGENT`: claude, pi, droid, cursor, codex or opencode. For codex the transcript is a " +
+const agentHelp = "the transcript's `AGENT`: claude, pi, droid, cursor, codex, opencode or devin. For codex the transcript is a " +
 	"session's or a subagent's saved rollout, read as entire stream codex streams it (a subagent's, by its session_meta, " +
 	"on the response_item path; stream it with --parent <root> and --session <root>:agent:<thread>); for opencode, entire stream's session log " +
-	"(.entire/tmp/opencode/<id>.redacted.jsonl)"
+	"(.entire/tmp/opencode/<id>.redacted.jsonl); for devin the same (.entire/tmp/devin/<id>.redacted.jsonl), without --check"
 
 // options are the command's flags.
 type options struct {
@@ -171,7 +175,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	}
 	var known bool
 	if o.agent, known = agents[*agentName]; !known {
-		return o, fmt.Errorf("--agent %q: want claude, pi, droid, cursor, codex or opencode", *agentName)
+		return o, fmt.Errorf("--agent %q: want claude, pi, droid, cursor, codex, opencode or devin", *agentName)
 	}
 	switch {
 	case fs.NArg() > 0:
@@ -184,6 +188,8 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 		return o, errors.New("--transcript is required (see -h)")
 	case o.check && o.session == "":
 		return o, errors.New("--check needs the --session to compare")
+	case o.check && o.agent.label == "":
+		return o, fmt.Errorf("--check can't compare a %s session: the Entire CLI converts none yet", o.agent.name)
 	case o.resume && (o.work == "" || o.session == ""):
 		return o, errors.New("--resume needs the --work file and --session of the run it continues")
 	case o.stopAfter < 0:

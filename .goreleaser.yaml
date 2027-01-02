@@ -6,6 +6,11 @@ git:
   # release's changelog and a snapshot's version don't start from it.
   ignore_tags: [legacy]
 
+before:
+  hooks:
+    # The licenses of the code in the binary, which the archives pack.
+    - scripts/gen-notices.sh
+
 builds:
   - main: ./cmd/entire-stream
     binary: entire-stream
@@ -27,6 +32,8 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
+    # The first two are goreleaser's defaults, which this list replaces.
+    files: [LICENSE*, README*, NOTICES]
 
 checksum:
   name_template: checksums.txt

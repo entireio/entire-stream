@@ -32,7 +32,8 @@ command     │ stream      `entire stream <agent>|list`, agentrun         │
 agent       │ claude, pi,  │        │                │ entireapi     │  credentials
             │ droid, cursor│        │                │ token, target │  & routing
             │ codex,       │        │                │               │
-            │ opencode     │        │                │               │
+            │ opencode,    │        │                │               │
+            │ devin        │        │                │               │
             └───┬──────┬───┘        │                └───────┬───────┘
                 │  ┌───▼───────┐    │                        │
 trigger         │  │ trigger   │    │                        │
@@ -51,7 +52,7 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension (`.pi/extensions/entire-stream.ts`) that adds `/entire stream` / `off` / `status`, the confirmation-gated `entire_stream` tool, and the pre-edit overlap check | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
-| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
+| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`, `stream/devin`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, redaction config via `entire redaction-config --json`, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `github.com/entireio/cli/redact`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -59,6 +60,7 @@ protocol    │ livestream                                             │ ─�
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
 | Agent | `internal/codex` | like `claude` (`cli/transcript`: `NewCodexRolloutAdapter`, `NewCodexItemRolloutDecider`) and `cli/redact` (`JSONLBytes`: a resumed session's log is written redacted) | HTTP, git, seq/ack, event shapes, Codex's settings |
 | Agent | `internal/opencode` | like `claude`, and `cli/redact` (`JSONLBytes`: its session log is written redacted) | HTTP, git, seq/ack, event shapes, OpenCode's database (it runs `opencode`) |
+| Agent | `internal/devin` | like `claude` (its adapter is its own), `cli/redact` (`JSONLBytes`: its session log is written redacted) and `modernc.org/sqlite` (Devin's database, read only) | HTTP, git, seq/ack, event shapes, Devin's settings |
 | Trigger | `internal/trigger` | `localfs`, `fsnotify` (no `net/http`) | sessions, transcripts, streams, agents, HTTP |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Self-update | `internal/selfupdate` (temporary, testing phase) | stdlib (`os/exec`) | everything else: it only starts `entire plugin upgrade stream` |
@@ -813,6 +815,50 @@ run in the checkout). It never writes to OpenCode's files or settings,
 runs no git and has no HTTP. A session is ended only when `end` is closed,
 after a last export.
 
+### Agent: `devin`
+
+**Does:** finds a session of Devin CLI and follows it as Devin's database
+changes. `Expect(ctx, cfg, dir)` is a new session about to be launched in
+`dir`: Devin names it, so Expect notes the sessions there are, and Follow takes
+the one new session of `dir` once it has a message. Two there by then are
+refused for good: another Devin runs in the folder, and nothing in the database
+says which session is whose. One used in the folder later (`/new`, `/resume`,
+or another Devin) is reported as not streamed. `Locate(ctx, cfg, id)` is a
+session that ran in the checkout last, `Latest(ctx, cfg, dir)` the one last
+active in `dir` (two last active at the same time are refused), `List(repo)`
+the sessions with a log here and `Unstreamed(ctx, cfg)` the database's others.
+`Follow(ctx, cfg, session, sessions, end)` has `claude`'s start, retry and
+final-flush semantics. Refusals wrap `ErrInvalidID`, `ErrUnknownSession`,
+`ErrOutsideCheckout` or `ErrAmbiguous`. A folder counts as the checkout's when
+it is there and no other repository (nested, submodule, worktree) is in between.
+
+**Leaves out what may be another repository's:** Devin can carry a session from
+one repository to another, and its database has only the folder the session ran
+in last. So a turn is sent only when the user's message was sent between the
+launch (`Session.Launched`) and devin's exit, with the folder in the checkout
+at every look, or when it is in the session's log already (`belong.go`). A
+folder outside the checkout ends the stream before anything of that read is
+written. A run that didn't start devin has no launch, so there is no attach.
+
+**Hides:** that Devin keeps sessions in SQLite (`sessions.db`, with a
+write-ahead log), and no command of its prints one while it runs. The database
+is opened read only for each look and never kept open; a look comes when its
+files change, at most once a second. Devin stores a conversation again under
+new row IDs when it is resumed, so the chain that ends at the session's newest
+message is the conversation, and a compaction is followed back through its
+summary (`conversation.go`, adapted from external-agents'
+`entire-agent-devin`). Each message is written as a snapshot, redacted, to
+`.entire/tmp/devin/<id>.redacted.jsonl` when it changed, and a drop line when
+it left the conversation; the package's own adapter reads that log (the CLI
+has none for Devin). Devin's own prompts, its thinking and pictures are left
+out. `files.edited` comes from `edit` and `write`. As for OpenCode, the
+command refuses to run or list when git tracks a file of the log
+folder.
+
+**Little proven:** it was built on sessions recorded from Devin CLI 3000.18.13
+and is tested with a stand-in. One real session reached Entire's server; see
+[follow-up 177](stream-followups.md).
+
 ### Credentials and routing: `entireapi`
 
 **Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
@@ -924,6 +970,14 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   `--completions`, and grouped short options with `-c` or `-s` are refused.
   As for Droid, a new session's ID is known only once OpenCode lists it,
   so its stream claims the session when it opens.
+- `entire stream devin`: the same launch loop for `devin`: no session given
+  is a new one (`devin.Expect`, noted just before the launch); `-r`/`--resume
+  <id>` is `devin.Locate`, run in the folder it ran in; `-c`/`--continue`
+  becomes `--resume <devin.Latest>`, since devin's own passes over a session
+  open elsewhere. `--resume` without an ID, `--cloud`, a path (it opens Devin
+  Desktop), the subcommands, `--help`, `--version` and grouped short options
+  with `-c` or `-r` are refused. No option is added that changes what Devin
+  may do.
 - `entire stream <agent>:<id> [flags] [-- args…]` (`ref.go`): rewritten,
   before cobra, as `entire stream <agent> [flags] -- <agent>.ResumeArgs(id)
   [args…]`; the agent's command does the rest.
@@ -942,10 +996,10 @@ its agent (so it cannot carry downstream messages, follow-up 114).
   variable (`claude.SessionEnv`, `codex.SessionEnv`, `opencode.SessionEnv`,
   `pi.SessionEnv`, or `cursor.SessionEnv`) when unambiguous.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
-  `cursor.List`, `codex.List` and `opencode.List` merged newest first,
+  `cursor.List`, `codex.List`, `opencode.List` and `devin.List` merged newest first,
   keeping those the stream state has or a run is streaming, as
-  `claude:<id>`, `pi:<id>`, `droid:<id>`, `cursor:<id>`, `codex:<id>` and
-  `opencode:<id>`, printed as a table with a
+  `claude:<id>`, `pi:<id>`, `droid:<id>`, `cursor:<id>`, `codex:<id>`,
+  `opencode:<id>` and `devin:<id>`, printed as a table with a
   header and the stream state's marks, styled as the CLI's tables (an
   agent's failure is reported and the others' rows still print; Codex's
   come from its saved files, nothing of Codex runs, and their size, so what
@@ -965,10 +1019,10 @@ session whose last export failed shows `last export failed` as its
   then the commit from `debug.ReadBuildInfo`).
 
 Its flags are `--context NAME` (on `claude`, `pi`, `droid`, `cursor`,
-`codex`, `opencode` and `list --live`) and `list`'s `--live`, `--touching`
+`codex`, `opencode`, `devin` and `list --live`) and `list`'s `--live`, `--touching`
 and `--json`; everything else comes from the environment: the checkout is
 the git root of the current folder, `claude`, `pi`, `droid`,
-`cursor-agent`, `codex`, `opencode` and `entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
+`cursor-agent`, `codex`, `opencode`, `devin` and `entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
 `~/.claude`), Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Droid's
 `.factory` is in `$FACTORY_HOME_OVERRIDE` (else `~`; given to `droid`
 absolute, as droid may run in another folder), Cursor's session list
@@ -976,7 +1030,9 @@ is in `$CURSOR_CONFIG_DIR` (else `$XDG_CONFIG_HOME/cursor`, else
 `~/.cursor`) and its transcripts in `~/.cursor`, Codex's home is
 `$CODEX_HOME` (else `~/.codex`), OpenCode's data folder is
 `$XDG_DATA_HOME/opencode` (else `~/.local/share/opencode`) and its
-database the file `opencode` names (else `$OPENCODE_DB`), and a local entire-api
+database the file `opencode` names (else `$OPENCODE_DB`), Devin's databases
+are in `$DEVIN_SESSIONS_DIR` (else `$XDG_DATA_HOME/devin`, else
+`~/.local/share/devin`; on Windows `%APPDATA%\devin`), and a local entire-api
 target is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out
@@ -994,7 +1050,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | --- | --- | --- |
 | A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Its command, `internal/stream/<agent>` (on `agentrun`), added to the root's commands and `list` |
 | A new agent whose transcript the CLI can't adapt yet | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
-| A new agent with no transcript file (a database, as OpenCode's) | An agent package that writes its own append-only, redacted log from the agent's export, and an adapter for that log (`internal/opencode`) | Nothing in `sessionsource` or `livestream` |
+| A new agent with no transcript file (a database, as OpenCode's and Devin's) | An agent package that writes its own append-only, redacted log from the agent's export (`internal/opencode`) or database (`internal/devin`), and an adapter for that log | Nothing in `sessionsource` or `livestream` |
 | A new agent whose content comes from a server instead of a file (as Codex's app-server would, for word-by-word text: follow-up 84) | An agent package that writes what it receives to a log of its own and hands the log over as the transcript | Nothing; the log is a transcript like any other |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |

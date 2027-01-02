@@ -20,6 +20,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
+	"github.com/entireio/entire-stream/internal/stream/devin"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
@@ -28,13 +29,16 @@ import (
 const listUsage = "entire stream list [--unstreamed | --live [--touching [paths...]] [--json] [--context NAME]]"
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists the Claude, Pi, Droid, Cursor, Codex and OpenCode sessions streamed
-from this checkout (at some time, or now), newest first, as
+const listAbout = `Lists the Claude, Pi, Droid, Cursor, Codex, OpenCode and Devin sessions
+streamed from this checkout (at some time, or now), newest first, as
 claude:<session-id>, pi:<session-id>, droid:<session-id>,
-cursor:<session-id>, codex:<session-id> and opencode:<session-id>. Codex's
+cursor:<session-id>, codex:<session-id>, opencode:<session-id> and
+devin:<session-id>. Codex's
 come from its saved session files ($CODEX_HOME, else ~/.codex); their size
 isn't shown. OpenCode's come from their session logs here
-(.entire/tmp/opencode/); opencode isn't run. It needs no login.
+(.entire/tmp/opencode/); opencode isn't run. Devin's come from theirs
+(.entire/tmp/devin/), and those never streamed from Devin's database, without
+their size. It needs no login.
 
 With --unstreamed, lists instead the agent sessions run in this repo that
 were never streamed from it, the ones you can still resume and stream.
@@ -107,12 +111,12 @@ func takesValue(flags *flag.FlagSet, args []string) bool {
 }
 
 // runList is `entire stream list`: the checkout's Claude, Pi, Droid,
-// Cursor, Codex and OpenCode sessions that were streamed from it (its
+// Cursor, Codex, OpenCode and Devin sessions that were streamed from it (its
 // stream state has them) or are streaming now, newest first, as
 // <agent>:<id> references. A session never streamed from the checkout is
 // left out; with --unstreamed only those are listed, by SESSION, LAST
 // ACTIVITY and SIZE (the stream's columns would say nothing). It needs no credentials, writes nothing and runs nothing of
-// Codex or OpenCode. With --live, it is agentrun.ListLive. If an agent's sessions can't be listed, it says so
+// Codex, OpenCode or Devin. With --live, it is agentrun.ListLive. If an agent's sessions can't be listed, it says so
 // and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	var o listOptions
@@ -146,6 +150,8 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		return codex.List(ctx, repo, func(msg string) { fmt.Fprintln(errout, msg) })
 	}}, {"OpenCode", func(repo string) ([]agentrun.Listed, error) {
 		return opencode.List(ctx, repo)
+	}}, {"Devin", func(repo string) ([]agentrun.Listed, error) {
+		return devin.List(ctx, repo)
 	}}}
 	for _, a := range agents {
 		listed, err := a.list(project.Repo)
@@ -162,7 +168,7 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		return nil // the failures are reported; "no sessions" would mislead
 	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid, Cursor, Codex or OpenCode sessions in this checkout (%s)\n", project.Repo)
+		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid, Cursor, Codex, OpenCode or Devin sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
 	}
 	slices.SortFunc(rows, func(a, b agentrun.Listed) int {

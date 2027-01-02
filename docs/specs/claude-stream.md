@@ -54,7 +54,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Image externalization | Images stream inline as base64 (see the size caps) | The CLI's image externalization in its adapters (follow-up 7) |
-| Other agents (ACP-driven) | One provider first; Pi, Droid, Cursor, Codex and OpenCode have since come back this way | One new agent package next to `claude`; nothing else changes (Codex's package hands over the session's saved rollout file, or, for a session Codex saved in more than one file, a redacted log of their lines in order, as the transcript; OpenCode's a redacted log of its exports' messages, with a drop line for each message the session no longer has) |
+| Other agents (ACP-driven) | One provider first; Pi, Droid, Cursor, Codex, OpenCode and Devin have since come back this way | One new agent package next to `claude`; nothing else changes (Codex's package hands over the session's saved rollout file, or, for a session Codex saved in more than one file, a redacted log of their lines in order, as the transcript; OpenCode's a redacted log of its exports' messages, with a drop line for each message the session no longer has; Devin's the same of the messages in its database) |
 
 ## Architecture
 
@@ -1390,6 +1390,32 @@ whoever clones it), `entire stream opencode` and `list` refuse OpenCode's
 sessions there until the tracked files are removed (`git rm -r
 .entire/tmp/opencode` removes those only).
 
+`entire stream devin` (experimental: built on sessions recorded from Devin CLI
+3000.18.13 and tested with a stand-in and one real session) does the same
+for `devin`. Devin names a new session itself, so none given is the one session
+that appears in the launch folder, taken once it has a message; two that appear
+together are both refused. `-r`/`--resume <id>` resumes a session of the
+checkout, in the folder it ran in; `-c`/`--continue` becomes `--resume` of the
+one last active in the launch folder (two equally so are refused). Refused
+before `devin` starts: `--resume` without an ID, both, `--cloud`, a path (it
+opens Devin Desktop), the subcommands, `--help`, `--version` and grouped short
+options with `-c` or `-r`; a prompt goes after another `--`. Devin keeps its
+sessions in a SQLite database, which is read only, on each change and at most
+once a second. The messages are logged, redacted, to
+`.entire/tmp/devin/<session-id>.redacted.jsonl`, trusted and refused as
+OpenCode's log is. Devin can carry a session from one repository to another
+and its database says only where the session ran last, so a turn is sent only
+when its prompt was sent while the `devin` this run started was running, with
+the session's folder in the checkout at every look, or when the log has it from
+an earlier run (it then stays as that run wrote it, even if it is reverted
+later). The rest is left out, and
+the run says so when it ends. A session open in two repositories at once can
+go to the other and back between two looks, which the database doesn't show. A
+folder outside the checkout, gone, or in another repository inside it ends the
+stream. A session that another program runs can't be attached to. Subagents,
+cloud sessions and Devin Desktop's aren't streamed, nor are sessions kept in
+files (`DEVIN_SESSION_STORE=files`).
+
 Of each agent's arguments, `entire stream` reads only the options that
 choose the session or put its files elsewhere (above), each as a whole
 argument before `--`; everything else is passed on as it is, unread. So an
@@ -1420,7 +1446,7 @@ differs).
 ### Flags and environment
 
 The flags are `--context NAME` (the `entire` login context), on `claude`,
-`pi`, `droid`, `cursor`, `codex`, `opencode` and `list --live`, and `list`'s `--live`,
+`pi`, `droid`, `cursor`, `codex`, `opencode`, `devin` and `list --live`, and `list`'s `--live`,
 `--touching` and `--json` ([below](#live-sessions-touching-files)); `ENTIRE_CONTEXT=NAME entire stream …` works too (the
 dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire --context
 NAME stream …` does not: the CLI rejects `live` as an unknown command.
@@ -1428,9 +1454,13 @@ Everything else comes from the environment:
 
 - The checkout is the git root of the current folder; the agent runs in the
   current folder (a resumed session in the folder it ran in).
-- `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and
-  `entire` are run from `PATH`; `list` runs nothing of Codex or OpenCode
-  (OpenCode's rows come from the session logs).
+- `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode`, `devin` and
+  `entire` are run from `PATH`; `list` runs nothing of Codex, OpenCode or Devin
+  (OpenCode's rows come from the session logs; Devin's too, and those never
+  streamed from its database).
+- Devin's database is `cli/sessions.db` in `$DEVIN_SESSIONS_DIR` (forwarded
+  with `ENTIRE_PLUGIN_ENV='DEVIN_SESSIONS_DIR'`), else in `$XDG_DATA_HOME/devin`, else in
+  `~/.local/share/devin` (`%APPDATA%\devin` on Windows).
 - Codex's home is `$CODEX_HOME`, else `~/.codex`. Entire's dispatcher
   passes a plugin an allowlist of variables (`PATH`, `HOME`, `TERM`,
   locale, proxies, `ENTIRE_*`, and since `cli/1913` the exact agent
@@ -1485,11 +1515,12 @@ Everything else comes from the environment:
 ### Closing and files
 
 Only the agent exiting under `entire stream claude`, `pi`, `droid`,
-`cursor`, `codex` or `opencode` closes a stream. Stopping otherwise (a crash, a signal)
+`cursor`, `codex`, `opencode` or `devin` closes a stream. Stopping otherwise (a crash, a signal)
 leaves it open, and the next `entire stream claude -- --resume <id>`,
 `entire stream pi -- --session <id>`, `entire stream droid -- --resume <id>`,
 `entire stream cursor -- --resume <id>`, `entire stream codex -- resume
-<id>` or `entire stream opencode -- --session <id>` resumes it from the last
+<id>`, `entire stream opencode -- --session <id>` or `entire stream devin --
+--resume <id>` resumes it from the last
 acked event, with nothing lost or duplicated. Network and server failures are retried. Resuming a closed
 session starts a new stream that sends the whole transcript.
 
@@ -1511,15 +1542,16 @@ timeout, Task Manager), the agent runs on without it (follow-up 118).
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
-acked events; one `entire stream claude`, `pi`, `droid`, `cursor`, `codex`
-or `opencode` per session at a time), `logs/`, each session's status log (and
+acked events; one `entire stream claude`, `pi`, `droid`, `cursor`, `codex`,
+`opencode` or `devin` per session at a time), `logs/`, each session's status log (and
 `<log>.1`, its older part once it passes 1 MiB), and
 `codex/<session>.redacted.jsonl` (for a Codex session saved in more than
 one file only, its files' lines, redacted; not cleaned up yet; the
 unredacted `<session>.rollout.jsonl` copy earlier builds kept is removed
 the next time the session is streamed), and
 `opencode/<session>.redacted.jsonl` (an OpenCode session's messages,
-redacted, as the stream reads them; not cleaned up yet). A symbolic link at `.entire`, `.entire/tmp`
+redacted, as the stream reads them; not cleaned up yet) and
+`devin/<session>.redacted.jsonl` (the same for Devin). A symbolic link at `.entire`, `.entire/tmp`
 or one of these files is refused.
 
 
@@ -1528,7 +1560,7 @@ or one of these files is refused.
 A shortcut, nothing more: before cobra reads them, `Run` rewrites
 `<agent>:<id> [flags] [-- agent-args…]` as `<agent> [flags] -- <resume>
 [agent-args…]`, the agent's own resume spelling from its package's
-`ResumeArgs`: `--resume <id>` for claude, droid and cursor, `--session
+`ResumeArgs`: `--resume <id>` for claude, droid, cursor and devin, `--session
 <id>` for pi and opencode, `resume <id>` for codex. The agent's command
 then runs as it does for that spelling (the session's folder, its checks,
 the lock refused before the agent starts, an open stream resumed, a closed
@@ -1549,7 +1581,8 @@ win.
 streams an already-running Claude, Codex, OpenCode, Pi, Droid or Cursor
 session in this checkout without launching or controlling its agent (so it
 works for sessions started outside `entire stream`, desktop apps, console
-and cloud sessions, and long-running sessions).
+and cloud sessions, and long-running sessions). A Devin session is refused,
+with the command that resumes it (above).
 
 - With `<agent>:<session-id>` (from `entire stream list --unstreamed` or
   `entire stream list`), it validates the reference via `parseRef` and
@@ -1816,7 +1849,7 @@ What a user meets (moved here from the README):
   tools, Pi's built-in `edit` and `write`, and Codex's and OpenCode's
   patches (not shell commands such as `rm`, `mv` or `sed -i`, nor tools Pi
   extensions add under other names; one that replaces `edit` or `write` is
-  counted), only Claude, Pi, Codex and OpenCode sessions so far (Droid and
+  counted), only Claude, Pi, Codex, OpenCode and Devin (`edit`, `write`) sessions so far (Droid and
   Cursor sessions send none), and names no branch. An edit through a link or worktree outside the checkout isn't
   counted (Claude's own `.claude/worktrees/<name>/` are).
 - Pi subagents (separate `pi` processes started by extensions) and Cursor

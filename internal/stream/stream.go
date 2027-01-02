@@ -1,7 +1,7 @@
 // Package stream is entire stream, the Entire external command that
-// streams Claude Code, Pi, Factory AI Droid, Cursor, Codex and OpenCode
-// sessions to entire-api's live sessions. Each agent's command is its own
-// package (claude, pi, droid, cursor, codex, opencode), on what they share
+// streams Claude Code, Pi, Factory AI Droid, Cursor, Codex, OpenCode and
+// Devin sessions to entire-api's live sessions. Each agent's command is its own
+// package (claude, pi, droid, cursor, codex, opencode, devin), on what they share
 // (agentrun); this one is the root command, list, which gathers every
 // agent's sessions, and version.
 package stream
@@ -20,6 +20,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
+	"github.com/entireio/entire-stream/internal/stream/devin"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
@@ -42,11 +43,11 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 }
 
 // rootAbout is entire stream's help text, before its commands.
-const rootAbout = `Stream Claude Code, Pi, Droid, Cursor, Codex and OpenCode sessions to Entire, live.
+const rootAbout = `Stream Claude Code, Pi, Droid, Cursor, Codex, OpenCode and Devin sessions to Entire, live.
 
 entire stream <agent>:<session-id> [flags] [-- agent-args…] resumes a session
 'entire stream list' shows and streams it, as the agent's command does:
-  claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor: the same)
+  claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor:, devin: the same)
   pi:<id>      is  entire stream pi -- --session <id>  (opencode: the same)
   codex:<id>   is  entire stream codex -- resume <id>`
 
@@ -63,7 +64,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:         "stream",
 		Annotations: map[string]string{cobra.CommandDisplayNameAnnotation: "entire stream"},
-		Short:       "Stream Claude Code, Pi, Droid, Cursor, Codex and OpenCode sessions to Entire, live",
+		Short:       "Stream Claude Code, Pi, Droid, Cursor, Codex, OpenCode and Devin sessions to Entire, live",
 		Long:        rootAbout,
 		// main prints the error; an agent's exit code is not a usage error.
 		SilenceErrors:     true,
@@ -93,6 +94,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		cursor.Command(in, out, errout),
 		codex.Command(in, out, errout),
 		opencode.Command(in, out, errout),
+		devin.Command(in, out, errout),
 	} {
 		cmd.GroupID = agentsGroup
 		cmd.PreRun = selfUpdate

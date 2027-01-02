@@ -13,6 +13,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
+	"github.com/entireio/entire-stream/internal/stream/devin"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
@@ -160,7 +161,7 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 func TestSelfUpdateRunsBeforeTheAgentCommands(t *testing.T) {
 	t.Parallel()
 	root := newRootCmd(strings.NewReader(""), io.Discard, io.Discard)
-	want := []string{claude.Name, codex.Name, cursor.Name, droid.Name, opencode.Name, pi.Name}
+	want := []string{claude.Name, codex.Name, cursor.Name, devin.Name, droid.Name, opencode.Name, pi.Name}
 	var got []string
 	for _, cmd := range root.Commands() {
 		if cmd.PreRun != nil {

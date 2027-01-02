@@ -85,6 +85,17 @@ var layers = []layer{
 		// The session log holds each exported message redacted.
 		"github.com/entireio/cli/redact",
 	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/devin", allowed: []string{
+		module + "/internal/sessionsource",
+		module + "/internal/trigger",
+		module + "/internal/localfs",
+		"github.com/entireio/cli/transcript",
+		// The session log holds each message redacted.
+		"github.com/entireio/cli/redact",
+		// Devin's sessions are in a SQLite database, and no command of its
+		// prints one while it runs.
+		"modernc.org/sqlite",
+	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/selfupdate", stdlibOnly: true},
 	{pkg: module + "/internal/stream/agentrun", allowed: []string{
@@ -128,6 +139,11 @@ var layers = []layer{
 		module + "/internal/opencode",
 		cobra,
 	}},
+	{pkg: module + "/internal/stream/devin", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/devin",
+		cobra,
+	}},
 	// The root command routes to the agents' commands.
 	{pkg: module + "/internal/agentguide", allowed: []string{
 		module + "/internal/localfs",
@@ -144,6 +160,7 @@ var layers = []layer{
 		module + "/internal/stream/cursor",
 		module + "/internal/stream/codex",
 		module + "/internal/stream/opencode",
+		module + "/internal/stream/devin",
 		module + "/internal/livestream",
 		cobra,
 		// list's table, styled as the entire CLI styles its own: when (the
@@ -166,6 +183,7 @@ var final = []string{
 	module + "/internal/stream/cursor",
 	module + "/internal/stream/codex",
 	module + "/internal/stream/opencode",
+	module + "/internal/stream/devin",
 	module + "/internal/claude",
 	module + "/internal/pi",
 	module + "/internal/droid",
@@ -173,6 +191,7 @@ var final = []string{
 	module + "/internal/cursor",
 	module + "/internal/codex",
 	module + "/internal/opencode",
+	module + "/internal/devin",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
